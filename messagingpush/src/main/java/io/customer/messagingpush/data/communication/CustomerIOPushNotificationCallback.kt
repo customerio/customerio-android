@@ -32,6 +32,9 @@ interface CustomerIOPushNotificationCallback {
      * allowed as it can affect tracking and other metrics. Please override
      * [onNotificationClicked] instead to launch desired intent(s).
      * <p/>
+     * For a push story it is called again each time the user moves to another page, so make the same
+     * changes on every call. The SDK sets the story's style, views and intents after it.
+     * <p/>
      * @see [onNotificationClicked] to override click action
      *
      * @param payload data received for the notification

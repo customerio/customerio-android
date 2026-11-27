@@ -2,8 +2,10 @@ package io.customer.messagingpush.testutils
 
 import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -22,7 +24,7 @@ import org.junit.rules.ExternalResource
  */
 class HttpsImageServer : ExternalResource() {
     private val server = MockWebServer()
-    private val images = ConcurrentHashMap<String, ByteArray>()
+    private val responses = ConcurrentHashMap<String, () -> MockResponse>()
     private lateinit var previousSocketFactory: SSLSocketFactory
 
     override fun before() {
@@ -36,7 +38,7 @@ class HttpsImageServer : ExternalResource() {
         server.useHttps(tls.socketFactory, false)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
-                images[request.path]?.let { MockResponse().setBody(Buffer().write(it)) } ?: MockResponse().setResponseCode(404)
+                responses[request.path]?.invoke() ?: MockResponse().setResponseCode(404)
         }
         server.start()
         previousSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
@@ -50,14 +52,46 @@ class HttpsImageServer : ExternalResource() {
 
     /** An https URL for a 2:1 PNG filled with [color]. */
     fun image(color: Int): String {
-        val png = ByteArrayOutputStream()
-        Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
-            .compress(Bitmap.CompressFormat.PNG, 100, png)
-        val path = "/image-${images.size}.png"
-        images[path] = png.toByteArray()
-        return server.url(path).toString()
+        val png = png(color)
+        return serve { MockResponse().setBody(Buffer().write(png)) }
+    }
+
+    /** An https URL for a PNG whose header reads but whose compressed pixel data is broken. */
+    fun undecodableImage(): String {
+        val png = png(0)
+        val pixels = png.indexOfChunk("IDAT")
+        val length = ByteBuffer.wrap(png, pixels - 4, 4).int
+        png.fill(0xFF.toByte(), fromIndex = pixels + 4, toIndex = pixels + 4 + length)
+        return serve { MockResponse().setBody(Buffer().write(png)) }
+    }
+
+    /**
+     * An https URL for an image whose first byte arrives after 7 s and each next one 4 s later, so a read that
+     * starts before an 8 s deadline ends after it. Short enough for the server to stop when the test ends.
+     */
+    fun stalledImage(): String {
+        val png = png(0)
+        return serve {
+            MockResponse().setBody(Buffer().write(png)).setBodyDelay(7, TimeUnit.SECONDS).throttleBody(1, 4, TimeUnit.SECONDS)
+        }
     }
 
     /** An https URL that answers 404. */
     fun missingImage(): String = server.url("/missing.png").toString()
+
+    private fun png(color: Int): ByteArray {
+        val png = ByteArrayOutputStream()
+        Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+            .compress(Bitmap.CompressFormat.PNG, 100, png)
+        return png.toByteArray()
+    }
+
+    private fun ByteArray.indexOfChunk(type: String): Int =
+        (0..size - type.length).first { start -> type.indices.all { this[start + it] == type[it].code.toByte() } }
+
+    private fun serve(response: () -> MockResponse): String {
+        val path = "/image-${responses.size}.png"
+        responses[path] = response
+        return server.url(path).toString()
+    }
 }

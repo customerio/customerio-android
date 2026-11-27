@@ -1,5 +1,6 @@
 package io.customer.messagingpush.story
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -52,7 +53,9 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
     fun post(files: PushStoryFiles, story: PushStory, data: Map<String, String>, channelId: String): Boolean {
         val state = PushStoryFiles.State(data = data, channelId = channelId, postedAt = System.currentTimeMillis(), page = 0)
         files.writeState(state)
-        return notify(files, story, state)
+        val notification = compose(files, story, state) ?: return false
+        notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
+        return true
     }
 
     fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) {
@@ -60,8 +63,11 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         val state = files.readState() ?: return@enqueue
         val story = PushStory.parse(state.data[PushStory.DATA_KEY]) ?: return@enqueue
         val moved = state.copy(page = (state.page + step).mod(story.pages.size))
-        // A swipe removes the notification before its delete intent reaches close(), so ask the system as well.
-        if (notificationId in showing() && notify(files, story, moved)) files.writeState(moved)
+        val notification = compose(files, story, moved) ?: return@enqueue
+        // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
+        if (notificationId !in showing()) return@enqueue
+        notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
+        files.writeState(moved)
     }
 
     /** Removes the story, from a swipe or a tap, and stops any redraw still queued for it. */
@@ -87,8 +93,8 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
     private fun showing(): Set<Int> =
         notificationManager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.map { it.id }.toSet()
 
-    private fun notify(files: PushStoryFiles, story: PushStory, state: PushStoryFiles.State): Boolean {
-        val picture = BitmapDownloader.decodeFile(files.page(state.page), PAGE_WIDTH_PX, PAGE_HEIGHT_PX) ?: return false
+    private fun compose(files: PushStoryFiles, story: PushStory, state: PushStoryFiles.State): Notification? {
+        val picture = BitmapDownloader.decodeFile(files.page(state.page), PAGE_WIDTH_PX, PAGE_HEIGHT_PX) ?: return null
         val data = state.data
         val title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty()
         val body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
@@ -114,13 +120,12 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         context.defaultPushColor()?.let { color -> builder.setColor(color) }
         SDKComponent.pushModuleConfig.notificationCallback?.onNotificationComposed(payload, builder)
         // Set after the host's callback, since the story doesn't work without them.
-        builder
+        return builder
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomBigContentView(pageView(files.notificationId, story, state.page, picture, payload))
             .setContentIntent(openIntent(files.notificationId, payload, pageId = null))
             .setDeleteIntent(broadcast(files.notificationId, ACTION_DISMISS))
-        notificationManager.notify(NOTIFICATION_TAG, files.notificationId, builder.build())
-        return true
+            .build()
     }
 
     private fun pageView(

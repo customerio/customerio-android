@@ -13,20 +13,22 @@ import org.junit.jupiter.api.TestFactory
 
 class PushStoryTest : JUnitTest() {
 
-    // The services contract fixtures. `device` is what services delivers and `sdk_input` the story as
-    // written; each says whether the SDK shows the story or the fallback.
+    // The services contract fixtures. `device` is what services delivers, and `sdk_input`, where it differs,
+    // the story as written; each says whether the SDK shows the story or the fallback.
     @TestFactory
     fun parse_givenContractFixtures_expectStoryOnlyWhereTheContractSaysSo(): List<DynamicTest> {
         val fixtures = File(javaClass.getResource("/push_story")!!.toURI()).listFiles()!!.sorted()
         return fixtures.flatMap { file ->
             val fixture = Json.parseToJsonElement(file.readText()).jsonObject
             val route = fixture.getValue("routes").jsonObject.getValue("android_fcm").jsonObject
-            listOf("device" to route.string("expect"), "sdk_input" to fixture.string("sdk_expect")).map { (payload, expected) ->
-                DynamicTest.dynamicTest("${file.nameWithoutExtension} $payload") {
-                    val story = route.getValue(payload).jsonObject[PushStory.DATA_KEY]?.jsonPrimitive?.content
-                    (if (PushStory.parse(story) != null) "story" else "fallback") shouldBeEqualTo expected
+            listOf("device" to route.string("expect"), "sdk_input" to fixture.string("sdk_expect"))
+                .filter { (payload, _) -> payload in route }
+                .map { (payload, expected) ->
+                    DynamicTest.dynamicTest("${file.nameWithoutExtension} $payload") {
+                        val story = route.getValue(payload).jsonObject[PushStory.DATA_KEY]?.jsonPrimitive?.content
+                        (if (PushStory.parse(story) != null) "story" else "fallback") shouldBeEqualTo expected
+                    }
                 }
-            }
         }
     }
 

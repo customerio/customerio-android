@@ -4,9 +4,11 @@ import android.content.Context
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.sdk.core.di.SDKComponent
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -39,8 +41,14 @@ internal class PushStoryFiles private constructor(val notificationId: Int, priva
         val fallbackPage = story.pages.indexOfFirst { it.image == fallbackImageUrl }
         val targets = story.pages.mapIndexed { index, page -> page.image to page(index) } +
             listOfNotNull(fallbackImageUrl?.takeIf { fallbackPage < 0 }?.let { it to File(dir, "fallback") })
-        val downloaded = runBlocking(SDKComponent.dispatchersProvider.background) {
-            targets.map { (url, file) -> async { BitmapDownloader.downloadToFile(url, file, deadline) } }.awaitAll()
+        val scope = CoroutineScope(SDKComponent.dispatchersProvider.background)
+        val downloads = targets.map { (url, file) -> scope.async { BitmapDownloader.downloadToFile(url, file, deadline) } }
+        // A read already blocked can outlast the deadline, so stop waiting at it and count a late image as failed.
+        val downloaded = runBlocking {
+            downloads.map { download ->
+                val millisLeft = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1)
+                withTimeoutOrNull(millisLeft) { download.await() } ?: false
+            }
         }
         val fallbackImage = when {
             fallbackImageUrl == null -> null
@@ -74,11 +82,13 @@ internal class PushStoryFiles private constructor(val notificationId: Int, priva
 
         /**
          * The files for a story arriving now. Clears out stories no longer [showing]: a tap or swipe deletes its
-         * story's files, but a reboot or a force stop removes notifications without a delete intent.
+         * story's files, but a reboot or a force stop removes notifications without a delete intent. A story that
+         * started in the last minute may still be downloading, so it stays.
          */
         fun forNewStory(context: Context, notificationId: Int, showing: Set<Int>): PushStoryFiles {
+            val settled = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(1)
             File(context.cacheDir, ROOT).listFiles()
-                ?.filter { it.name.toIntOrNull() !in showing }
+                ?.filter { it.name.toIntOrNull() !in showing && it.lastModified() < settled }
                 ?.forEach { it.deleteRecursively() }
             return of(context, notificationId)
         }

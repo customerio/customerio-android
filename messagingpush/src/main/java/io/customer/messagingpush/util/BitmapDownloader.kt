@@ -41,13 +41,12 @@ internal object BitmapDownloader {
 
     /**
      * Streams the image at [imageUrl] into [file] by [deadline], holding no more than a read buffer in memory.
-     * Returns false when the transfer fails or the file isn't an image this class can decode.
+     * Returns false when the transfer fails or the file doesn't decode.
      */
     fun downloadToFile(imageUrl: String, file: File, deadline: Long): Boolean = try {
         file.outputStream().use { output -> transfer(imageUrl, output, deadline) }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        validDimensions(bounds)
+        // Decoded in full at a small size: a header can read fine while the pixels don't, as with CMYK JPEGs.
+        decodeFile(file, VALIDATION_SIZE_PX, VALIDATION_SIZE_PX)?.also { it.recycle() } != null
     } catch (e: Exception) {
         SDKComponent.logger.error("Failed to download image from '$imageUrl': ${e.message}")
         false
@@ -210,4 +209,5 @@ internal object BitmapDownloader {
     private const val MAX_SOURCE_DIMENSION_PX = 65_536
     private const val MAX_SOURCE_PIXELS = 50_000_000L
     private const val MAX_ICON_DECODE_PIXELS = 1_048_576L
+    private const val VALIDATION_SIZE_PX = 64
 }

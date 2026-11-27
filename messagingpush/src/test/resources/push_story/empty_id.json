@@ -22,14 +22,14 @@
     "android_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 323,
+      "size": 349,
       "request": {
         "message": {
           "android": {
             "priority": "normal"
           },
           "data": {
-            "CIO-Delivery-ID": "fixture-delivery-1",
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "body": "Three picks for you",
             "image": "https://cdn.example.com/stories/fallback.png",
@@ -39,7 +39,7 @@
         }
       },
       "device": {
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
         "image": "https://cdn.example.com/stories/fallback.png",
@@ -47,7 +47,7 @@
         "title": "This week's picks"
       },
       "sdk_input": {
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
         "cio_story": "{\"v\":1,\"pages\":[{\"id\":\"\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
@@ -59,7 +59,7 @@
     "ios_apns": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 334,
+      "size": 360,
       "request": {
         "CIO": {
           "push": {
@@ -67,7 +67,7 @@
             "link": "app://picks"
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
@@ -85,7 +85,7 @@
             "link": "app://picks"
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
@@ -116,14 +116,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         }
@@ -132,7 +132,7 @@
     "ios_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 564,
+      "size": 590,
       "request": {
         "message": {
           "apns": {
@@ -157,7 +157,7 @@
             }
           },
           "data": {
-            "CIO-Delivery-ID": "fixture-delivery-1",
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           }
         }
@@ -169,7 +169,7 @@
             "link": "app://picks"
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "aps": {
           "alert": {
@@ -204,14 +204,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         },

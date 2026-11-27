@@ -1,13 +1,15 @@
 {
   "name": "unknown_fields_ignored",
-  "description": "Fields the contract doesn't know, on the story and on a page, are ignored.",
+  "description": "Fields the contract doesn't know, on the story and on a page, are ignored. Names match case-sensitively, so V and ID are unknown too.",
   "story": {
     "v": 1,
+    "V": 2,
     "theme": "dark",
     "pages": [
       {
         "id": "p-1",
         "image": "https://cdn.example.com/stories/page-1.png",
+        "ID": "P-9",
         "badge": "new"
       },
       {
@@ -20,14 +22,14 @@
   "routes": {
     "android_fcm": {
       "expect": "story",
-      "size": 481,
+      "size": 507,
       "request": {
         "message": {
           "android": {
             "priority": "normal"
           },
           "data": {
-            "CIO-Delivery-ID": "fixture-delivery-1",
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "body": "Three picks for you",
             "cio_story": "{\"v\":1,\"pages\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
@@ -38,7 +40,7 @@
         }
       },
       "device": {
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
         "cio_story": "{\"v\":1,\"pages\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
@@ -47,10 +49,10 @@
         "title": "This week's picks"
       },
       "sdk_input": {
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "cio_story": "{\"v\":1,\"theme\":\"dark\",\"pages\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\",\"badge\":\"new\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
+        "cio_story": "{\"v\":1,\"V\":2,\"theme\":\"dark\",\"pages\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\",\"ID\":\"P-9\",\"badge\":\"new\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
         "image": "https://cdn.example.com/stories/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
@@ -58,7 +60,7 @@
     },
     "ios_apns": {
       "expect": "story",
-      "size": 528,
+      "size": 557,
       "request": {
         "CIO": {
           "push": {
@@ -79,14 +81,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         }
@@ -111,14 +113,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         }
@@ -130,11 +132,13 @@
             "link": "app://picks",
             "story": {
               "v": 1,
+              "V": 2,
               "theme": "dark",
               "pages": [
                 {
                   "id": "p-1",
                   "image": "https://cdn.example.com/stories/page-1.png",
+                  "ID": "P-9",
                   "badge": "new"
                 },
                 {
@@ -145,14 +149,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         }
@@ -160,7 +164,7 @@
     },
     "ios_fcm": {
       "expect": "story",
-      "size": 758,
+      "size": 787,
       "request": {
         "message": {
           "apns": {
@@ -192,14 +196,14 @@
                   "body": "Three picks for you",
                   "title": "This week's picks"
                 },
-                "category": "io.customer.push.story",
+                "category": "io.customer.push.story.v1",
                 "mutable-content": 1,
                 "sound": "default"
               }
             }
           },
           "data": {
-            "CIO-Delivery-ID": "fixture-delivery-1",
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           }
         }
@@ -224,14 +228,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         },
@@ -247,11 +251,13 @@
             "link": "app://picks",
             "story": {
               "v": 1,
+              "V": 2,
               "theme": "dark",
               "pages": [
                 {
                   "id": "p-1",
                   "image": "https://cdn.example.com/stories/page-1.png",
+                  "ID": "P-9",
                   "badge": "new"
                 },
                 {
@@ -262,14 +268,14 @@
             }
           }
         },
-        "CIO-Delivery-ID": "fixture-delivery-1",
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "aps": {
           "alert": {
             "body": "Three picks for you",
             "title": "This week's picks"
           },
-          "category": "io.customer.push.story",
+          "category": "io.customer.push.story.v1",
           "mutable-content": 1,
           "sound": "default"
         },

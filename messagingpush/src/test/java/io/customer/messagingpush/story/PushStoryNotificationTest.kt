@@ -37,10 +37,12 @@ import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.events.Metric
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeLessThan
 import org.amshove.kluent.shouldNotBeEqualTo
 import org.junit.Rule
 import org.junit.Test
@@ -107,6 +109,29 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun handleMessage_givenPageImageThatDoesNotDecode_expectRichPushWithFallbackImage() {
+        receive(page("p-1", Color.RED), Page("p-2", images.undecodableImage()))
+
+        shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
+    }
+
+    @Test
+    fun handleMessage_givenPageImageStallsMidTransfer_expectFallbackShownByTheDeadline() {
+        (SDKComponent.dispatchersProvider as DispatchersProviderStub).setRealDispatchers()
+        val started = System.nanoTime()
+
+        // A read already waiting when the 8 s deadline passes would otherwise run to 11 s.
+        receive(
+            Page("p-1", images.stalledImage()),
+            Page("p-2", images.missingImage()),
+            fallbackImage = images.missingImage()
+        )
+
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 10_000L
+        shownNotifications().single().extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+    }
+
+    @Test
     fun next_givenTwoTapsBeforeRedraw_expectTwoPagesMoved() {
         receive(page("p-1", Color.RED), page("p-2", Color.BLUE), page("p-3", Color.YELLOW))
         val firstPage = expandedStory()
@@ -129,14 +154,16 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenStorySwipedAwayBeforeTheRedraw_expectStoryNotShownAgain() {
+    fun next_givenStorySwipedAwayDuringTheRedraw_expectStoryNotShownAgain() {
+        var swipeWhileComposing = false
+        onNotificationComposed {
+            // The system removes a swiped notification before its delete intent reaches the app.
+            if (swipeWhileComposing) storyNotification().let { swiped -> notificationManager.cancel(swiped.tag, swiped.id) }
+        }
         receive(page("p-1", Color.RED), page("p-2", Color.BLUE))
-        val page = expandedStory()
-        val swiped = storyNotification()
+        swipeWhileComposing = true
 
-        // The system removes a swiped notification before its delete intent reaches the app.
-        notificationManager.cancel(swiped.tag, swiped.id)
-        page.tap(R.id.cio_push_story_next)
+        expandedStory().tap(R.id.cio_push_story_next)
 
         shownNotifications() shouldBeEqualTo emptyList()
     }
@@ -190,15 +217,7 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     @Test
     fun next_givenHostCustomizesTheNotification_expectCustomizationKeptAndStoryControlsKept() {
         val hostIntent = PendingIntent.getActivity(applicationMock, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        ModuleMessagingPushFCM(
-            MessagingPushModuleConfig.Builder().setNotificationCallback(
-                object : CustomerIOPushNotificationCallback {
-                    override fun onNotificationComposed(payload: CustomerIOParsedPushPayload, builder: NotificationCompat.Builder) {
-                        builder.setColor(Color.MAGENTA).setContentIntent(hostIntent)
-                    }
-                }
-            ).build()
-        ).attachToSDKComponent()
+        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent) }
         receive(page("p-1", Color.RED), page("p-2", Color.BLUE))
 
         expandedStory().tap(R.id.cio_push_story_next)
@@ -206,6 +225,18 @@ internal class PushStoryNotificationTest : IntegrationTest() {
         story().color shouldBeEqualTo Color.MAGENTA
         story().contentIntent shouldNotBeEqualTo hostIntent
         expandedStory().imageColor() shouldBeEqualTo Color.BLUE
+    }
+
+    private fun onNotificationComposed(customize: (NotificationCompat.Builder) -> Unit) {
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder().setNotificationCallback(
+                object : CustomerIOPushNotificationCallback {
+                    override fun onNotificationComposed(payload: CustomerIOParsedPushPayload, builder: NotificationCompat.Builder) {
+                        customize(builder)
+                    }
+                }
+            ).build()
+        ).attachToSDKComponent()
     }
 
     private class Page(val id: String, val image: String, val title: String? = null, val subtitle: String? = null, val link: String? = null)

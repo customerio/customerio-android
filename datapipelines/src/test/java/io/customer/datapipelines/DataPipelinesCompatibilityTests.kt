@@ -376,6 +376,26 @@ class DataPipelinesCompatibilityTests : JUnitTest() {
     }
 
     @Test
+    fun metricEvent_givenPushStoryPageOpened_expectOpenedTrackedWithPageAsActionName() = runTest {
+        val givenDeliveryId = String.random
+        val givenDeviceToken = String.random
+
+        sdkInstance.trackMetric(
+            TrackMetric.PushStoryPageOpened(deliveryId = givenDeliveryId, deviceToken = givenDeviceToken, pageId = "p-2")
+        )
+
+        val payload = getQueuedEvents().single().jsonObject
+        payload.eventType shouldBeEqualTo "track"
+        payload.eventName shouldBeEqualTo EventNames.METRIC_DELIVERY
+        payload["properties"]?.jsonObject.shouldNotBeNull() shouldMatchTo mapOf(
+            "metric" to "opened",
+            "deliveryId" to givenDeliveryId,
+            "recipient" to givenDeviceToken,
+            "actionName" to "p-2"
+        )
+    }
+
+    @Test
     fun metricEvent_givenInAppMetric_expectTrackWithProperties() = runTest {
         val givenDeliveryId = String.random
         val givenMetadata = mapOf(

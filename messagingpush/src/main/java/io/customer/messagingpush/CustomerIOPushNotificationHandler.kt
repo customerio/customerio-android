@@ -19,11 +19,13 @@ import io.customer.messagingpush.di.liveNotificationManager
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushMessageProcessor
 import io.customer.messagingpush.di.pushModuleConfig
+import io.customer.messagingpush.di.pushStoryNotifier
 import io.customer.messagingpush.extensions.*
 import io.customer.messagingpush.processor.BackgroundPushDeliveryMetrics
 import io.customer.messagingpush.processor.BackgroundPushParseResult
 import io.customer.messagingpush.processor.BackgroundPushParser
 import io.customer.messagingpush.processor.PushMessageProcessor
+import io.customer.messagingpush.story.PushStory
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.customer.messagingpush.util.PushTrackingUtil.Companion.DELIVERY_ID_KEY
@@ -55,10 +57,6 @@ internal class CustomerIOPushNotificationHandler(
         const val BODY_KEY = "body"
 
         const val NOTIFICATION_REQUEST_CODE = "requestCode"
-        private const val FCM_METADATA_DEFAULT_NOTIFICATION_ICON =
-            "com.google.firebase.messaging.default_notification_icon"
-        private const val FCM_METADATA_DEFAULT_NOTIFICATION_COLOR =
-            "com.google.firebase.messaging.default_notification_color"
         private const val MAX_BIG_PICTURE_DIMENSION_PX = 1024
         private const val MAX_LARGE_ICON_DP = 64
     }
@@ -162,16 +160,10 @@ internal class CustomerIOPushNotificationHandler(
         @DrawableRes
         val smallIcon: Int =
             remoteMessage.notification?.icon?.let { iconName -> context.getDrawableByName(iconName) }
-                ?: appMetaData?.getMetaDataResource(name = FCM_METADATA_DEFAULT_NOTIFICATION_ICON)
-                ?: context.applicationInfo.icon
+                ?: context.defaultPushSmallIcon(appMetaData)
 
         @ColorInt
-        val tintColor: Int? =
-            remoteMessage.notification?.color?.toColorOrNull()
-                ?: appMetaData?.getMetaDataResource(name = FCM_METADATA_DEFAULT_NOTIFICATION_COLOR)
-                    ?.let { id -> context.getColorOrNull(id) }
-                ?: appMetaData?.getMetaDataString(name = FCM_METADATA_DEFAULT_NOTIFICATION_COLOR)
-                    ?.toColorOrNull()
+        val tintColor: Int? = remoteMessage.notification?.color?.toColorOrNull() ?: context.defaultPushColor(appMetaData)
 
         // set title and body
         val title = bundle.getString(TITLE_KEY) ?: remoteMessage.notification?.title ?: ""
@@ -217,6 +209,33 @@ internal class CustomerIOPushNotificationHandler(
             notificationManager = notificationManager
         )
 
+        val display = context.resources.displayMetrics
+        val maxPictureWidth = display.widthPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
+        val maxPictureHeight = display.heightPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
+        // check for image in data and notification payload to cater for both simple and rich push
+        // data only payload (foreground and background)
+        // notification + data payload (foreground)
+        val imageUrl = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
+        val storyJson = bundle.getString(PushStory.DATA_KEY)
+        val story = PushStory.parse(storyJson)
+        if (storyJson != null && story == null) pushLogger.logShowingPushStoryFallback("the story breaks the payload contract")
+        val picture: Bitmap? = try {
+            if (story == null) {
+                imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight) }
+            } else {
+                val storyNotifier = diGraph.pushStoryNotifier
+                val files = storyNotifier.filesForNewStory(deliveryId)
+                val downloads = files.download(story, fallbackImageUrl = imageUrl)
+                if (downloads.everyPage && storyNotifier.post(files, story, remoteMessage.data, channelId)) return
+                pushLogger.logShowingPushStoryFallback("a page image couldn't be downloaded or drawn")
+                downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
+                    .also { files.delete() }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+
         val requestCode = abs(System.currentTimeMillis().toInt())
         bundle.putInt(NOTIFICATION_REQUEST_CODE, requestCode)
 
@@ -230,18 +249,7 @@ internal class CustomerIOPushNotificationHandler(
             .setTicker(applicationName)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
         tintColor?.let { color -> notificationBuilder.setColor(color) }
-
-        try {
-            // check for image in data and notification payload to cater for both simple and rich push
-            // data only payload (foreground and background)
-            // notification + data payload (foreground)
-            val notificationImage = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
-            if (notificationImage != null) {
-                addImage(context, notificationImage, notificationBuilder, body)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        picture?.let { addImage(context, it, notificationBuilder, body) }
 
         // set pending intent
         val payload = CustomerIOParsedPushPayload(
@@ -269,27 +277,13 @@ internal class CustomerIOPushNotificationHandler(
         notificationManager.notify(requestCode, notification)
     }
 
-    private fun addImage(
-        context: Context,
-        imageUrl: String,
-        builder: NotificationCompat.Builder,
-        body: String,
-        defaultLargeIcon: Bitmap? = null
-    ) {
+    private fun addImage(context: Context, bitmap: Bitmap, builder: NotificationCompat.Builder, body: String) {
         val style = NotificationCompat.BigPictureStyle()
-            .bigLargeIcon(defaultLargeIcon)
+            .bigLargeIcon(null as Bitmap?)
             .setSummaryText(body)
-        val display = context.resources.displayMetrics
-        BitmapDownloader.download(
-            imageUrl,
-            maxWidth = display.widthPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX),
-            maxHeight = display.heightPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
-        )?.let { bitmap ->
-            style.bigPicture(bitmap)
-            val iconSize = (MAX_LARGE_ICON_DP * display.density).roundToInt().coerceAtLeast(1)
-            val largeIcon = BitmapDownloader.squareIcon(bitmap, iconSize)
-            builder.setLargeIcon(largeIcon)
-            builder.setStyle(style)
-        }
+            .bigPicture(bitmap)
+        val iconSize = (MAX_LARGE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        builder.setLargeIcon(BitmapDownloader.squareIcon(bitmap, iconSize))
+        builder.setStyle(style)
     }
 }

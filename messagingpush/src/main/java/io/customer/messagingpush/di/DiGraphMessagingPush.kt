@@ -26,6 +26,7 @@ import io.customer.messagingpush.provider.DeviceTokenProvider
 import io.customer.messagingpush.provider.FCMTokenProviderImpl
 import io.customer.messagingpush.provider.FirebaseTokenSource
 import io.customer.messagingpush.store.PendingPushDeliveryMetric
+import io.customer.messagingpush.story.PushStoryNotifier
 import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.DeepLinkUtilImpl
 import io.customer.messagingpush.util.PushTrackingUtil
@@ -153,6 +154,9 @@ internal val SDKComponent.liveNotificationManager: LiveNotificationManager
             lifecycleClient = liveNotificationLifecycleClient
         )
     }
+
+internal val SDKComponent.pushStoryNotifier: PushStoryNotifier
+    get() = singleton<PushStoryNotifier> { PushStoryNotifier(android().applicationContext, dispatchersProvider) }
 
 internal val SDKComponent.pushDeliveryTracker: PushDeliveryTracker
     get() = singleton<PushDeliveryTracker> { PushDeliveryTrackerImpl() }

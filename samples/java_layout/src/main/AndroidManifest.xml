@@ -170,6 +170,10 @@
             android:name=".ui.livenotification.LiveNotificationDemoActivity"
             android:exported="false"
             android:label="@string/label_live_notification_demo_activity" />
+        <activity
+            android:name=".ui.pushstory.PushStoryDemoActivity"
+            android:exported="false"
+            android:label="@string/label_push_story_demo_activity" />
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"

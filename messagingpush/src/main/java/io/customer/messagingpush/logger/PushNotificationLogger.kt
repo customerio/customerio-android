@@ -198,6 +198,14 @@ internal class PushNotificationLogger(private val logger: Logger) {
         )
     }
 
+    fun logShowingPushStoryFallback(reason: String) {
+        logger.info(tag = TAG, message = "Showing the push story's fallback push: $reason")
+    }
+
+    fun logPushStoryUpdateFailed(error: Exception) {
+        logger.error(tag = TAG, message = "Push story update failed: ${error.message}", throwable = error)
+    }
+
     fun logReceivedEmptyPushMessage() {
         logger.debug(
             tag = TAG,

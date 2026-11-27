@@ -225,6 +225,9 @@ class CustomerIO private constructor(
                 trackMetric(TrackMetric.Push(metric = it.event, deliveryId = it.deliveryId, deviceToken = it.deviceToken))
             }
         }
+        eventBus.subscribe<Event.TrackPushStoryPageOpenedEvent> {
+            trackMetric(TrackMetric.PushStoryPageOpened(deliveryId = it.deliveryId, deviceToken = it.deviceToken, pageId = it.pageId))
+        }
         eventBus.subscribe<Event.TrackInAppMetricEvent> {
             DataPipelinesLogTail.input("bus.inapp_metric", { listOf("metric" to it.event.name, "delivery" to it.deliveryID) }, logInstance) {
                 trackMetric(TrackMetric.InApp(metric = it.event, deliveryId = it.deliveryID, metadata = it.params))

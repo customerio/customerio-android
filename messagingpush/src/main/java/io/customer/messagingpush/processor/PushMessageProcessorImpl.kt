@@ -11,6 +11,7 @@ import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.logger.PushNotificationLogger
 import io.customer.messagingpush.store.PendingPushDeliveryMetric
+import io.customer.messagingpush.story.PushStoryNotifier
 import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.communication.Event
@@ -126,7 +127,7 @@ internal class PushMessageProcessorImpl(
             if (payload == null) {
                 pushLogger.logFailedToHandlePushClick(IllegalArgumentException("Payload is null, cannot handle notification intent"))
             } else {
-                handleNotificationClickIntent(activityContext, payload)
+                handleNotificationClickIntent(activityContext, payload, intent.getStringExtra(PushStoryNotifier.EXTRA_PAGE_ID))
             }
         }.onFailure { ex ->
             pushLogger.logFailedToHandlePushClick(ex)
@@ -135,13 +136,14 @@ internal class PushMessageProcessorImpl(
 
     private fun handleNotificationClickIntent(
         activityContext: Context,
-        payload: CustomerIOParsedPushPayload
+        payload: CustomerIOParsedPushPayload,
+        storyPageId: String?
     ) {
-        trackNotificationClickMetrics(payload)
+        trackNotificationClickMetrics(payload, storyPageId)
         handleNotificationDeepLink(activityContext, payload)
     }
 
-    private fun trackNotificationClickMetrics(payload: CustomerIOParsedPushPayload) {
+    private fun trackNotificationClickMetrics(payload: CustomerIOParsedPushPayload, storyPageId: String?) {
         if (!moduleConfig.autoTrackPushEvents) {
             pushLogger.logPushMetricsAutoTrackingDisabled()
             return
@@ -155,11 +157,19 @@ internal class PushMessageProcessorImpl(
         }
         pushLogger.logTrackingPushMessageOpened(payload)
         eventBus.publish(
-            Event.TrackPushMetricEvent(
-                event = Metric.Opened,
-                deliveryId = payload.cioDeliveryId,
-                deviceToken = payload.cioDeliveryToken
-            )
+            if (storyPageId == null) {
+                Event.TrackPushMetricEvent(
+                    event = Metric.Opened,
+                    deliveryId = payload.cioDeliveryId,
+                    deviceToken = payload.cioDeliveryToken
+                )
+            } else {
+                Event.TrackPushStoryPageOpenedEvent(
+                    deliveryId = payload.cioDeliveryId,
+                    deviceToken = payload.cioDeliveryToken,
+                    pageId = storyPageId
+                )
+            }
         )
     }
 

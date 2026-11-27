@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLConnection
@@ -25,24 +26,43 @@ internal object BitmapDownloader {
     fun download(imageUrl: String, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? = runBlocking {
         withContext(Dispatchers.IO) {
             try {
-                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_TRANSFER_DURATION_MS)
-                val connection = URL(imageUrl).openConnection().apply {
-                    connectTimeout = MAX_TRANSFER_DURATION_MS.toInt()
-                    readTimeout = MAX_TRANSFER_DURATION_MS.toInt()
-                }
-                if (connection.contentLength > MAX_DOWNLOAD_BYTES) {
-                    throw IOException("Image exceeds the download limit")
-                }
-                val bytes = connection.getInputStream().use { input ->
-                    readBounded(input, connection, deadline)
-                }
-                remainingMillis(deadline)
-                decodeSampled(bytes, maxWidth, maxHeight, centerCrop)
+                val bytes = ByteArrayOutputStream()
+                transfer(imageUrl, bytes, deadline())
+                decodeSampled(bytes.toByteArray(), maxWidth, maxHeight, centerCrop)
             } catch (e: Exception) {
                 SDKComponent.logger.error("Failed to download bitmap from '$imageUrl': ${e.message}")
                 null
             }
         }
+    }
+
+    /** A deadline [MAX_TRANSFER_DURATION_MS] from now, in [System.nanoTime] terms. */
+    fun deadline(): Long = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MAX_TRANSFER_DURATION_MS)
+
+    /**
+     * Streams the image at [imageUrl] into [file] by [deadline], holding no more than a read buffer in memory.
+     * Returns false when the transfer fails or the file isn't an image this class can decode.
+     */
+    fun downloadToFile(imageUrl: String, file: File, deadline: Long): Boolean = try {
+        file.outputStream().use { output -> transfer(imageUrl, output, deadline) }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        validDimensions(bounds)
+    } catch (e: Exception) {
+        SDKComponent.logger.error("Failed to download image from '$imageUrl': ${e.message}")
+        false
+    }
+
+    private fun transfer(imageUrl: String, output: OutputStream, deadline: Long) {
+        val connection = URL(imageUrl).openConnection().apply {
+            connectTimeout = remainingMillis(deadline)
+            readTimeout = remainingMillis(deadline)
+        }
+        if (connection.contentLength > MAX_DOWNLOAD_BYTES) {
+            throw IOException("Image exceeds the download limit")
+        }
+        connection.getInputStream().use { input -> readBounded(input, output, connection, deadline) }
+        remainingMillis(deadline)
     }
 
     fun decodeFile(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
@@ -164,19 +184,19 @@ internal object BitmapDownloader {
             bounds.outHeight in 1..MAX_SOURCE_DIMENSION_PX &&
             bounds.outWidth.toLong() * bounds.outHeight <= MAX_SOURCE_PIXELS
 
-    private fun readBounded(input: InputStream, connection: URLConnection, deadline: Long): ByteArray {
-        val output = ByteArrayOutputStream()
+    private fun readBounded(input: InputStream, output: OutputStream, connection: URLConnection, deadline: Long) {
         val chunk = ByteArray(8 * 1024)
+        var total = 0
         while (true) {
             connection.readTimeout = remainingMillis(deadline)
             val count = input.read(chunk)
             if (count == -1) break
-            if (output.size() + count > MAX_DOWNLOAD_BYTES) {
+            total += count
+            if (total > MAX_DOWNLOAD_BYTES) {
                 throw IOException("Image exceeds the download limit")
             }
             output.write(chunk, 0, count)
         }
-        return output.toByteArray()
     }
 
     private fun remainingMillis(deadline: Long): Int {

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A push story's expanded view, one page at a time. RemoteViews supports only these view types. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/cio_push_story_page"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/cio_push_story_image_height">
+
+        <!-- Its description is the page title, set when the page is drawn. -->
+        <ImageView
+            android:id="@+id/cio_push_story_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            tools:ignore="ContentDescription" />
+
+        <ImageButton
+            android:id="@+id/cio_push_story_previous"
+            android:layout_width="@dimen/cio_push_story_arrow_size"
+            android:layout_height="@dimen/cio_push_story_arrow_size"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/cio_push_story_arrow_background"
+            android:contentDescription="@string/cio_push_story_previous"
+            android:src="@drawable/cio_push_story_previous" />
+
+        <ImageButton
+            android:id="@+id/cio_push_story_next"
+            android:layout_width="@dimen/cio_push_story_arrow_size"
+            android:layout_height="@dimen/cio_push_story_arrow_size"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/cio_push_story_arrow_background"
+            android:contentDescription="@string/cio_push_story_next"
+            android:src="@drawable/cio_push_story_next" />
+
+        <TextView
+            android:id="@+id/cio_push_story_indicator"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:background="@drawable/cio_push_story_indicator_background"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/cio_push_story_title"
+        style="@style/TextAppearance.Compat.Notification.Title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:maxLines="1" />
+
+    <TextView
+        android:id="@+id/cio_push_story_subtitle"
+        style="@style/TextAppearance.Compat.Notification"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1" />
+</LinearLayout>

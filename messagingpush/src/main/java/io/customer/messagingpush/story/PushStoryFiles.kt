@@ -1,0 +1,86 @@
+package io.customer.messagingpush.story
+
+import android.content.Context
+import io.customer.messagingpush.util.BitmapDownloader
+import io.customer.sdk.core.di.SDKComponent
+import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * One story notification's directory: its page images, the fallback push's image, and the [State] a redraw
+ * starts from. A story that is no longer showing has no directory, which is how a queued redraw knows to stop.
+ */
+internal class PushStoryFiles private constructor(val notificationId: Int, private val dir: File) {
+
+    @Serializable
+    data class State(
+        val data: Map<String, String>,
+        val channelId: String,
+        val postedAt: Long,
+        val page: Int
+    )
+
+    class Downloads(val everyPage: Boolean, val fallbackImage: File?)
+
+    fun page(index: Int) = File(dir, "page-$index")
+
+    /**
+     * Downloads every page, and the fallback push's image unless it's also a page, in parallel and by one
+     * deadline: the time a single rich push image gets today, so a story that falls back is no slower.
+     * Images stream to disk, so memory stays at a read buffer per download whatever the page count.
+     */
+    fun download(story: PushStory, fallbackImageUrl: String?): Downloads {
+        dir.mkdirs()
+        val deadline = BitmapDownloader.deadline()
+        val fallbackPage = story.pages.indexOfFirst { it.image == fallbackImageUrl }
+        val targets = story.pages.mapIndexed { index, page -> page.image to page(index) } +
+            listOfNotNull(fallbackImageUrl?.takeIf { fallbackPage < 0 }?.let { it to File(dir, "fallback") })
+        val downloaded = runBlocking(SDKComponent.dispatchersProvider.background) {
+            targets.map { (url, file) -> async { BitmapDownloader.downloadToFile(url, file, deadline) } }.awaitAll()
+        }
+        val fallbackImage = when {
+            fallbackImageUrl == null -> null
+            fallbackPage >= 0 -> page(fallbackPage).takeIf { downloaded[fallbackPage] }
+            else -> targets.last().second.takeIf { downloaded.last() }
+        }
+        return Downloads(everyPage = downloaded.take(story.pages.size).all { it }, fallbackImage = fallbackImage)
+    }
+
+    fun readState(): State? = runCatching { Json.decodeFromString<State>(stateFile().readText()) }.getOrNull()
+
+    fun writeState(state: State) {
+        // Renamed into place so a reader never sees half a file.
+        val partial = File(dir, "$STATE_FILE.partial")
+        partial.writeText(Json.encodeToString(State.serializer(), state))
+        partial.renameTo(stateFile())
+    }
+
+    fun delete() {
+        dir.deleteRecursively()
+    }
+
+    private fun stateFile() = File(dir, STATE_FILE)
+
+    companion object {
+        private const val ROOT = "cio_push_stories"
+        private const val STATE_FILE = "state.json"
+
+        fun of(context: Context, notificationId: Int) =
+            PushStoryFiles(notificationId, File(File(context.cacheDir, ROOT), notificationId.toString()))
+
+        /**
+         * The files for a story arriving now. Clears out stories no longer [showing]: a tap or swipe deletes its
+         * story's files, but a reboot or a force stop removes notifications without a delete intent.
+         */
+        fun forNewStory(context: Context, notificationId: Int, showing: Set<Int>): PushStoryFiles {
+            File(context.cacheDir, ROOT).listFiles()
+                ?.filter { it.name.toIntOrNull() !in showing }
+                ?.forEach { it.deleteRecursively() }
+            return of(context, notificationId)
+        }
+    }
+}

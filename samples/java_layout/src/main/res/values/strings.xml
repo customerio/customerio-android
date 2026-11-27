@@ -189,6 +189,14 @@
     <string name="inbox_delete_cancel">Cancel</string>
     <string name="inbox_message_deleted">Message deleted</string>
 
+    <!-- Push Story Demo -->
+    <string name="push_story_demo">Push Story Demo</string>
+    <string name="label_push_story_demo_activity">PushStoryDemoActivity</string>
+    <string name="push_story_demo_hint">Each button sends a push through the SDK. Expand the story, use the arrows to change page, and tap a page to open its link.</string>
+    <string name="push_story_send_story">Send a 3-page story</string>
+    <string name="push_story_send_invalid_story">Send an invalid story (fallback)</string>
+    <string name="push_story_send_broken_image_story">Send a story with a broken image (fallback)</string>
+
     <!-- Live Notification Demo -->
     <string name="live_notification_demo">Live Notification Demo</string>
     <string name="label_live_notification_demo_activity">LiveNotificationDemoActivity</string>

@@ -24,9 +24,10 @@ internal data class PushStory(val pages: List<Page>) {
 
     companion object {
         const val DATA_KEY = "cio_story"
+        const val MIN_PAGES = 2
 
         // Services sends 2 to 5 pages. Accepting up to 10 lets it raise that without an app update.
-        private val PAGE_COUNT = 2..10
+        private val PAGE_COUNT = MIN_PAGES..10
 
         // The id travels back as the opened event's action name, which the backend checks with this rule.
         private val PAGE_ID = Regex("[a-z0-9_-]{1,32}")

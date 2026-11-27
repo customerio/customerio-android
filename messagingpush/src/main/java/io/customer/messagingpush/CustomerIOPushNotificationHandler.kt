@@ -226,8 +226,10 @@ internal class CustomerIOPushNotificationHandler(
                 val storyNotifier = diGraph.pushStoryNotifier
                 val files = storyNotifier.filesForNewStory(deliveryId)
                 val downloads = files.download(story, fallbackImageUrl = imageUrl)
-                if (downloads.everyPage && storyNotifier.post(files, story, remoteMessage.data, channelId)) return
-                pushLogger.logShowingPushStoryFallback("a page image couldn't be downloaded or drawn")
+                // A page whose image fails is left out, as long as two pages remain to move between.
+                if (downloads.pages.size < story.pages.size) pushLogger.logPushStoryPagesLeftOut(story.pages.size - downloads.pages.size)
+                if (downloads.pages.size >= PushStory.MIN_PAGES && storyNotifier.post(files, story, downloads.pages, remoteMessage.data, channelId)) return
+                pushLogger.logShowingPushStoryFallback("fewer than two pages could be downloaded and drawn")
                 downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
                     .also { files.delete() }
             }

@@ -202,6 +202,10 @@ internal class PushNotificationLogger(private val logger: Logger) {
         logger.info(tag = TAG, message = "Showing the push story's fallback push: $reason")
     }
 
+    fun logPushStoryPagesLeftOut(count: Int) {
+        logger.info(tag = TAG, message = "Leaving $count page(s) out of the push story: their images didn't download in time or decode")
+    }
+
     fun logPushStoryUpdateFailed(error: Exception) {
         logger.error(tag = TAG, message = "Push story update failed: ${error.message}", throwable = error)
     }

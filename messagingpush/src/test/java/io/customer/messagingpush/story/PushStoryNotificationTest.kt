@@ -94,16 +94,32 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun handleMessage_givenPageImageMissing_expectRichPushWithFallbackImage() {
+    fun handleMessage_givenOnePageImageMissing_expectStoryWithoutThatPage() {
+        receive(page("p-1", Color.RED), Page("p-2", images.missingImage()), page("p-3", Color.YELLOW))
+        expandedStory().text(R.id.cio_push_story_indicator) shouldBeEqualTo "1 / 2"
+
+        expandedStory().tap(R.id.cio_push_story_next)
+        val page = expandedStory()
+        page.text(R.id.cio_push_story_indicator) shouldBeEqualTo "2 / 2"
+        page.imageColor() shouldBeEqualTo Color.YELLOW
+        page.tap(R.id.cio_push_story_page)
+        openNextStartedActivity()
+
+        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
+            Event.TrackPushStoryPageOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", pageId = "p-3")
+    }
+
+    @Test
+    fun handleMessage_givenOnlyOnePageImageLoads_expectRichPushWithFallbackImage() {
         receive(page("p-1", Color.RED), Page("p-2", images.missingImage()))
 
         shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
     }
 
     @Test
-    fun handleMessage_givenPageImageMissingAndFallbackImageIsAPage_expectThatPageAsPicture() {
+    fun handleMessage_givenOnlyOnePageImageLoadsAndFallbackImageIsThatPage_expectItAsPicture() {
         val page2 = page("p-2", Color.BLUE)
-        receive(page("p-1", Color.RED), page2, Page("p-3", images.missingImage()), fallbackImage = page2.image)
+        receive(Page("p-1", images.missingImage()), page2, Page("p-3", images.missingImage()), fallbackImage = page2.image)
 
         shownNotifications().single().pictureColor() shouldBeEqualTo Color.BLUE
     }

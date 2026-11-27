@@ -23,6 +23,7 @@ import io.customer.messagingpush.CustomerIOFirebaseMessagingService;
 public class PushStoryDemoActivity extends BaseActivity<ActivityPushStoryDemoBinding> {
 
     private static final String PAGE_1_IMAGE = image("4F46E5", "Page+1");
+    private static final String BROKEN_IMAGE = "https://placehold.co/this-image-does-not-exist.png";
 
     // The SDK downloads a story's images while it handles the push, so pushes are sent off the main thread.
     private final ExecutorService pushes = Executors.newSingleThreadExecutor();
@@ -40,13 +41,28 @@ public class PushStoryDemoActivity extends BaseActivity<ActivityPushStoryDemoBin
                 page("jackets", image("059669", "Page+2"), "Rain jackets", "Opens Login", "java-sample://login"),
                 page("bags", image("DC2626", "Page+3"), "Weekend bags", "No link of its own, so it opens the message's", null)
         ));
+        // Large photos and a white page, to check memory on small devices and the arrows on a light image.
+        binding.sendLargeStoryButton.setOnClickListener(v -> send(
+                page("forest", "https://picsum.photos/id/10/4000/2000.jpg", "Forest", "4000 x 2000 photo", null),
+                page("white", "https://placehold.co/4000x2000/FFFFFF/000000/png?text=White+page", "White page", "Arrows on a light image", null),
+                page("river", "https://picsum.photos/id/1015/4000/2000.jpg", "River", "4000 x 2000 photo", null),
+                page("dog", "https://picsum.photos/id/1025/4000/2000.jpg", "Dog", "4000 x 2000 photo", null),
+                page("coast", "https://picsum.photos/id/1043/4000/2000.jpg", "Coast", "4000 x 2000 photo", null)
+        ));
         // One page breaks the contract, so the SDK shows the ordinary rich push instead.
         binding.sendInvalidStoryButton.setOnClickListener(v -> send(
                 page("shoes", PAGE_1_IMAGE, "Summer sneakers", null, "java-sample://settings")
         ));
+        // The SDK leaves out a page whose image fails while two pages remain.
+        binding.sendStoryWithBrokenPageButton.setOnClickListener(v -> send(
+                page("shoes", PAGE_1_IMAGE, "Summer sneakers", null, "java-sample://settings"),
+                page("missing", BROKEN_IMAGE, "Missing image", null, null),
+                page("bags", image("DC2626", "Page+3"), "Weekend bags", null, null)
+        ));
+        // With one page left, the SDK shows the ordinary rich push instead.
         binding.sendBrokenImageStoryButton.setOnClickListener(v -> send(
                 page("shoes", PAGE_1_IMAGE, "Summer sneakers", null, "java-sample://settings"),
-                page("missing", "https://placehold.co/this-image-does-not-exist.png", "Missing image", null, null)
+                page("missing", BROKEN_IMAGE, "Missing image", null, null)
         ));
     }
 

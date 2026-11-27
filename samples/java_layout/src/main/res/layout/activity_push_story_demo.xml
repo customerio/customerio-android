@@ -39,12 +39,28 @@
             android:text="@string/push_story_send_story" />
 
         <Button
+            android:id="@+id/send_large_story_button"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_default"
+            android:text="@string/push_story_send_large_story" />
+
+        <Button
             android:id="@+id/send_invalid_story_button"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_default"
             android:text="@string/push_story_send_invalid_story" />
+
+        <Button
+            android:id="@+id/send_story_with_broken_page_button"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_default"
+            android:text="@string/push_story_send_story_with_broken_page" />
 
         <Button
             android:id="@+id/send_broken_image_story_button"

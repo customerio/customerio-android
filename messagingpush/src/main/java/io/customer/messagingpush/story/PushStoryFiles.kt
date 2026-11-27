@@ -18,15 +18,18 @@ import kotlinx.serialization.json.Json
  */
 internal class PushStoryFiles private constructor(val notificationId: Int, private val dir: File) {
 
+    /** [pages] are the indexes of the story's pages that downloaded, and [current] the position showing among them. */
     @Serializable
     data class State(
         val data: Map<String, String>,
         val channelId: String,
         val postedAt: Long,
-        val page: Int
+        val pages: List<Int>,
+        val current: Int
     )
 
-    class Downloads(val everyPage: Boolean, val fallbackImage: File?)
+    /** [pages] are the indexes of the story's pages whose images downloaded. */
+    class Downloads(val pages: List<Int>, val fallbackImage: File?)
 
     fun page(index: Int) = File(dir, "page-$index")
 
@@ -55,7 +58,7 @@ internal class PushStoryFiles private constructor(val notificationId: Int, priva
             fallbackPage >= 0 -> page(fallbackPage).takeIf { downloaded[fallbackPage] }
             else -> targets.last().second.takeIf { downloaded.last() }
         }
-        return Downloads(everyPage = downloaded.take(story.pages.size).all { it }, fallbackImage = fallbackImage)
+        return Downloads(pages = story.pages.indices.filter { downloaded[it] }, fallbackImage = fallbackImage)
     }
 
     fun readState(): State? = runCatching { Json.decodeFromString<State>(stateFile().readText()) }.getOrNull()

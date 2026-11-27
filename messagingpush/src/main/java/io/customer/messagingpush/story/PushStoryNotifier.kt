@@ -49,9 +49,9 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
     fun filesForNewStory(deliveryId: String): PushStoryFiles =
         PushStoryFiles.forNewStory(context, notificationId = deliveryId.hashCode(), showing = showing())
 
-    /** Shows a story that just arrived at its first page. False when it can't be drawn. */
-    fun post(files: PushStoryFiles, story: PushStory, data: Map<String, String>, channelId: String): Boolean {
-        val state = PushStoryFiles.State(data = data, channelId = channelId, postedAt = System.currentTimeMillis(), page = 0)
+    /** Shows a story that just arrived, with the [pages] whose images downloaded. False when it can't be drawn. */
+    fun post(files: PushStoryFiles, story: PushStory, pages: List<Int>, data: Map<String, String>, channelId: String): Boolean {
+        val state = PushStoryFiles.State(data, channelId, postedAt = System.currentTimeMillis(), pages = pages, current = 0)
         files.writeState(state)
         val notification = compose(files, story, state) ?: return false
         notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
@@ -62,7 +62,7 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         val files = PushStoryFiles.of(context, notificationId)
         val state = files.readState() ?: return@enqueue
         val story = PushStory.parse(state.data[PushStory.DATA_KEY]) ?: return@enqueue
-        val moved = state.copy(page = (state.page + step).mod(story.pages.size))
+        val moved = state.copy(current = (state.current + step).mod(state.pages.size))
         val notification = compose(files, story, moved) ?: return@enqueue
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
         if (notificationId !in showing()) return@enqueue
@@ -94,7 +94,10 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         notificationManager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.map { it.id }.toSet()
 
     private fun compose(files: PushStoryFiles, story: PushStory, state: PushStoryFiles.State): Notification? {
-        val picture = BitmapDownloader.decodeFile(files.page(state.page), PAGE_WIDTH_PX, PAGE_HEIGHT_PX) ?: return null
+        val index = state.pages[state.current]
+        // Pages are 2:1, decoded no wider than the screen, so the bitmap the expanded view holds stays within 2 MB.
+        val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_PAGE_WIDTH_PX)
+        val picture = BitmapDownloader.decodeFile(files.page(index), width, width / 2) ?: return null
         val data = state.data
         val title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty()
         val body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
@@ -122,7 +125,7 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         // Set after the host's callback, since the story doesn't work without them.
         return builder
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomBigContentView(pageView(files.notificationId, story, state.page, picture, payload))
+            .setCustomBigContentView(pageView(files.notificationId, story.pages[index], state, picture, payload))
             .setContentIntent(openIntent(files.notificationId, payload, pageId = null))
             .setDeleteIntent(broadcast(files.notificationId, ACTION_DISMISS))
             .build()
@@ -130,12 +133,12 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
 
     private fun pageView(
         notificationId: Int,
-        story: PushStory,
-        index: Int,
+        page: PushStory.Page,
+        state: PushStoryFiles.State,
         picture: Bitmap,
         payload: CustomerIOParsedPushPayload
     ): RemoteViews {
-        val page = story.pages[index]
+        val position = state.current + 1
         return RemoteViews(context.packageName, R.layout.cio_push_story).apply {
             setImageViewBitmap(R.id.cio_push_story_image, picture)
             setContentDescription(R.id.cio_push_story_image, page.title)
@@ -143,11 +146,11 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
             setTextOrHide(R.id.cio_push_story_subtitle, page.subtitle)
             setTextViewText(
                 R.id.cio_push_story_indicator,
-                context.getString(R.string.cio_push_story_indicator, index + 1, story.pages.size)
+                context.getString(R.string.cio_push_story_indicator, position, state.pages.size)
             )
             setContentDescription(
                 R.id.cio_push_story_indicator,
-                context.getString(R.string.cio_push_story_indicator_description, index + 1, story.pages.size)
+                context.getString(R.string.cio_push_story_indicator_description, position, state.pages.size)
             )
             setOnClickPendingIntent(
                 R.id.cio_push_story_page,
@@ -193,8 +196,6 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         private const val URI_SCHEME = "cio-push-story"
         private const val PENDING_INTENT_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
-        // Pages are 2:1. This keeps the bitmap the expanded view holds at 2 MB.
-        private const val PAGE_WIDTH_PX = 1024
-        private const val PAGE_HEIGHT_PX = 512
+        private const val MAX_PAGE_WIDTH_PX = 1024
     }
 }

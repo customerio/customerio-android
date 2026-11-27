@@ -194,7 +194,9 @@
     <string name="label_push_story_demo_activity">PushStoryDemoActivity</string>
     <string name="push_story_demo_hint">Each button sends a push through the SDK. Expand the story, use the arrows to change page, and tap a page to open its link.</string>
     <string name="push_story_send_story">Send a 3-page story</string>
+    <string name="push_story_send_large_story">Send a 5-page story with large photos</string>
     <string name="push_story_send_invalid_story">Send an invalid story (fallback)</string>
+    <string name="push_story_send_story_with_broken_page">Send a 3-page story with one broken image</string>
     <string name="push_story_send_broken_image_story">Send a story with a broken image (fallback)</string>
 
     <!-- Live Notification Demo -->

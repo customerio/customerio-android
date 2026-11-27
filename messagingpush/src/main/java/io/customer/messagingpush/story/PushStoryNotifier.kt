@@ -103,7 +103,7 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
 
     private fun compose(files: PushStoryFiles, story: PushStory, state: PushStoryFiles.State): Notification? {
         val index = state.pages[state.current]
-        // Pages are 2:1, decoded no wider than the screen, so the bitmap the expanded view holds stays within 2 MB.
+        // Pages are 2:1, decoded no wider than the screen.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_PAGE_WIDTH_PX)
         val picture = BitmapDownloader.decodeFile(files.page(index), width, width / 2) ?: return null
         val data = state.data
@@ -197,6 +197,8 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         private const val URI_SCHEME = "cio-push-story"
         private const val PENDING_INTENT_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
-        private const val MAX_PAGE_WIDTH_PX = 1024
+        // 960 x 480 ARGB_8888 is 1,843,200 bytes. Android warns that a custom notification view over 2,000,000
+        // bytes of bitmaps may be stripped.
+        private const val MAX_PAGE_WIDTH_PX = 960
     }
 }

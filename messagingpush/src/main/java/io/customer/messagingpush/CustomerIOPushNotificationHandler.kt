@@ -3,7 +3,6 @@ package io.customer.messagingpush
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.RingtoneManager
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
@@ -241,16 +240,8 @@ internal class CustomerIOPushNotificationHandler(
         val requestCode = abs(System.currentTimeMillis().toInt())
         bundle.putInt(NOTIFICATION_REQUEST_CODE, requestCode)
 
-        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val notificationBuilder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(smallIcon)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setSound(defaultSoundUri)
-            .setTicker(applicationName)
+        val notificationBuilder = context.pushNotificationBuilder(channelId, title, body, smallIcon, tintColor)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        tintColor?.let { color -> notificationBuilder.setColor(color) }
         picture?.let { addImage(context, it, notificationBuilder, body) }
 
         // set pending intent

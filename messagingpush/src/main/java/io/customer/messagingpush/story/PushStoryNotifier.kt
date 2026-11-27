@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.media.RingtoneManager
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -20,6 +19,7 @@ import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushModuleConfig
 import io.customer.messagingpush.extensions.defaultPushColor
 import io.customer.messagingpush.extensions.defaultPushSmallIcon
+import io.customer.messagingpush.extensions.pushNotificationBuilder
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
@@ -62,8 +62,16 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
         val files = PushStoryFiles.of(context, notificationId)
         val state = files.readState() ?: return@enqueue
         val story = PushStory.parse(state.data[PushStory.DATA_KEY]) ?: return@enqueue
-        val moved = state.copy(current = (state.current + step).mod(state.pages.size))
-        val notification = compose(files, story, moved) ?: return@enqueue
+        var moved = state.copy(current = (state.current + step).mod(state.pages.size))
+        var notification = compose(files, story, moved)
+        // The system can delete cached files while a story shows, so drop a page whose image is gone and try the next.
+        while (notification == null && moved.pages.size > PushStory.MIN_PAGES) {
+            val remaining = moved.pages - moved.pages[moved.current]
+            val from = if (step > 0) moved.current - 1 else moved.current
+            moved = moved.copy(pages = remaining, current = (from + step).mod(remaining.size))
+            notification = compose(files, story, moved)
+        }
+        notification ?: return@enqueue
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
         if (notificationId !in showing()) return@enqueue
         notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
@@ -110,20 +118,13 @@ internal class PushStoryNotifier(private val context: Context, dispatchers: Disp
             body = body
         )
         // No large icon: from Android 12 the expanded view keeps room for it, which halves the page image.
-        val builder = NotificationCompat.Builder(context, state.channelId)
-            .setSmallIcon(context.defaultPushSmallIcon())
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
-            .setTicker(context.applicationInfo.loadLabel(context.packageManager))
-            // A redraw keeps the arrival time and stays silent.
+        val builder = context.pushNotificationBuilder(state.channelId, title, body, context.defaultPushSmallIcon(), context.defaultPushColor())
+            // A redraw keeps the arrival time.
             .setWhen(state.postedAt)
-            .setOnlyAlertOnce(true)
-        context.defaultPushColor()?.let { color -> builder.setColor(color) }
         SDKComponent.pushModuleConfig.notificationCallback?.onNotificationComposed(payload, builder)
-        // Set after the host's callback, since the story doesn't work without them.
+        // Set after the host's callback, since the story doesn't work without them and a redraw must not alert again.
         return builder
+            .setOnlyAlertOnce(true)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomBigContentView(pageView(files.notificationId, story.pages[index], state, picture, payload))
             .setContentIntent(openIntent(files.notificationId, payload, pageId = null))

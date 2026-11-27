@@ -37,6 +37,7 @@ import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.events.Metric
 import io.mockk.every
 import io.mockk.mockk
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -161,6 +162,19 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun next_givenNextPageImageEvictedFromTheCache_expectThePageAfterIt() {
+        receive(page("p-1", Color.RED), page("p-2", Color.BLUE), page("p-3", Color.YELLOW))
+
+        // The system deletes cache files under storage pressure; page 2's image is "page-1".
+        File(applicationMock.cacheDir, "cio_push_stories").walk().filter { it.name == "page-1" }.forEach { it.delete() }
+        expandedStory().tap(R.id.cio_push_story_next)
+
+        val page = expandedStory()
+        page.text(R.id.cio_push_story_indicator) shouldBeEqualTo "2 / 2"
+        page.imageColor() shouldBeEqualTo Color.YELLOW
+    }
+
+    @Test
     fun previous_givenFirstPage_expectLastPage() {
         receive(page("p-1", Color.RED), page("p-2", Color.BLUE), page("p-3", Color.YELLOW))
 
@@ -233,13 +247,14 @@ internal class PushStoryNotificationTest : IntegrationTest() {
     @Test
     fun next_givenHostCustomizesTheNotification_expectCustomizationKeptAndStoryControlsKept() {
         val hostIntent = PendingIntent.getActivity(applicationMock, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent) }
+        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent).setOnlyAlertOnce(false) }
         receive(page("p-1", Color.RED), page("p-2", Color.BLUE))
 
         expandedStory().tap(R.id.cio_push_story_next)
 
         story().color shouldBeEqualTo Color.MAGENTA
         story().contentIntent shouldNotBeEqualTo hostIntent
+        (story().flags and Notification.FLAG_ONLY_ALERT_ONCE) shouldNotBeEqualTo 0
         expandedStory().imageColor() shouldBeEqualTo Color.BLUE
     }
 

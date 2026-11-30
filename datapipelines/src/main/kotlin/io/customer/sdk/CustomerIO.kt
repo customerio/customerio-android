@@ -2,7 +2,6 @@ package io.customer.sdk
 
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.Lifecycle
-import com.segment.analytics.kotlin.android.Analytics
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.emptyJsonObject
@@ -16,10 +15,14 @@ import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.di.analyticsFactory
 import io.customer.datapipelines.di.dataPipelinesLogger
 import io.customer.datapipelines.extensions.asMap
+import io.customer.datapipelines.extensions.createAnalytics
 import io.customer.datapipelines.extensions.sanitizeForJson
 import io.customer.datapipelines.extensions.type
 import io.customer.datapipelines.extensions.updateAnalyticsConfig
 import io.customer.datapipelines.extensions.withDeviceTokenType
+import io.customer.datapipelines.handoff.DataPipelinesLogTail
+import io.customer.datapipelines.handoff.SegmentGateway
+import io.customer.datapipelines.handoff.gateway
 import io.customer.datapipelines.migration.AnalyticsStorageMigration
 import io.customer.datapipelines.migration.TrackingMigrationProcessor
 import io.customer.datapipelines.plugins.ApplicationLifecyclePlugin
@@ -121,7 +124,7 @@ class CustomerIO private constructor(
             newKey = newKey
         )
         storageMigration.copyIdentity(previousKey = previousKey, newKey = newKey)
-        Analytics(
+        createAnalytics(
             writeKey = newKey,
             context = androidSDKComponent.applicationContext,
             configs = updateAnalyticsConfig(
@@ -138,6 +141,12 @@ class CustomerIO private constructor(
             )
         }
     }
+
+    // Numbers this instance in the hand-off log; the gateway below logs under it
+    internal val logInstance: Int = DataPipelinesLogTail.newInstance()
+
+    // Every call into Segment goes through here, so each one is logged as a hand-off
+    private val segment: SegmentGateway = analytics.gateway()
 
     // Seeded from storage so a cold start can delete the stored device (token change, profile
     // switch, clearIdentify) before the token is registered again.
@@ -202,21 +211,27 @@ class CustomerIO private constructor(
     }
 
     /** Stores the userId before publishing so subscribers that read [secureUserStore] don't race the event. */
-    private fun publishUserChanged(userId: String? = analytics.userId()) {
-        val anonymousId = analytics.anonymousId()
+    private fun publishUserChanged(userId: String? = segment.userId()) {
+        val anonymousId = segment.anonymousId()
         secureUserStore.saveUserId(userId)
         eventBus.publish(Event.UserChangedEvent(userId = userId, anonymousId = anonymousId))
     }
 
     private fun subscribeToJourneyEvents() {
         eventBus.subscribe<Event.TrackPushMetricEvent> {
-            trackMetric(TrackMetric.Push(metric = it.event, deliveryId = it.deliveryId, deviceToken = it.deviceToken))
+            DataPipelinesLogTail.input("bus.push_metric", { listOf("metric" to it.event.name, "delivery" to it.deliveryId) }, logInstance) {
+                trackMetric(TrackMetric.Push(metric = it.event, deliveryId = it.deliveryId, deviceToken = it.deviceToken))
+            }
         }
         eventBus.subscribe<Event.TrackInAppMetricEvent> {
-            trackMetric(TrackMetric.InApp(metric = it.event, deliveryId = it.deliveryID, metadata = it.params))
+            DataPipelinesLogTail.input("bus.inapp_metric", { listOf("metric" to it.event.name, "delivery" to it.deliveryID) }, logInstance) {
+                trackMetric(TrackMetric.InApp(metric = it.event, deliveryId = it.deliveryID, metadata = it.params))
+            }
         }
         eventBus.subscribe<Event.RegisterDeviceTokenEvent> {
-            registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
+            DataPipelinesLogTail.input("bus.register_token", { listOf("token" to it.token) }, logInstance) {
+                registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
+            }
         }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
             // Snapshotted userId (if any) overrides current SDK identity for this one event so a
@@ -232,12 +247,14 @@ class CustomerIO private constructor(
                     transitionTimestamp?.let { timestamp = it }
                 }
             }
-            track(
-                name = EventNames.GEOFENCE_TRANSITION,
-                properties = geofenceEvent.properties.sanitizeForJson(),
-                serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
-                enrichment = enrichment
-            )
+            DataPipelinesLogTail.input("bus.geofence_transition", instance = logInstance) {
+                track(
+                    name = EventNames.GEOFENCE_TRANSITION,
+                    properties = geofenceEvent.properties.sanitizeForJson(),
+                    serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                    enrichment = enrichment
+                )
+            }
         }
     }
 
@@ -314,18 +331,18 @@ class CustomerIO private constructor(
     @Deprecated("Use setProfileAttributes() function instead")
     @set:JvmName("setProfileAttributesDeprecated")
     override var profileAttributes: CustomAttributes
-        get() = analytics.traits() ?: emptyMap()
+        get() = segment.traits() ?: emptyMap()
         set(value) {
             setProfileAttributes(value)
         }
 
-    override fun setProfileAttributes(attributes: CustomAttributes) {
+    override fun setProfileAttributes(attributes: CustomAttributes) = DataPipelinesLogTail.input("api.profile_attributes", { listOf("attrs" to attributes.size.toString()) }) {
         val identifier = lastIdentifiedUserIdThisSession ?: this.userId
         if (identifier != null) {
             identify(userId = identifier, traits = attributes)
         } else {
-            logger.debug("No user profile found, updating sanitized traits for anonymous user ${analytics.anonymousId()}")
-            analytics.identify(traits = attributes.sanitizeForJson())
+            logger.debug("No user profile found, updating sanitized traits for anonymous user ${segment.anonymousId()}")
+            segment.identify(traits = attributes.sanitizeForJson(), serializationStrategy = JsonAnySerializer.serializersModule.serializer())
         }
     }
 
@@ -376,7 +393,7 @@ class CustomerIO private constructor(
 
         logger.info("identify profile with identifier $userId and traits $traits")
 
-        analytics.identify(
+        segment.identify(
             userId = userId,
             traits = traits,
             serializationStrategy = serializationStrategy
@@ -417,7 +434,7 @@ class CustomerIO private constructor(
      */
     private fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) {
         logger.debug("track an event with name $name and attributes $properties")
-        analytics.track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment)
+        segment.track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment)
     }
 
     /**
@@ -427,7 +444,7 @@ class CustomerIO private constructor(
     override fun <T> screenImpl(title: String, properties: T, serializationStrategy: SerializationStrategy<T>) {
         logger.debug("track a screen with title $title, properties $properties")
         eventBus.publish(Event.ScreenViewedEvent(name = title))
-        analytics.screen(title = title, properties = properties, serializationStrategy = serializationStrategy)
+        segment.screen(title = title, properties = properties, serializationStrategy = serializationStrategy)
     }
 
     override fun clearIdentifyImpl() {
@@ -460,9 +477,9 @@ class CustomerIO private constructor(
         secureUserStore.clearAll()
         // publish event to EventBus for other modules to consume
         eventBus.publish(Event.ResetEvent)
-        analytics.reset()
+        segment.reset()
 
-        val newAnonymousId = analytics.anonymousId()
+        val newAnonymousId = segment.anonymousId()
         eventBus.publish(Event.UserChangedEvent(userId = null, anonymousId = newAnonymousId))
     }
 
@@ -470,10 +487,10 @@ class CustomerIO private constructor(
         get() = globalPreferenceStore.getDeviceToken()
 
     override val anonymousId: String
-        get() = analytics.anonymousId()
+        get() = segment.anonymousId()
 
     override val userId: String?
-        get() = analytics.userId()
+        get() = segment.userId()
 
     @InternalCustomerIOApi
     override val cdpApiKey: String
@@ -487,7 +504,7 @@ class CustomerIO private constructor(
         // Prefer the caller-thread mirror so this is correct synchronously right after
         // identify()/clearIdentify(); fall back to analytics for a session restored from
         // persistence, where neither was called this process. See [syncUserIdentified].
-        get() = syncUserIdentified ?: !analytics.userId().isNullOrEmpty()
+        get() = syncUserIdentified ?: !segment.userId().isNullOrEmpty()
 
     @Deprecated("Use setDeviceAttributes() function instead")
     @set:JvmName("setDeviceAttributesDeprecated")
@@ -499,12 +516,14 @@ class CustomerIO private constructor(
 
     // Same lock as registration, held through tracking: a token registered in between would
     // otherwise be deleted as a refresh and replaced by the stale one read here.
-    override fun setDeviceAttributes(attributes: CustomAttributes) = synchronized(this) {
-        trackDeviceAttributes(
-            token = registeredDeviceToken,
-            tokenType = globalPreferenceStore.getDeviceTokenType(),
-            customAddedAttributes = attributes
-        )
+    override fun setDeviceAttributes(attributes: CustomAttributes) = DataPipelinesLogTail.input("api.device_attributes", { listOf("attrs" to attributes.size.toString()) }) {
+        synchronized(this) {
+            trackDeviceAttributes(
+                token = registeredDeviceToken,
+                tokenType = globalPreferenceStore.getDeviceTokenType(),
+                customAddedAttributes = attributes
+            )
+        }
     }
 
     override fun registerDeviceTokenImpl(deviceToken: String) = saveAndTrackDeviceToken(deviceToken, tokenType = null)
@@ -645,13 +664,21 @@ class CustomerIO private constructor(
          */
         @JvmStatic
         fun initialize(config: CustomerIOConfig) {
+            // Update the log level for the SDK. Before the first line is logged: a published SDK starts at
+            // the default level, which would drop the `api.initialize` line below
+            SDKComponent.logger.logLevel = config.logLevel
+            // Whether the hand-off log is on, fixed once for this SDK at the level it is initialized with
+            DataPipelinesLogTail.resolve(config.logLevel)
+            // Logged as an input, so a replay can tell calls made before init from calls made after
+            // Before the instance exists, so it carries none
+            DataPipelinesLogTail.input("api.initialize", instance = null) { initializeSdk(config) }
+        }
+
+        private fun initializeSdk(config: CustomerIOConfig) {
             val androidSDKComponent = SDKComponent.android()
 
             val modules = SDKComponent.modules
             val logger = SDKComponent.dataPipelinesLogger
-
-            // Update the log level for the SDK
-            SDKComponent.logger.logLevel = config.logLevel
 
             // Secret keys must not ship in apps, so log and set up a disabled SDK instead of crashing the app
             if (CioApiKey.isSecretKey(config.cdpApiKey)) {
@@ -769,6 +796,8 @@ class CustomerIO private constructor(
         @InternalCustomerIOApi
         @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
         fun clearInstance() {
+            // Stop Segment's threads and storage with the instance, as releaseDisabledInstance does
+            instance?.let { runCatching { it.analytics.shutdown() } }
             // Reset SDKComponent to clear static references and avoid memory leaks
             SDKComponent.reset()
             instance = null

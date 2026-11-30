@@ -11,6 +11,7 @@ import com.segment.analytics.kotlin.core.utilities.putAll
 import com.segment.analytics.kotlin.core.utilities.putInContextUnderKey
 import io.customer.datapipelines.extensions.DEVICE_TOKEN_TYPE_ATTRIBUTE
 import io.customer.datapipelines.extensions.toJsonObject
+import io.customer.datapipelines.handoff.gateway
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.Iso8601TimestampFormatter
@@ -86,7 +87,7 @@ internal class TrackingMigrationProcessor(
     }
 
     override fun processProfileMigration(identifier: String): Result<Unit> = runCatching {
-        val currentUserId = analytics.userId()
+        val currentUserId = analytics.gateway().userId()
         if (currentUserId != null) {
             logger.error("User already identified with userId: $currentUserId, skipping migration profile for: $identifier")
             return@runCatching
@@ -120,7 +121,7 @@ internal class TrackingMigrationProcessor(
                         )
                     }
                 )
-                analytics.process(deleteDeviceEvent) { event ->
+                analytics.gateway().process(deleteDeviceEvent) { event ->
                     event?.putInContextUnderKey(
                         PAYLOAD_JSON_KEY_DEVICE,
                         PAYLOAD_JSON_KEY_TOKEN,
@@ -246,17 +247,18 @@ internal class TrackingMigrationProcessor(
 
         logger.debug("processing migrated task: $eventData")
 
+        val timestamp = Iso8601TimestampFormatter.fromUnixSeconds(task.timestamp)
         val enrichmentClosure: (event: BaseEvent) -> Unit = { event ->
             eventData.enrichmentClosure?.invoke(event)
             // Update event with task identifier and timestamp at the end to
             // make sure these properties are not overridden by any other plugin.
             event.userId = task.identifier
-            Iso8601TimestampFormatter.fromUnixSeconds(task.timestamp)?.let { timestamp ->
-                event.timestamp = timestamp
-            }
-            logger.debug("forwarding migrated event: $event")
+            timestamp?.let { event.timestamp = it }
         }
-        analytics.process(eventData.trackEvent) { event ->
+        // Logged here, not in the closure: with the hand-off log on, that log applies the closure to a
+        // throwaway event to read what it sets, so a line written inside it would appear twice
+        logger.debug("forwarding migrated event: ${eventData.trackEvent}, user ${task.identifier}, timestamp $timestamp")
+        analytics.gateway().process(eventData.trackEvent) { event ->
             event?.apply(enrichmentClosure)
         }
     }

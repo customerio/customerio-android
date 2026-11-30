@@ -25,14 +25,19 @@ import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 
 /**
  * A 304 replays the last cached 200 body. The server answers 304 per user, so the queue body belongs
@@ -52,6 +57,12 @@ class QueueResponseCacheTest : IntegrationTest() {
     private val queueCacheUrl = "${GistEnvironment.PROD.getGistQueueApiUrl()}/api/v4/users"
     private val templatesUrl = "https://gist.example.com/api/v1/inbox/templates"
     private val body = """{"inAppMessages":[],"inboxMessages":[]}"""
+
+    // A broadcast: only a 200 carries these, SSE `messages` never does. The route rule keeps it queued, not shown.
+    private val broadcast = """{"messageId":"broadcast-message","queueId":"broadcast-queue",""" +
+        """"properties":{"gist":{"routeRuleAndroid":"^never$","broadcast":{"frequency":{"count":2,"delay":0}}}}}"""
+    private val sseInAppMessage = """{"messageId":"sse-message-1","queueId":"sse-queue-1","properties":{"gist":{"routeRuleAndroid":"^never$"}}}"""
+    private fun inboxMessage(queueId: String) = """{"queueId":"$queueId","sentAt":"2026-11-25T07:07:31.000000Z"}"""
 
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -112,14 +123,19 @@ class QueueResponseCacheTest : IntegrationTest() {
     }
 
     /** Intercepts a response to a request sent with [requestState], the state the interceptor snapshots. */
-    private fun intercept(url: String, code: Int, requestState: InAppMessagingState = manager.getCurrentState()): Response {
+    private fun intercept(
+        url: String,
+        code: Int,
+        requestState: InAppMessagingState = manager.getCurrentState(),
+        responseBody: String = body
+    ): Response {
         val request = Request.Builder().url(url).post("{}".toRequestBody()).build()
         val response = Response.Builder()
             .request(request)
             .protocol(Protocol.HTTP_1_1)
             .code(code)
             .message("")
-            .body((if (code == 200) body else "").toResponseBody())
+            .body((if (code == 200) responseBody else "").toResponseBody())
             .build()
         val method = Queue::class.java.getDeclaredMethod(
             "interceptResponse",
@@ -252,5 +268,108 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl) == cachedForUserA) {
             "expected another user's cached body to stay unchanged"
         }
+    }
+
+    // SSE `messages` never carries broadcasts, so writing it over the cached in-app list would drop them
+    // from the next 304 replay, and the SDK would then clear every broadcast and its frequency tracking.
+    @Test
+    fun notModified_givenSseInAppMessagesThenAppRestart_expectCachedBroadcastsKept() {
+        identify("user-a")
+        intercept(
+            currentSessionQueueUrl(),
+            200,
+            responseBody = """{"inAppMessages":[$broadcast,{"messageId":"old-message","queueId":"old-queue"}],"inboxMessages":[]}"""
+        )
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"sse-message-1","queueId":"sse-queue-1"}]"""))
+
+        restartApp()
+        val response = intercept(currentSessionQueueUrl(), 304)
+
+        assert(response.code == 200) { "expected the cached body to be served after a restart, got ${response.code}" }
+        val replayed = parse(response).inAppMessages.map { it.queueId }
+        assert(replayed == listOf("sse-queue-1", "broadcast-queue")) {
+            "expected the SSE message and the cached broadcast, got $replayed"
+        }
+    }
+
+    // The same path end to end: the SDK's own OkHttp client and Retrofit service against a server that
+    // answers 200, then (after SSE and a restart) 304.
+    @Test
+    fun fetchUserMessages_givenSseInboxMessagesThenRestartAndNotModified_expectRealClientReplaysSseAndBroadcast() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"inAppMessages":[$broadcast],"inboxMessages":[${inboxMessage("inbox-a")}]}""")
+            )
+            queueServedBy(server).fetchUserMessages()
+            assert(manager.getCurrentState().inboxMessages.map { it.queueId } == listOf("inbox-a"))
+
+            deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("inbox-a")},${inboxMessage("inbox-b")}]"))
+            deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
+
+            // A cold start: new session, new Queue, and nothing in memory yet.
+            initialize()
+            dispatch(InAppMessagingAction.ProcessMessageQueue(messages = emptyList()))
+            dispatch(InAppMessagingAction.ProcessInboxMessages(emptyList()))
+            server.enqueue(MockResponse().setResponseCode(304))
+            val service = RecordingQueueService()
+            queueServedBy(server, service).fetchUserMessages()
+
+            val response = service.lastResponse
+            assert(response?.code() == 200 && response.headers()["X-CIO-MOBILE-SDK-Cache"] == "true") {
+                "expected the 304 to be answered from the cache, got ${response?.code()} ${response?.headers()}"
+            }
+            assert(response?.body()?.inboxMessages?.map { it.queueId } == listOf("inbox-a", "inbox-b")) {
+                "expected the SSE inbox messages in the replay, got ${response?.body()?.inboxMessages}"
+            }
+            assert(response?.body()?.inAppMessages?.map { it.queueId } == listOf("sse-queue-1", "broadcast-queue")) {
+                "expected the SSE in-app message and the broadcast in the replay, got ${response?.body()?.inAppMessages}"
+            }
+            val state = manager.getCurrentState()
+            assert(state.inboxMessages.map { it.queueId }.toSet() == setOf("inbox-a", "inbox-b")) {
+                "expected the replay to restore the inbox, got ${state.inboxMessages}"
+            }
+            assert(state.messagesInQueue.map { it.queueId }.toSet() == setOf("sse-queue-1", "broadcast-queue")) {
+                "expected the SSE message and the still-eligible broadcast queued, got ${state.messagesInQueue}"
+            }
+
+            val requests = List(2) { server.takeRequest() }
+            assert(requests.all { it.requestUrl?.encodedPath == "/api/v4/users" })
+            val sessionIds = requests.map { it.requestUrl?.queryParameter("sessionId") }
+            assert(sessionIds.distinct().size == 2) { "expected each session to send its own id, got $sessionIds" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    /**
+     * A new [Queue] whose own HTTP client (cache, interceptor, headers) talks to [server] through the
+     * SDK's Retrofit service. Only the base URL differs; the cache key still comes from the environment.
+     */
+    private fun queueServedBy(server: MockWebServer, service: RecordingQueueService = RecordingQueueService()): Queue {
+        val queue = Queue(queueServiceOverride = service)
+        service.delegate = Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(GsonConverterFactory.create())
+            .client(queue.httpClient)
+            .build()
+            .create(GistQueueService::class.java)
+        return queue
+    }
+
+    /** Blocks on each call, so fetchUserMessages has handled the response when it returns. */
+    private class RecordingQueueService : GistQueueService {
+        lateinit var delegate: GistQueueService
+        var lastResponse: retrofit2.Response<QueueMessagesResponse>? = null
+
+        override suspend fun fetchMessagesForUser(body: Any, sessionId: String) =
+            runBlocking { delegate.fetchMessagesForUser(body, sessionId) }.also { lastResponse = it }
+
+        override suspend fun logMessageView(messageId: String, sessionId: String) = Unit
+        override suspend fun logUserMessageView(queueId: String, sessionId: String) = Unit
+        override suspend fun logInboxMessageOpened(queueId: String, sessionId: String, body: Map<String, Boolean>) = Unit
     }
 }

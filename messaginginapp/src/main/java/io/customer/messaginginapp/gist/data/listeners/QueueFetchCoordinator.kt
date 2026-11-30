@@ -4,19 +4,36 @@ import io.customer.messaginginapp.state.InAppMessagingState
 
 /**
  * The identity a queue request is made for, resolved the same way
- * [io.customer.messaginginapp.gist.data.NetworkUtilities.addCommonHeaders] picks the user token header,
- * within the session it was made in. Reset starts a new session, so a request from before a logout is
- * never shared with, or applied to, the session after it, even for the same user.
+ * [io.customer.messaginginapp.gist.data.NetworkUtilities.addCommonHeaders] picks the user token and
+ * workspace headers (the public key when set, else the site id, and the data center), within the session
+ * it was made in. Reset starts a new session, so a request from before a logout is never shared with,
+ * or applied to, the session after it, even for the same user. The workspace only changes through
+ * Initialize, which also starts a new session, so it doesn't change which fetches share a request.
  */
-internal data class QueueFetchKey(val userToken: String, val isAnonymous: Boolean, val sessionId: String = "") {
-    /** Stored next to the cached queue response, so a 304 only reuses a body fetched for this identity. */
+internal data class QueueFetchKey(
+    val userToken: String,
+    val isAnonymous: Boolean,
+    val sessionId: String = "",
+    val workspace: String = "",
+    val dataCenter: String = ""
+) {
+    /**
+     * Stored next to the cached queue response, so a 304 only reuses a body fetched for this user in this
+     * workspace and data center. Unlike the key, it leaves out the session, so the body outlives it.
+     */
     val cacheOwner: String
-        get() = "${if (isAnonymous) "anonymous" else "identified"}:$userToken"
+        get() = "${if (isAnonymous) "anonymous" else "identified"}:$dataCenter:$workspace:$userToken"
 
     companion object {
         fun from(state: InAppMessagingState): QueueFetchKey? {
             val userToken = state.userId ?: state.anonymousId ?: return null
-            return QueueFetchKey(userToken = userToken, isAnonymous = state.userId == null, sessionId = state.sessionId)
+            return QueueFetchKey(
+                userToken = userToken,
+                isAnonymous = state.userId == null,
+                sessionId = state.sessionId,
+                workspace = state.publicKey ?: state.siteId,
+                dataCenter = state.dataCenter
+            )
         }
     }
 }

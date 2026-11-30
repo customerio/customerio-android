@@ -3,7 +3,6 @@ package io.customer.messaginginapp.gist.data.listeners
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonArray
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
@@ -62,6 +61,8 @@ internal interface GistQueue {
      * other caller simply shares the in-flight request (see [QueueFetchCoordinator]).
      */
     fun fetchUserMessages(mustBeFresh: Boolean = false)
+
+    /** Called only once the SDK marks [message] shown (`shouldMarkMessageAsShown`). */
     fun logView(message: Message)
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
@@ -236,29 +237,46 @@ internal class Queue(
     }
 
     override fun cacheSseMessages(list: QueueMessageList, messagesJson: String) {
+        updateCachedList(list) { cached ->
+            gson.fromJson(messagesJson, JsonArray::class.java)?.also { messages ->
+                if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
+            }
+        }
+    }
+
+    // Views and deletes change the server's queue without sending a new body, so the cached one drops the
+    // message itself, or a 304 after a restart would bring it back.
+    private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
+        updateCachedList(list) { cached ->
+            cached?.apply { removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString == queueId } }
+        }
+    }
+
+    // Replaces [list] in the cached queue body with what [update] returns for the cached list (null keeps
+    // it), only when the body is the current identity's.
+    private fun updateCachedList(list: QueueMessageList, update: (cached: JsonArray?) -> JsonArray?) {
         val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
         val cacheUrl = queueCacheUrl()
         try {
-            val messages = gson.fromJson(messagesJson, JsonArray::class.java) ?: return
             val store = inAppPreferenceStore
             synchronized(queueCacheLock) {
                 if (store.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
                 val body = store.getNetworkResponse(cacheUrl)
                     ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
-                if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, body.get(list.responseKey))
-                body.add(list.responseKey, messages)
+                val cached = body.get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
+                body.add(list.responseKey, update(cached) ?: return)
                 store.saveNetworkResponse(cacheUrl, body.toString())
             }
         } catch (e: Exception) {
-            logger.debug("Could not save SSE messages to the cached queue: ${e.message}")
+            logger.debug("Could not update ${list.responseKey} in the cached queue: ${e.message}")
         }
     }
 
     // Appends the cached broadcasts that [messages] doesn't already carry (by queue id).
-    private fun addCachedBroadcasts(messages: JsonArray, cached: JsonElement?) {
-        if (cached == null || !cached.isJsonArray) return
+    private fun addCachedBroadcasts(messages: JsonArray, cached: JsonArray?) {
+        if (cached == null) return
         val queueIds = messages.mapNotNull { gson.fromJson(it, Message::class.java)?.queueId }.toSet()
-        cached.asJsonArray
+        cached
             .filter { entry -> gson.fromJson(entry, Message::class.java)?.let { it.isMessageAnonymous() && it.queueId !in queueIds } == true }
             .forEach(messages::add)
     }
@@ -469,6 +487,8 @@ internal class Queue(
                 logger.debug("Logging view for message: $message")
                 if (message.queueId != null) {
                     gistQueueService.logUserMessageView(message.queueId, sessionId = state.sessionId)
+                    // The server keeps a broadcast after its view; the SDK tracks its frequency from the replay.
+                    if (!message.isMessageAnonymous()) removeFromCachedList(QueueMessageList.IN_APP, message.queueId)
                 } else {
                     gistQueueService.logMessageView(message.messageId, sessionId = state.sessionId)
                 }
@@ -507,6 +527,7 @@ internal class Queue(
                 )
                 // Clear any cached opened status for deleted message
                 inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
+                removeFromCachedList(QueueMessageList.INBOX, message.queueId)
             } catch (e: Exception) {
                 logger.error("Failed to delete inbox message ${message.toLogString()}: ${e.message}")
             }

@@ -3,6 +3,7 @@ package io.customer.messaginginapp.gist.data.listeners
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
@@ -68,7 +69,9 @@ internal interface GistQueue {
     /**
      * Replaces [list] in the cached queue body with the messages an SSE event delivered, so a later
      * 304 replays them instead of the queue as it was before they arrived. The SDK applies each SSE
-     * event as the whole current list, so the cached list is replaced the same way.
+     * event as the whole current list, so the cached list is replaced the same way, except that the
+     * in-app list keeps its cached broadcasts: SSE `messages` never carries them, and a replay without
+     * them would clear every broadcast and its frequency and dismissal tracking.
      */
     fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
 
@@ -242,12 +245,22 @@ internal class Queue(
                 if (store.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
                 val body = store.getNetworkResponse(cacheUrl)
                     ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
+                if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, body.get(list.responseKey))
                 body.add(list.responseKey, messages)
                 store.saveNetworkResponse(cacheUrl, body.toString())
             }
         } catch (e: Exception) {
             logger.debug("Could not save SSE messages to the cached queue: ${e.message}")
         }
+    }
+
+    // Appends the cached broadcasts that [messages] doesn't already carry (by queue id).
+    private fun addCachedBroadcasts(messages: JsonArray, cached: JsonElement?) {
+        if (cached == null || !cached.isJsonArray) return
+        val queueIds = messages.mapNotNull { gson.fromJson(it, Message::class.java)?.queueId }.toSet()
+        cached.asJsonArray
+            .filter { entry -> gson.fromJson(entry, Message::class.java)?.let { it.isMessageAnonymous() && it.queueId !in queueIds } == true }
+            .forEach(messages::add)
     }
 
     override fun fetchUserMessages(mustBeFresh: Boolean) {

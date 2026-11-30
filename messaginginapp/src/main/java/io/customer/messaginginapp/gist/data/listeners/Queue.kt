@@ -1,6 +1,9 @@
 package io.customer.messaginginapp.gist.data.listeners
 
 import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppPreferenceStore
@@ -25,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
@@ -62,6 +66,13 @@ internal interface GistQueue {
     fun logDeleted(message: InboxMessage)
 
     /**
+     * Replaces [list] in the cached queue body with the messages an SSE event delivered, so a later
+     * 304 replays them instead of the queue as it was before they arrived. Each SSE event carries the
+     * whole current list, as the queue response does.
+     */
+    fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
+
+    /**
      * The shared gist OkHttp client (HTTP cache + 304/network-response interceptor +
      * common auth headers). The visual-inbox templates/branding GETs reuse this so
      * they get the same workspace-scoped, URL-keyed HTTP caching as the queue poll.
@@ -88,6 +99,7 @@ internal class Queue(
     private val anonymousMessageManager: AnonymousMessageManager
         get() = SDKComponent.anonymousMessageManager
     private val queueFetches = QueueFetchCoordinator()
+    private val gson = Gson()
 
     // The cached queue body and its owner are read and written as a pair, so two overlapping responses
     // can't leave one response's body stored under the other's owner.
@@ -175,9 +187,10 @@ internal class Queue(
                 // A response for an identity that is no longer current is discarded by fetchUserMessages,
                 // so it must not become the body the current identity's 304s replay either.
                 if (requestKey == QueueFetchKey.from(state)) {
+                    val cacheUrl = queueCacheUrl()
                     synchronized(queueCacheLock) {
-                        preferenceStore.saveNetworkResponse(url, responseBodyString)
-                        preferenceStore.saveNetworkResponse(cacheOwnerKey(url), requestKey?.cacheOwner.orEmpty())
+                        preferenceStore.saveNetworkResponse(cacheUrl, responseBodyString)
+                        preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), requestKey?.cacheOwner.orEmpty())
                     }
                 }
             }
@@ -204,9 +217,10 @@ internal class Queue(
             preferenceStore.getNetworkResponse(url)
         } else {
             val requestOwner = QueueFetchKey.from(requestState)?.cacheOwner
+            val cacheUrl = queueCacheUrl()
             synchronized(queueCacheLock) {
-                preferenceStore.getNetworkResponse(url)
-                    ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(url)) == requestOwner }
+                preferenceStore.getNetworkResponse(cacheUrl)
+                    ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) == requestOwner }
             }
         }
         return cachedResponse?.let {
@@ -216,6 +230,23 @@ internal class Queue(
                 .header(HEADER_FROM_CACHE, "true")
                 .build()
         } ?: response
+    }
+
+    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String) {
+        val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
+        val cacheUrl = queueCacheUrl()
+        try {
+            val messages = gson.fromJson(messagesJson, JsonArray::class.java) ?: return
+            synchronized(queueCacheLock) {
+                if (inAppPreferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
+                val body = inAppPreferenceStore.getNetworkResponse(cacheUrl)
+                    ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
+                body.add(list.responseKey, messages)
+                inAppPreferenceStore.saveNetworkResponse(cacheUrl, body.toString())
+            }
+        } catch (e: Exception) {
+            logger.debug("Could not save SSE messages to the cached queue: ${e.message}")
+        }
     }
 
     override fun fetchUserMessages(mustBeFresh: Boolean) {
@@ -471,6 +502,10 @@ internal class Queue(
     // client are workspace scoped and keep plain URL caching.
     private fun isQueueRequest(request: okhttp3.Request): Boolean = request.url.encodedPath == QUEUE_PATH
 
+    // The queue URL carries the session id, which is new on every launch, while the server's 304 means
+    // "nothing changed for this user". The body is kept under the URL without it, so it outlives the session.
+    private fun queueCacheUrl(): String = baseUrl.toHttpUrl().newBuilder().encodedPath(QUEUE_PATH).build().toString()
+
     private fun cacheOwnerKey(url: String): String = "$url$CACHE_OWNER_SUFFIX"
 
     companion object {
@@ -490,4 +525,10 @@ internal class Queue(
         // data-layer InboxRepository.LOG_TAG).
         private const val INBOX_LOG_TAG = "[CIO-Inbox]"
     }
+}
+
+/** A message list in the queue response, by its key in the response body. */
+internal enum class QueueMessageList(val responseKey: String) {
+    IN_APP("inAppMessages"),
+    INBOX("inboxMessages")
 }

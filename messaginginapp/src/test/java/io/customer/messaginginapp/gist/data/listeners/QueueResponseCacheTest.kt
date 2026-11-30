@@ -49,6 +49,7 @@ class QueueResponseCacheTest : IntegrationTest() {
     private lateinit var queue: Queue
 
     private val queueUrl = "https://gist.example.com/api/v4/users?sessionId=session-1"
+    private val queueCacheUrl = "${GistEnvironment.PROD.getGistQueueApiUrl()}/api/v4/users"
     private val templatesUrl = "https://gist.example.com/api/v1/inbox/templates"
     private val body = """{"inAppMessages":[],"inboxMessages":[]}"""
 
@@ -166,7 +167,7 @@ class QueueResponseCacheTest : IntegrationTest() {
     @Test
     fun notModified_givenBodyCachedWithoutOwner_expectPassedThrough() {
         // A body cached before its owner was recorded; whose it is can't be told.
-        SDKComponent.inAppPreferenceStore.saveNetworkResponse(queueUrl, body)
+        SDKComponent.inAppPreferenceStore.saveNetworkResponse(queueCacheUrl, body)
         identify("user-a")
 
         val response = intercept(queueUrl, 304)
@@ -182,7 +183,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         identify("user-b")
         intercept(queueUrl, 200, requestState)
 
-        assert(SDKComponent.inAppPreferenceStore.getNetworkResponse(queueUrl) == null) {
+        assert(SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl) == null) {
             "expected the previous user's response not to be cached"
         }
     }

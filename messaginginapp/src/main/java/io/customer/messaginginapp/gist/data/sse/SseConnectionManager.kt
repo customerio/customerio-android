@@ -2,6 +2,8 @@ package io.customer.messaginginapp.gist.data.sse
 
 import io.customer.messaginginapp.gist.data.AnonymousMessageManager
 import io.customer.messaginginapp.gist.data.NetworkUtilities
+import io.customer.messaginginapp.gist.data.listeners.GistQueue
+import io.customer.messaginginapp.gist.data.listeners.QueueMessageList
 import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
@@ -53,6 +55,7 @@ internal class SseConnectionManager(
     private val sseDataParser: SseDataParser,
     private val anonymousMessageManager: AnonymousMessageManager,
     private val inAppMessagingManager: InAppMessagingManager,
+    private val gistQueue: GistQueue,
     private val heartbeatTimer: HeartbeatTimer,
     private val retryHelper: SseRetryHelper,
     private val scope: CoroutineScope
@@ -256,6 +259,7 @@ internal class SseConnectionManager(
                                 isSseSnapshot = true
                             )
                         )
+                        gistQueue.cacheSseMessages(QueueMessageList.IN_APP, event.data)
                     } else {
                         sseLogger.logReceivedEmptyMessagesEvent()
                     }
@@ -272,6 +276,7 @@ internal class SseConnectionManager(
                         inAppMessagingManager.dispatch(
                             InAppMessagingAction.ProcessInboxMessages(inboxMessages)
                         )
+                        gistQueue.cacheSseMessages(QueueMessageList.INBOX, event.data)
                     } else {
                         sseLogger.logReceivedEmptyMessagesEvent()
                     }

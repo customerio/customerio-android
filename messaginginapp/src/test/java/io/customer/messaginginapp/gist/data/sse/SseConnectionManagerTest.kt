@@ -2,6 +2,8 @@ package io.customer.messaginginapp.gist.data.sse
 
 import io.customer.messaginginapp.gist.data.AnonymousMessageManager
 import io.customer.messaginginapp.gist.data.NetworkUtilities
+import io.customer.messaginginapp.gist.data.listeners.GistQueue
+import io.customer.messaginginapp.gist.data.listeners.QueueMessageList
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.state.InAppMessagingAction
@@ -35,6 +37,7 @@ class SseConnectionManagerTest : JUnitTest() {
     private val sseDataParser = mockk<SseDataParser>(relaxed = true)
     private val anonymousMessageManager = mockk<AnonymousMessageManager>(relaxed = true)
     private val inAppMessagingManager = mockk<InAppMessagingManager>(relaxed = true)
+    private val gistQueue = mockk<GistQueue>(relaxed = true)
     private val heartbeatTimer = mockk<HeartbeatTimer>(relaxed = true) {
         every { timeoutFlow } returns MutableStateFlow<HeartbeatTimeoutEvent?>(null).asStateFlow()
         coEvery { startTimer(any()) } returns Unit
@@ -61,6 +64,7 @@ class SseConnectionManagerTest : JUnitTest() {
             sseDataParser = sseDataParser,
             anonymousMessageManager = anonymousMessageManager,
             inAppMessagingManager = inAppMessagingManager,
+            gistQueue = gistQueue,
             heartbeatTimer = heartbeatTimer,
             retryHelper = retryHelper,
             scope = testScope
@@ -296,6 +300,7 @@ class SseConnectionManagerTest : JUnitTest() {
         actionSlot.captured.messages.shouldBeEqualTo(mockMessages)
         actionSlot.captured.shouldReconcileInlineMessages.shouldBeEqualTo(true)
         actionSlot.captured.isSseSnapshot.shouldBeEqualTo(true)
+        verify { gistQueue.cacheSseMessages(QueueMessageList.IN_APP, messagesJson) }
     }
 
     @Test
@@ -414,6 +419,7 @@ class SseConnectionManagerTest : JUnitTest() {
         // Then
         verify { sseLogger.logReceivedEmptyMessagesEvent() }
         verify(exactly = 0) { inAppMessagingManager.dispatch(any()) }
+        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any()) }
     }
 
     @Test
@@ -514,6 +520,7 @@ class SseConnectionManagerTest : JUnitTest() {
         verify { sseDataParser.parseInboxMessages(inboxMessagesJson) }
         verify { inAppMessagingManager.dispatch(capture(actionSlot)) }
         actionSlot.captured.messages.shouldBeEqualTo(mockInboxMessages)
+        verify { gistQueue.cacheSseMessages(QueueMessageList.INBOX, inboxMessagesJson) }
     }
 
     @Test
@@ -537,6 +544,7 @@ class SseConnectionManagerTest : JUnitTest() {
         // Then
         verify { sseLogger.logReceivedEmptyMessagesEvent() }
         verify(exactly = 0) { inAppMessagingManager.dispatch(any()) }
+        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any()) }
     }
 
     @Test

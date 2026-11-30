@@ -239,4 +239,18 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
         assert(replayed.inboxMessages.isEmpty())
     }
+
+    @Test
+    fun sseMessages_givenBodyCachedForAnotherUser_expectBodyUnchanged() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200)
+        val cachedForUserA = SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl)
+
+        identify("user-b")
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"sse-message-1","queueId":"sse-queue-1"}]"""))
+
+        assert(SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl) == cachedForUserA) {
+            "expected another user's cached body to stay unchanged"
+        }
+    }
 }

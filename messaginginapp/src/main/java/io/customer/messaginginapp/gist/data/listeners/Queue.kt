@@ -67,8 +67,8 @@ internal interface GistQueue {
 
     /**
      * Replaces [list] in the cached queue body with the messages an SSE event delivered, so a later
-     * 304 replays them instead of the queue as it was before they arrived. Each SSE event carries the
-     * whole current list, as the queue response does.
+     * 304 replays them instead of the queue as it was before they arrived. The SDK applies each SSE
+     * event as the whole current list, so the cached list is replaced the same way.
      */
     fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
 
@@ -237,12 +237,13 @@ internal class Queue(
         val cacheUrl = queueCacheUrl()
         try {
             val messages = gson.fromJson(messagesJson, JsonArray::class.java) ?: return
+            val store = inAppPreferenceStore
             synchronized(queueCacheLock) {
-                if (inAppPreferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
-                val body = inAppPreferenceStore.getNetworkResponse(cacheUrl)
+                if (store.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
+                val body = store.getNetworkResponse(cacheUrl)
                     ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
                 body.add(list.responseKey, messages)
-                inAppPreferenceStore.saveNetworkResponse(cacheUrl, body.toString())
+                store.saveNetworkResponse(cacheUrl, body.toString())
             }
         } catch (e: Exception) {
             logger.debug("Could not save SSE messages to the cached queue: ${e.message}")

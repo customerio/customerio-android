@@ -13,6 +13,8 @@ import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppPreferenceStore
 import io.customer.messaginginapp.di.sseConnectionManager
 import io.customer.messaginginapp.gist.GistEnvironment
+import io.customer.messaginginapp.gist.data.model.InboxMessage
+import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
 import io.customer.messaginginapp.gist.data.sse.ServerEvent
 import io.customer.messaginginapp.gist.data.sse.SseService
@@ -24,6 +26,8 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
 import io.mockk.mockk
+import java.io.IOException
+import java.util.Date
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -64,6 +68,8 @@ class QueueResponseCacheTest : IntegrationTest() {
         """"properties":{"gist":{"routeRuleAndroid":"^never$","broadcast":{"frequency":{"count":2,"delay":0}}}}}"""
     private val sseInAppMessage = """{"messageId":"sse-message-1","queueId":"sse-queue-1","properties":{"gist":{"routeRuleAndroid":"^never$"}}}"""
     private fun inboxMessage(queueId: String) = """{"queueId":"$queueId","sentAt":"2026-11-25T07:07:31.000000Z"}"""
+    private fun inAppMessage(queueId: String, persistent: Boolean = false) =
+        """{"messageId":"message-$queueId","queueId":"$queueId","properties":{"gist":{"routeRuleAndroid":"^never$","persistent":$persistent}}}"""
 
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -113,6 +119,34 @@ class QueueResponseCacheTest : IntegrationTest() {
     private fun restartApp() {
         initialize()
         queue = Queue(queueServiceOverride = mockk(relaxed = true))
+    }
+
+    /** Routes the SDK's own calls (the view and delete middlewares) to [queue]. */
+    private fun sdkUsesQueue() = SDKComponent.overrideDependency<GistQueue>(queue)
+
+    private fun message(json: String): Message = Gson().fromJson(json, Message::class.java)
+
+    private fun inboxMessageWithId(queueId: String) = InboxMessage(
+        queueId = queueId,
+        deliveryId = null,
+        expiry = null,
+        sentAt = Date(),
+        topics = emptyList(),
+        type = "",
+        opened = false,
+        priority = null,
+        properties = emptyMap()
+    )
+
+    private fun cachedBody(inAppMessages: List<String> = emptyList(), inboxMessages: List<String> = emptyList()) =
+        """{"inAppMessages":[${inAppMessages.joinToString(",")}],"inboxMessages":[${inboxMessages.joinToString(",")}]}"""
+
+    /** Restarts the app and returns what the new session's 304 replays. */
+    private fun replayAfterRestart(): QueueMessagesResponse {
+        restartApp()
+        val response = intercept(currentSessionQueueUrl(), 304)
+        assert(response.code == 200) { "expected the cached body to be served after a restart, got ${response.code}" }
+        return parse(response)
     }
 
     private fun parse(response: Response): QueueMessagesResponse =
@@ -291,6 +325,107 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(replayed == listOf("sse-queue-1", "broadcast-queue")) {
             "expected the SSE message and the cached broadcast, got $replayed"
         }
+    }
+
+    // The server answers 304 for a user within one workspace and region. The same user id under another
+    // site id, public key or data center has its own queue, so the body cached for the first is never the answer.
+    @Test
+    fun notModified_givenSameUserUnderAnotherSiteId_expectPassedThrough() =
+        assertNotServedAfterSwitchingTo("site id", InAppMessagingAction.Initialize(siteId = "other-site", dataCenter = "us", environment = GistEnvironment.PROD))
+
+    @Test
+    fun notModified_givenSameUserInAnotherDataCenter_expectPassedThrough() =
+        assertNotServedAfterSwitchingTo("data center", InAppMessagingAction.Initialize(siteId = "site", dataCenter = "eu", environment = GistEnvironment.PROD))
+
+    @Test
+    fun notModified_givenSameUserUnderAnotherPublicKey_expectPassedThrough() =
+        assertNotServedAfterSwitchingTo(
+            "public key",
+            InAppMessagingAction.Initialize(siteId = "site", dataCenter = "us", environment = GistEnvironment.PROD, publicKey = "pk_other")
+        )
+
+    private fun assertNotServedAfterSwitchingTo(what: String, otherWorkspace: InAppMessagingAction.Initialize) {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200)
+
+        dispatch(otherWorkspace)
+        queue = Queue(queueServiceOverride = mockk(relaxed = true))
+        val response = intercept(currentSessionQueueUrl(), 304)
+
+        assert(response.code == 304) { "expected a body cached under another $what not to be served, got ${response.code}" }
+    }
+
+    // Views and deletes change the server's queue without a new body, so the cached one has to follow them,
+    // or a 304 after a restart brings back what the user already viewed or deleted.
+    @Test
+    fun notModified_givenInboxMessageDeletedThenAppRestart_expectDeletedMessageNotServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"), inboxMessage("inbox-b"))))
+
+        queue.logDeleted(inboxMessageWithId("inbox-a"))
+
+        val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-b")) { "expected only the inbox message not deleted, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenInAppMessageShownThenAppRestart_expectShownMessageNotServedAndBroadcastKept() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inAppMessages = listOf(inAppMessage("queue-m"), broadcast)))
+        sdkUsesQueue()
+
+        dispatch(InAppMessagingAction.DisplayMessage(message(inAppMessage("queue-m"))))
+        // A broadcast's view is logged too, but the server keeps it and the SDK tracks its frequency from the replay.
+        queue.logView(message(broadcast))
+
+        val replayed = replayAfterRestart().inAppMessages.map { it.queueId }
+        assert(replayed == listOf("broadcast-queue")) { "expected the shown message dropped and the broadcast kept, got $replayed" }
+    }
+
+    // The SDK marks a persistent message shown, and logs its view, only when it is closed via its close action.
+    @Test
+    fun notModified_givenPersistentMessageShownAndDismissedNotViaClose_expectServed() {
+        val persistent = inAppMessage("queue-p", persistent = true)
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inAppMessages = listOf(persistent)))
+        sdkUsesQueue()
+
+        dispatch(InAppMessagingAction.DisplayMessage(message(persistent)))
+        dispatch(InAppMessagingAction.DismissMessage(message(persistent), shouldLog = true, viaCloseAction = false))
+
+        val replayed = replayAfterRestart().inAppMessages.map { it.queueId }
+        assert(replayed == listOf("queue-p")) { "expected the persistent message kept, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenPersistentMessageClosedViaCloseAction_expectNotServed() {
+        val persistent = inAppMessage("queue-p", persistent = true)
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inAppMessages = listOf(persistent)))
+        sdkUsesQueue()
+
+        dispatch(InAppMessagingAction.DisplayMessage(message(persistent)))
+        dispatch(InAppMessagingAction.DismissMessage(message(persistent), shouldLog = true, viaCloseAction = true))
+
+        val replayed = replayAfterRestart().inAppMessages.map { it.queueId }
+        assert(replayed.isEmpty()) { "expected the closed persistent message dropped, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenViewAndDeleteFailedThenAppRestart_expectCachedBodyUnchanged() {
+        identify("user-a")
+        val cached = cachedBody(inAppMessages = listOf(inAppMessage("queue-m")), inboxMessages = listOf(inboxMessage("inbox-a")))
+        intercept(currentSessionQueueUrl(), 200, responseBody = cached)
+        val failingService = mockk<GistQueueService>(relaxed = true)
+        coEvery { failingService.logUserMessageView(any(), any()) } throws IOException("offline")
+        queue = Queue(queueServiceOverride = failingService)
+
+        queue.logView(message(inAppMessage("queue-m")))
+        queue.logDeleted(inboxMessageWithId("inbox-a"))
+
+        val replayed = replayAfterRestart()
+        assert(replayed.inAppMessages.map { it.queueId } == listOf("queue-m")) { "expected the in-app message kept, got ${replayed.inAppMessages}" }
+        assert(replayed.inboxMessages.map { it.queueId } == listOf("inbox-a")) { "expected the inbox message kept, got ${replayed.inboxMessages}" }
     }
 
     // The same path end to end: the SDK's OkHttp client and GistQueueService, pointed at a server that

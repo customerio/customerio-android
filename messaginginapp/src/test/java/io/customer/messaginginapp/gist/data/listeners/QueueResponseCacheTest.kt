@@ -1,5 +1,6 @@
 package io.customer.messaginginapp.gist.data.listeners
 
+import com.google.gson.Gson
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.TestConstants
@@ -10,14 +11,20 @@ import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppPreferenceStore
+import io.customer.messaginginapp.di.sseConnectionManager
 import io.customer.messaginginapp.gist.GistEnvironment
+import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
+import io.customer.messaginginapp.gist.data.sse.ServerEvent
+import io.customer.messaginginapp.gist.data.sse.SseService
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
+import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,6 +44,7 @@ import org.robolectric.RobolectricTestRunner
 class QueueResponseCacheTest : IntegrationTest() {
 
     private val scopeProviderStub = ScopeProviderStub.Unconfined()
+    private val sseService = mockk<SseService>(relaxed = true)
     private lateinit var manager: InAppMessagingManager
     private lateinit var queue: Queue
 
@@ -50,6 +58,7 @@ class QueueResponseCacheTest : IntegrationTest() {
                 diGraph {
                     sdk {
                         overrideDependency<ScopeProvider>(scopeProviderStub)
+                        overrideDependency<SseService>(sseService)
                     }
                 }
             } + testConfig
@@ -63,7 +72,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         ).attachToSDKComponent()
 
         manager = SDKComponent.inAppMessagingManager
-        manager.dispatch(InAppMessagingAction.Initialize(siteId = "site", dataCenter = "us", environment = GistEnvironment.PROD))
+        initialize()
         queue = Queue(queueServiceOverride = mockk(relaxed = true))
     }
 
@@ -73,6 +82,28 @@ class QueueResponseCacheTest : IntegrationTest() {
     }
 
     private fun identify(userId: String) = dispatch(InAppMessagingAction.SetUserIdentifier(userId))
+
+    private fun initialize() = dispatch(InAppMessagingAction.Initialize(siteId = "site", dataCenter = "us", environment = GistEnvironment.PROD))
+
+    private fun currentSessionQueueUrl() = "https://gist.example.com/api/v4/users?sessionId=${manager.getCurrentState().sessionId}"
+
+    /** Runs one SSE stream that delivers [event], through the SDK's connection manager. */
+    private fun deliverSse(event: ServerEvent) {
+        coEvery { sseService.connectSse(any(), any(), any()) } returns flowOf(event)
+        SDKComponent.sseConnectionManager.startConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        SDKComponent.sseConnectionManager.stopConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+    }
+
+    /** A cold start: a new process initializes the SDK again, which starts a new session. */
+    private fun restartApp() {
+        initialize()
+        queue = Queue(queueServiceOverride = mockk(relaxed = true))
+    }
+
+    private fun parse(response: Response): QueueMessagesResponse =
+        Gson().fromJson(response.body?.string(), QueueMessagesResponse::class.java)
 
     private fun dispatch(action: InAppMessagingAction) {
         manager.dispatch(action)
@@ -165,5 +196,46 @@ class QueueResponseCacheTest : IntegrationTest() {
         val response = intercept(templatesUrl, 304)
 
         assert(response.code == 200) { "expected workspace-scoped responses to stay URL cached, got ${response.code}" }
+    }
+
+    // The ticket's path: the inbox message arrives over SSE, the app restarts, and the server answers
+    // the new session's fetch with 304. The replayed body has to carry what SSE delivered.
+    @Test
+    fun notModified_givenSseInboxMessagesThenAppRestart_expectSseMessagesServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200)
+        deliverSse(
+            ServerEvent(
+                ServerEvent.INBOX_MESSAGES,
+                """[{"queueId":"sse-inbox-1","deliveryId":"delivery-1","sentAt":"2026-11-25T07:07:31.000000Z"}]"""
+            )
+        )
+
+        restartApp()
+        val response = intercept(currentSessionQueueUrl(), 304)
+
+        assert(response.code == 200) { "expected the cached body to be served after a restart, got ${response.code}" }
+        val replayed = parse(response)
+        assert(replayed.inboxMessages.map { it.queueId } == listOf("sse-inbox-1")) {
+            "expected the SSE-delivered inbox message, got ${replayed.inboxMessages}"
+        }
+        assert(replayed.inAppMessages.isEmpty())
+    }
+
+    @Test
+    fun notModified_givenSseInAppMessagesThenAppRestart_expectSseMessagesServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200)
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"sse-message-1","queueId":"sse-queue-1"}]"""))
+
+        restartApp()
+        val response = intercept(currentSessionQueueUrl(), 304)
+
+        assert(response.code == 200) { "expected the cached body to be served after a restart, got ${response.code}" }
+        val replayed = parse(response)
+        assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1")) {
+            "expected the SSE-delivered in-app message, got ${replayed.inAppMessages}"
+        }
+        assert(replayed.inboxMessages.isEmpty())
     }
 }

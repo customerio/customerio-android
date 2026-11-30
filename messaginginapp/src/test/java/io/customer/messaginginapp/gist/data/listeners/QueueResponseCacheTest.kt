@@ -24,6 +24,7 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
 import io.mockk.mockk
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.Protocol
@@ -292,7 +293,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
-    // The same path end to end: the SDK's own OkHttp client and Retrofit service against a server that
+    // The same path end to end: the SDK's OkHttp client and GistQueueService, pointed at a server that
     // answers 200, then (after SSE and a restart) 304.
     @Test
     fun fetchUserMessages_givenSseInboxMessagesThenRestartAndNotModified_expectRealClientReplaysSseAndBroadcast() {
@@ -336,7 +337,8 @@ class QueueResponseCacheTest : IntegrationTest() {
                 "expected the SSE message and the still-eligible broadcast queued, got ${state.messagesInQueue}"
             }
 
-            val requests = List(2) { server.takeRequest() }
+            assert(server.requestCount == 2) { "expected one fetch per session, got ${server.requestCount}" }
+            val requests = List(2) { server.takeRequest(1, TimeUnit.SECONDS)!! }
             assert(requests.all { it.requestUrl?.encodedPath == "/api/v4/users" })
             val sessionIds = requests.map { it.requestUrl?.queryParameter("sessionId") }
             assert(sessionIds.distinct().size == 2) { "expected each session to send its own id, got $sessionIds" }
@@ -347,7 +349,7 @@ class QueueResponseCacheTest : IntegrationTest() {
 
     /**
      * A new [Queue] whose own HTTP client (cache, interceptor, headers) talks to [server] through the
-     * SDK's Retrofit service. Only the base URL differs; the cache key still comes from the environment.
+     * SDK's GistQueueService interface. Only the base URL differs; the cache key still comes from the environment.
      */
     private fun queueServedBy(server: MockWebServer, service: RecordingQueueService = RecordingQueueService()): Queue {
         val queue = Queue(queueServiceOverride = service)

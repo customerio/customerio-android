@@ -298,7 +298,6 @@ internal class Queue(
 
                 val code = latestMessagesResponse.code()
                 val fromCache = latestMessagesResponse.headers()[HEADER_FROM_CACHE] == "true"
-                logger.debug("Queue fetch response: $code (fromCache: $fromCache)")
                 when {
                     // The identity changed while the request was in flight (logout, or another user
                     // identified), so these messages belong to the previous one.

@@ -67,13 +67,7 @@ internal interface GistQueue {
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
 
-    /**
-     * Replaces [list] in the cached queue body with the messages an SSE event delivered, so a later
-     * 304 replays them instead of the queue as it was before they arrived. The SDK applies each SSE
-     * event as the whole current list, so the cached list is replaced the same way, except that the
-     * in-app list keeps its cached broadcasts: SSE `messages` never carries them, and a replay without
-     * them would clear every broadcast and its frequency and dismissal tracking.
-     */
+    /** Replaces [list] in the cached queue body with an SSE snapshot, keeping cached broadcasts. */
     fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
 
     /**
@@ -244,16 +238,14 @@ internal class Queue(
         }
     }
 
-    // Views and deletes change the server's queue without sending a new body, so the cached one drops the
-    // message itself, or a 304 after a restart would bring it back.
+    // Views and deletes send no new body, so the cached one drops the message itself.
     private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
         updateCachedList(list) { cached ->
             cached?.apply { removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString == queueId } }
         }
     }
 
-    // Replaces [list] in the cached queue body with what [update] returns for the cached list (null keeps
-    // it), only when the body is the current identity's.
+    // Writes [update]'s result over [list] (null keeps it), only in the current identity's body.
     private fun updateCachedList(list: QueueMessageList, update: (cached: JsonArray?) -> JsonArray?) {
         val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
         val cacheUrl = queueCacheUrl()
@@ -272,7 +264,6 @@ internal class Queue(
         }
     }
 
-    // Appends the cached broadcasts that [messages] doesn't already carry (by queue id).
     private fun addCachedBroadcasts(messages: JsonArray, cached: JsonArray?) {
         if (cached == null) return
         val queueIds = messages.mapNotNull { gson.fromJson(it, Message::class.java)?.queueId }.toSet()
@@ -537,8 +528,7 @@ internal class Queue(
     // client are workspace scoped and keep plain URL caching.
     private fun isQueueRequest(request: okhttp3.Request): Boolean = request.url.encodedPath == QUEUE_PATH
 
-    // The queue URL carries the session id, which is new on every launch, while the server's 304 means
-    // "nothing changed for this user". The body is kept under the URL without it, so it outlives the session.
+    // Keyed without sessionId so the body survives a restart.
     private fun queueCacheUrl(): String = baseUrl.toHttpUrl().newBuilder().encodedPath(QUEUE_PATH).build().toString()
 
     private fun cacheOwnerKey(url: String): String = "$url$CACHE_OWNER_SUFFIX"
@@ -562,7 +552,6 @@ internal class Queue(
     }
 }
 
-/** A message list in the queue response, by its key in the response body. */
 internal enum class QueueMessageList(val responseKey: String) {
     IN_APP("inAppMessages"),
     INBOX("inboxMessages")

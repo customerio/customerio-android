@@ -5,10 +5,8 @@ import io.customer.messaginginapp.state.InAppMessagingState
 /**
  * The identity a queue request is made for, resolved the same way
  * [io.customer.messaginginapp.gist.data.NetworkUtilities.addCommonHeaders] picks the user token and
- * workspace headers (the public key when set, else the site id, and the data center), within the session
- * it was made in. Reset starts a new session, so a request from before a logout is never shared with,
- * or applied to, the session after it, even for the same user. The workspace only changes through
- * Initialize, which also starts a new session, so it doesn't change which fetches share a request.
+ * workspace headers, within the session it was made in. Reset starts a new session, so a request from before
+ * a logout is never shared with, or applied to, the session after it, even for the same user.
  */
 internal data class QueueFetchKey(
     val userToken: String,
@@ -17,10 +15,7 @@ internal data class QueueFetchKey(
     val workspace: String = "",
     val dataCenter: String = ""
 ) {
-    /**
-     * Stored next to the cached queue response, so a 304 only reuses a body fetched for this user in this
-     * workspace and data center. Unlike the key, it leaves out the session, so the body outlives it.
-     */
+    /** Stored next to the cached queue response, so a 304 only reuses a body fetched for this identity. */
     val cacheOwner: String
         get() = "${if (isAnonymous) "anonymous" else "identified"}:$dataCenter:$workspace:$userToken"
 

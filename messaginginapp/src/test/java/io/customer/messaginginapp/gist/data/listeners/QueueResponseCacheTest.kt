@@ -250,8 +250,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(response.code == 200) { "expected workspace-scoped responses to stay URL cached, got ${response.code}" }
     }
 
-    // The ticket's path: the inbox message arrives over SSE, the app restarts, and the server answers
-    // the new session's fetch with 304. The replayed body has to carry what SSE delivered.
+    // The ticket's path: SSE delivers, the app restarts, and the server answers 304.
     @Test
     fun notModified_givenSseInboxMessagesThenAppRestart_expectSseMessagesServed() {
         identify("user-a")
@@ -305,8 +304,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
-    // SSE `messages` never carries broadcasts, so writing it over the cached in-app list would drop them
-    // from the next 304 replay, and the SDK would then clear every broadcast and its frequency tracking.
+    // SSE `messages` never carries broadcasts, so the cached ones have to survive its write.
     @Test
     fun notModified_givenSseInAppMessagesThenAppRestart_expectCachedBroadcastsKept() {
         identify("user-a")
@@ -327,8 +325,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
-    // The server answers 304 for a user within one workspace and region. The same user id under another
-    // site id, public key or data center has its own queue, so the body cached for the first is never the answer.
+    // The same user id in another workspace or data center has its own queue.
     @Test
     fun notModified_givenSameUserUnderAnotherSiteId_expectPassedThrough() =
         assertNotServedAfterSwitchingTo("site id", InAppMessagingAction.Initialize(siteId = "other-site", dataCenter = "us", environment = GistEnvironment.PROD))
@@ -355,8 +352,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(response.code == 304) { "expected a body cached under another $what not to be served, got ${response.code}" }
     }
 
-    // Views and deletes change the server's queue without a new body, so the cached one has to follow them,
-    // or a 304 after a restart brings back what the user already viewed or deleted.
+    // Views and deletes send no new body, so the cached one has to follow them.
     @Test
     fun notModified_givenInboxMessageDeletedThenAppRestart_expectDeletedMessageNotServed() {
         identify("user-a")
@@ -428,8 +424,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(replayed.inboxMessages.map { it.queueId } == listOf("inbox-a")) { "expected the inbox message kept, got ${replayed.inboxMessages}" }
     }
 
-    // The same path end to end: the SDK's OkHttp client and GistQueueService, pointed at a server that
-    // answers 200, then (after SSE and a restart) 304.
+    // The ticket's path end to end through the SDK's own client: 200, SSE, restart, 304.
     @Test
     fun fetchUserMessages_givenSseInboxMessagesThenRestartAndNotModified_expectRealClientReplaysSseAndBroadcast() {
         val server = MockWebServer()
@@ -482,10 +477,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
-    /**
-     * A new [Queue] whose own HTTP client (cache, interceptor, headers) talks to [server] through the
-     * SDK's GistQueueService interface. Only the base URL differs; the cache key still comes from the environment.
-     */
+    /** A new [Queue] whose own HTTP client talks to [server]; the cache key still comes from the environment. */
     private fun queueServedBy(server: MockWebServer, service: RecordingQueueService = RecordingQueueService()): Queue {
         val queue = Queue(queueServiceOverride = service)
         service.delegate = Retrofit.Builder()

@@ -72,8 +72,7 @@ internal interface GistQueue {
      * 304 replays them instead of the queue as it was before they arrived. The SDK applies each SSE
      * event as the whole current list, so the cached list is replaced the same way, except that the
      * in-app list keeps its cached broadcasts: SSE `messages` never carries them, and a replay without
-     * them would clear every broadcast and its frequency and dismissal tracking. A message this process
-     * already logged as viewed or deleted stays out, even when the snapshot still carries it.
+     * them would clear every broadcast and its frequency and dismissal tracking.
      */
     fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
 
@@ -109,11 +108,6 @@ internal class Queue(
     // The cached queue body and its owner are read and written as a pair, so two overlapping responses
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
-
-    // Queue ids this process's views and deletes removed from the cached body, per list. An SSE snapshot or
-    // a poll response the server built before applying them can still carry them, so every write of the
-    // cached body drops them again. Guarded by [queueCacheLock].
-    private val removedQueueIds = QueueMessageList.values().associateWith { mutableSetOf<String>() }
 
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
@@ -199,7 +193,7 @@ internal class Queue(
                 if (requestKey == QueueFetchKey.from(state)) {
                     val cacheUrl = queueCacheUrl()
                     synchronized(queueCacheLock) {
-                        preferenceStore.saveNetworkResponse(cacheUrl, withoutRemovedMessages(responseBodyString))
+                        preferenceStore.saveNetworkResponse(cacheUrl, responseBodyString)
                         preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), requestKey?.cacheOwner.orEmpty())
                     }
                 }
@@ -253,12 +247,13 @@ internal class Queue(
     // Views and deletes change the server's queue without sending a new body, so the cached one drops the
     // message itself, or a 304 after a restart would bring it back.
     private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
-        synchronized(queueCacheLock) { removedQueueIds.getValue(list).add(queueId) }
-        updateCachedList(list) { cached -> cached }
+        updateCachedList(list) { cached ->
+            cached?.apply { removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString == queueId } }
+        }
     }
 
     // Replaces [list] in the cached queue body with what [update] returns for the cached list (null keeps
-    // it), less the removed messages, only when the body is the current identity's.
+    // it), only when the body is the current identity's.
     private fun updateCachedList(list: QueueMessageList, update: (cached: JsonArray?) -> JsonArray?) {
         val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
         val cacheUrl = queueCacheUrl()
@@ -270,28 +265,10 @@ internal class Queue(
                     ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
                 val cached = body.get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
                 body.add(list.responseKey, update(cached) ?: return)
-                dropRemovedMessages(body)
                 store.saveNetworkResponse(cacheUrl, body.toString())
             }
         } catch (e: Exception) {
             logger.debug("Could not update ${list.responseKey} in the cached queue: ${e.message}")
-        }
-    }
-
-    // A 200 body to cache, less the removed messages. Called holding [queueCacheLock].
-    private fun withoutRemovedMessages(responseBody: String): String {
-        if (removedQueueIds.values.all { it.isEmpty() }) return responseBody
-        return try {
-            gson.fromJson(responseBody, JsonObject::class.java)?.also(::dropRemovedMessages)?.toString() ?: responseBody
-        } catch (e: Exception) {
-            responseBody
-        }
-    }
-
-    private fun dropRemovedMessages(body: JsonObject) {
-        removedQueueIds.forEach { (list, queueIds) ->
-            body.get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
-                ?.removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString in queueIds }
         }
     }
 

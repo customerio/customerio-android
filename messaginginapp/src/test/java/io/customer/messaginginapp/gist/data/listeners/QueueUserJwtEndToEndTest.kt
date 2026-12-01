@@ -2,6 +2,7 @@ package io.customer.messaginginapp.gist.data.listeners
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.TestConstants
@@ -20,6 +21,8 @@ import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.messaginginapp.type.UserJwtRejectionReason
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtStore
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -114,6 +117,13 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
 
     private fun inboxQueueIds(): Set<String> = manager.getCurrentState().inboxMessages.map { it.queueId }.toSet()
 
+    // What CustomerIO.setUserJwt leaves in the shared store, which in-app follows.
+    @OptIn(InternalCustomerIOApi::class)
+    private fun setUserJwt(userId: String, jwt: String) {
+        val token = jwt.trim()
+        SDKComponent.userJwtStore.set(UserJwtStore.Entry(userId, token).takeIf { token.isNotEmpty() })
+    }
+
     @Test
     fun enforced_givenNoJwt_expectMissingAndNothingServed() {
         fetch { rejections.isNotEmpty() }
@@ -124,7 +134,7 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
 
     @Test
     fun enforced_givenValidJwt_expectThatPersonsInboxServed() {
-        module.setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
+        setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
         fetch { inboxQueueIds().isNotEmpty() }
 
         assertTrue(rejections.isEmpty())
@@ -133,7 +143,7 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
 
     @Test
     fun enforced_givenValidJwt_expectJwtSentWhenMarkingInboxOpened() {
-        module.setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
+        setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
         fetch { inboxQueueIds().isNotEmpty() }
         server.takeRequest(5, TimeUnit.SECONDS)
 
@@ -157,7 +167,7 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
         )
 
         cases.forEachIndexed { index, (jwt, _) ->
-            module.setUserJwt(USER_ID, jwt)
+            setUserJwt(USER_ID, jwt)
             fetch { rejections.size > index }
         }
 
@@ -167,13 +177,13 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
 
     @Test
     fun enforced_givenExpiredThenFreshJwt_expectRecovered() {
-        module.setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID", exp = now() - 61))
+        setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID", exp = now() - 61))
         fetch { rejections.isNotEmpty() }
         // Paused: no request leaves until the app hands over a new token.
         queue.fetchUserMessages()
         assertEquals(1, consumer.requestCount)
 
-        module.setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
+        setUserJwt(USER_ID, sign(workspaceKey, sub = "cio_$CIO_ID"))
         fetch { inboxQueueIds().isNotEmpty() }
 
         assertEquals(listOf(UserJwtRejectionReason.EXPIRED), rejections)

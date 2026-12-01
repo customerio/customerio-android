@@ -76,27 +76,6 @@ class ModuleMessagingInApp(
     @Volatile
     private var runtimeUserJwtListener: UserJwtListener? = config.userJwtListener
 
-    /**
-     * Hands over the JWT your backend signed for [userId], for workspaces that require signed
-     * in-app requests. The SDK sends it with every in-app and inbox request while [userId] is the
-     * identified user, and fetches messages straight away when it changes; after a rejection, at most
-     * once per polling interval, and otherwise at the next poll. Call it after `identify`
-     * and whenever you get a fresh token, including on each app start: the JWT is kept in memory
-     * only. Logging out drops a JWT handed over for the user being logged out.
-     *
-     * The token is an RS256 JWT whose `sub` is `cio_<cio_id>` for that person and whose `exp` is set.
-     * See [UserJwtListener] for rejections.
-     */
-    fun setUserJwt(userId: String, jwt: String) {
-        val token = jwt.trim()
-        SDKComponent.userJwtStore.set(UserJwtStore.Entry(userId, token).takeIf { token.isNotEmpty() && userId.isNotEmpty() })
-    }
-
-    /** Stops sending a user JWT. */
-    fun clearUserJwt() {
-        SDKComponent.userJwtStore.set(null)
-    }
-
     @Volatile
     private var lastFetchAfterRejectionMillis: Long? = null
 
@@ -214,8 +193,7 @@ class ModuleMessagingInApp(
         SDKComponent.userJwtStore.replayCurrent(userJwtStoreListener)
     }
 
-    // The JWT can be handed over here or through CustomerIO.setUserJwt; both write the shared
-    // store, so in-app follows it however it was set.
+    // CustomerIO.setUserJwt writes the shared store; in-app follows it.
     private val userJwtStoreListener: (UserJwtStore.Entry?) -> Unit = { entry ->
         updateUserJwt(entry?.let { UserJwt(it.userId, it.token) })
     }

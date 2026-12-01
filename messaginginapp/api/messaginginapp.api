@@ -28,7 +28,6 @@ public final class io/customer/messaginginapp/ModuleMessagingInApp : io/customer
 	public static final field Companion Lio/customer/messaginginapp/ModuleMessagingInApp$Companion;
 	public static final field MODULE_NAME Ljava/lang/String;
 	public fun <init> (Lio/customer/messaginginapp/MessagingInAppModuleConfig;)V
-	public final fun clearUserJwt ()V
 	public final fun dismissMessage ()V
 	public fun embedMessage (Lio/customer/messaginginapp/gist/data/model/Message;Ljava/lang/String;)V
 	public final fun getInboxEventListener ()Lio/customer/messaginginapp/type/InboxEventListener;
@@ -47,7 +46,6 @@ public final class io/customer/messaginginapp/ModuleMessagingInApp : io/customer
 	public fun onMessageShown (Lio/customer/messaginginapp/gist/data/model/Message;)V
 	public final fun setColorScheme (Lio/customer/messaginginapp/type/ColorScheme;)V
 	public final fun setInboxEventListener (Lio/customer/messaginginapp/type/InboxEventListener;)V
-	public final fun setUserJwt (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun setUserJwtListener (Lio/customer/messaginginapp/type/UserJwtListener;)V
 }
 

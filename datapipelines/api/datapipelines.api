@@ -232,7 +232,8 @@ public abstract class io/customer/sdk/DataPipelineInstance : io/customer/sdk/Cus
 	protected abstract fun screenImpl (Ljava/lang/String;Ljava/lang/Object;Lkotlinx/serialization/SerializationStrategy;)V
 	public abstract fun setDeviceAttributes (Ljava/util/Map;)V
 	public abstract fun setProfileAttributes (Ljava/util/Map;)V
-	public final fun setUserJwt (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun setUserJwt (Ljava/lang/String;)V
+	protected abstract fun setUserJwtImpl (Ljava/lang/String;)V
 	public final fun track (Ljava/lang/String;)V
 	public final fun track (Ljava/lang/String;Ljava/lang/Object;Lkotlinx/serialization/SerializationStrategy;)V
 	public final fun track (Ljava/lang/String;Ljava/util/Map;)V

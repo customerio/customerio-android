@@ -1,5 +1,6 @@
 package io.customer.messaginginapp.gist.data.listeners
 
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.TestConstants
@@ -23,6 +24,8 @@ import io.customer.messaginginapp.state.UserJwt
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.messaginginapp.type.UserJwtRejectionReason
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtStore
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.util.Clock
 import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
@@ -118,9 +121,16 @@ class QueueUserJwtTest : IntegrationTest() {
     private fun regularMessage(elementId: String): Message =
         createMessage(elementId = elementId).also { every { it.gistProperties.broadcast } returns null }
 
+    // What CustomerIO.setUserJwt leaves in the shared store, which in-app follows.
+    @OptIn(InternalCustomerIOApi::class)
+    private fun setUserJwt(userId: String, jwt: String) {
+        val token = jwt.trim()
+        SDKComponent.userJwtStore.set(UserJwtStore.Entry(userId, token).takeIf { token.isNotEmpty() })
+    }
+
     @Test
     fun addCommonHeaders_givenJwtForIdentifiedUser_expectHeaderSent() {
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
 
         assertEquals("jwt-1", headersFor()[NetworkUtilities.USER_JWT_HEADER])
         assertNull(headersFor()[NetworkUtilities.AUTHORIZATION_HEADER])
@@ -133,7 +143,7 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun addCommonHeaders_givenJwtForAnotherUser_expectNoHeaderUntilThatUserIsIdentified() {
-        module.setUserJwt("user-2", "jwt-2")
+        setUserJwt("user-2", "jwt-2")
         assertNull(headersFor()[NetworkUtilities.USER_JWT_HEADER])
 
         manager.dispatch(InAppMessagingAction.Reset)
@@ -144,7 +154,7 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun reset_givenJwtForLoggedOutUser_expectDropped() {
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
 
         manager.dispatch(InAppMessagingAction.Reset)
         manager.dispatch(InAppMessagingAction.SetUserIdentifier("user-1"))
@@ -154,18 +164,18 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun setUserJwt_givenBlankToken_expectCleared() {
-        module.setUserJwt("user-1", "jwt-1")
-        module.setUserJwt("user-1", "  ")
+        setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "  ")
 
         assertNull(manager.getCurrentState().userJwt)
     }
 
     @Test
     fun setUserJwt_givenActiveJwtChanges_expectImmediateFetch() {
-        module.setUserJwt("user-1", "jwt-1")
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
         // A JWT for a user who isn't identified stops the identified user's one being sent.
-        module.setUserJwt("user-2", "jwt-2")
+        setUserJwt("user-2", "jwt-2")
 
         io.mockk.verify(exactly = 2) { mockGistProvider.fetchInAppMessages() }
     }
@@ -176,10 +186,10 @@ class QueueUserJwtTest : IntegrationTest() {
         fun rejectThenHandOver(jwt: String) {
             responses += rejected("bad_subject")
             fetch()
-            module.setUserJwt("user-1", jwt)
+            setUserJwt("user-1", jwt)
         }
 
-        module.setUserJwt("user-1", "jwt-0")
+        setUserJwt("user-1", "jwt-0")
         rejectThenHandOver("jwt-1")
         rejectThenHandOver("jwt-2")
         nowMillis += pollInterval
@@ -204,7 +214,7 @@ class QueueUserJwtTest : IntegrationTest() {
         )
 
         reasons.forEachIndexed { index, reason ->
-            module.setUserJwt("user-1", "jwt-$index")
+            setUserJwt("user-1", "jwt-$index")
             responses += rejected(reason)
             fetch()
         }
@@ -215,7 +225,7 @@ class QueueUserJwtTest : IntegrationTest() {
     @Test
     fun fetchUserMessages_givenRejection_expectMessagesKeptAndFetchesPausedUntilNewJwt() {
         val message = regularMessage("promotion")
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
         responses += successResponse(listOf(message))
         fetch()
 
@@ -229,7 +239,7 @@ class QueueUserJwtTest : IntegrationTest() {
         assertTrue(manager.getCurrentState().isPausedByUserJwtRejection)
         assertTrue(manager.getCurrentState().messagesInQueue.any { it.queueId == message.queueId })
 
-        module.setUserJwt("user-1", "jwt-2")
+        setUserJwt("user-1", "jwt-2")
         responses += successResponse(listOf(message))
         fetch()
 
@@ -246,7 +256,7 @@ class QueueUserJwtTest : IntegrationTest() {
         coVerify(exactly = 1) { mockQueueService.fetchMessagesForUser(any(), any()) }
         assertEquals(listOf("user-1" to UserJwtRejectionReason.MISSING), rejections)
 
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
         responses += successResponse()
         fetch()
 
@@ -255,7 +265,7 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun fetchUserMessages_givenPlainUnauthorized_expectNoPauseAndNoListener() {
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
         responses += unauthorized("""{"error":"unknown_key"}""")
         fetch()
         responses += unauthorized("")
@@ -272,10 +282,10 @@ class QueueUserJwtTest : IntegrationTest() {
     fun fetchUserMessages_givenJwtChangedWhileInFlight_expectResponseDiscarded() {
         val pending = kotlinx.coroutines.CompletableDeferred<Response<QueueMessagesResponse>>()
         coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } coAnswers { pending.await() }
-        module.setUserJwt("user-1", "jwt-1")
+        setUserJwt("user-1", "jwt-1")
         queue.fetchUserMessages()
 
-        module.setUserJwt("user-1", "jwt-2")
+        setUserJwt("user-1", "jwt-2")
         pending.complete(successResponse(listOf(regularMessage("promotion"))))
         flushCoroutines(scopeProviderStub.inAppLifecycleScope)
 
@@ -284,7 +294,7 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun userJwtRejected_givenStaleRejectionForPreviousJwt_expectIgnored() {
-        module.setUserJwt("user-1", "jwt-2")
+        setUserJwt("user-1", "jwt-2")
 
         manager.dispatch(InAppMessagingAction.UserJwtRejected(io.customer.messaginginapp.state.UserJwtRejection("user-1", "jwt-1")))
 

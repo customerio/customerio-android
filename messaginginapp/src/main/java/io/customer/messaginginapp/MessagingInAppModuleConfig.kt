@@ -122,7 +122,7 @@ class MessagingInAppModuleConfig private constructor(
 
         /**
          * Registers a listener told when Customer.io rejects the JWT handed over with
-         * [ModuleMessagingInApp.setUserJwt], so the app can fetch a fresh one.
+         * `CustomerIO.setUserJwt`, so the app can fetch a fresh one.
          */
         fun setUserJwtListener(userJwtListener: UserJwtListener): Builder {
             this.userJwtListener = userJwtListener

@@ -2,7 +2,7 @@ package io.customer.messaginginapp.type
 
 /**
  * Why Customer.io rejected the user JWT handed over with
- * [io.customer.messaginginapp.ModuleMessagingInApp.setUserJwt].
+ * `CustomerIO.setUserJwt`.
  */
 enum class UserJwtRejectionReason(val value: String) {
     /** No JWT was sent while the workspace requires one. */

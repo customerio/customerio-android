@@ -5,7 +5,6 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.extensions.sanitizeForJson
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
 import io.customer.sdk.core.di.SDKComponent
-import io.customer.sdk.core.identity.UserJwtStore
 import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.data.model.CustomAttributes
 import io.customer.sdk.events.TrackMetric
@@ -320,21 +319,30 @@ abstract class DataPipelineInstance : CustomerIOInstance {
     protected abstract fun clearIdentifyImpl()
 
     /**
-     * Hands over the JWT your backend signed for [userId], for workspaces that require signed
-     * SDK requests. The SDK sends it with event uploads and in-app requests. Call it after
-     * `identify` and whenever you get a fresh token, including on each app start: it is kept in
-     * memory only.
+     * Signs the user in, for workspaces that require signed SDK requests. In that mode this
+     * replaces `identify` for choosing who the user is.
      *
-     * The token is an RS256 JWT whose `sub` is `cio_<cio_id>` for that person, whose `uid` is
-     * [userId], and whose `exp` is set. A blank [jwt] clears it.
+     * [jwt] is the RS256 JWT your backend signed after creating or identifying the person with a
+     * secret key: its `sub` is `cio_<cio_id>`, its `exp` is set, and its optional `uid` is the
+     * identifier your app knows them by. The SDK identifies the token's user (`uid`, or `sub` when
+     * there is none), registers the device to them, and sends the token with event uploads and
+     * in-app requests. While that user is identified, `identify` only updates their traits, and
+     * one naming anyone else is ignored.
+     *
+     * Call it again with each fresh token, including on every app start: the token is kept in
+     * memory only. A blank [jwt] stops sending a token; a token whose `sub` isn't `cio_<hex>` is
+     * ignored.
      */
-    @OptIn(InternalCustomerIOApi::class)
-    fun setUserJwt(userId: String, jwt: String) {
-        val token = jwt.trim()
-        SDKComponent.userJwtStore.set(
-            UserJwtStore.Entry(userId, token).takeIf { token.isNotEmpty() && userId.isNotEmpty() }
-        )
+    fun setUserJwt(jwt: String) {
+        synchronized {
+            DataPipelinesLogTail.input("api.set_user_jwt") { setUserJwtImpl(jwt) }
+        }
     }
+
+    /**
+     * Implementation of setUserJwt to be overridden by subclasses.
+     */
+    protected abstract fun setUserJwtImpl(jwt: String)
 
     /** Stops sending a user JWT. */
     @OptIn(InternalCustomerIOApi::class)

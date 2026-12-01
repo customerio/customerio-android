@@ -62,7 +62,6 @@ internal interface GistQueue {
      */
     fun fetchUserMessages(mustBeFresh: Boolean = false)
 
-    /** Called only once the SDK marks [message] shown (`shouldMarkMessageAsShown`). */
     fun logView(message: Message)
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)

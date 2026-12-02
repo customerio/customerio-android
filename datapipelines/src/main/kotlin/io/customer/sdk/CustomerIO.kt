@@ -425,7 +425,7 @@ class CustomerIO private constructor(
             if (existingDeviceToken != null) {
                 dataPipelinesLogger.automaticTokenRegistrationForNewProfile(existingDeviceToken, userId)
                 // register device to newly identified profile
-                trackDeviceAttributes(token = existingDeviceToken, tokenType = globalPreferenceStore.getDeviceTokenType())
+                trackDeviceAttributes(token = existingDeviceToken, tokenType = globalPreferenceStore.getDeviceTokenType(), userId = userId)
             }
         }
 
@@ -577,7 +577,8 @@ class CustomerIO private constructor(
     private fun trackDeviceAttributes(
         token: String?,
         tokenType: DeviceTokenType?,
-        customAddedAttributes: CustomAttributes = emptyMap()
+        customAddedAttributes: CustomAttributes = emptyMap(),
+        userId: String? = null
     ) {
         if (token.isNullOrBlank()) {
             dataPipelinesLogger.logTrackingDevicesAttributesWithoutValidToken()
@@ -606,12 +607,18 @@ class CustomerIO private constructor(
 
         logger.info("updating device attributes: $attributes")
         // Pin the token so it stays paired with this type: ContextPlugin only adds one when the event
-        // is processed, by which time a newer token may have been registered.
+        // is processed, by which time a newer token may have been registered. Pin the userId of an
+        // identify that just ran too: analytics sets it when the identify is processed, which can be
+        // after this event, and an edge that requires a signed user JWT refuses an anonymous device.
         track(
             name = EventNames.DEVICE_UPDATE,
             properties = attributes.sanitizeForJson(),
             serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
-            enrichment = { event -> event?.putInContextUnderKey("device", "token", token) }
+            enrichment = { event ->
+                event?.putInContextUnderKey("device", "token", token)
+                userId?.let { event?.userId = it }
+                event
+            }
         )
     }
 

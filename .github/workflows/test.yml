@@ -36,6 +36,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
+        with:
+          robolectric-cache-id: sdk35
       - name: Run SSE compatibility tests
         run: >-
           ./gradlew :messaginginapp:testDebugUnitTest
@@ -61,6 +63,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
+        with:
+          # messaginginapp and geofence test on extra SDKs; base and messaginginapp-compose have no Robolectric tests.
+          robolectric-cache-id: ${{ (matrix.module == 'messaginginapp' || matrix.module == 'geofence') && matrix.module || (matrix.module != 'base' && matrix.module != 'messaginginapp-compose') && 'sdk35' || '' }}
       - name: Run unit tests (${{ matrix.module }})
         run: ./gradlew :${{ matrix.module }}:runJacocoTestReport
       - name: Upload code coverage report

@@ -208,6 +208,42 @@ class QueueInboxDeleteTest : IntegrationTest() {
     }
 
     @Test
+    fun retryDelete_givenThirdRetryFailsAfterUserSwitch_expectMessageNotRestored() {
+        deleteDoomed()
+        failDelete(0)
+        for (retry in 1..2) {
+            fetchSucceeds()
+            failDelete(retry)
+        }
+        fetchSucceeds()
+        assertEquals(4, pendingDeletes.size)
+
+        manager.dispatch(InAppMessagingAction.Reset)
+        manager.dispatch(InAppMessagingAction.SetUserIdentifier("user-2"))
+        failDelete(3)
+
+        val state = manager.getCurrentState()
+        assertFalse(visibleIds().contains("doomed-1"))
+        assertTrue(state.failedInboxDeletes.isEmpty())
+    }
+
+    @Test
+    fun logDeleted_givenFirstDeleteFailsAfterUserSwitch_expectNotRecordedOrRetried() {
+        deleteDoomed()
+
+        manager.dispatch(InAppMessagingAction.Reset)
+        manager.dispatch(InAppMessagingAction.SetUserIdentifier("user-2"))
+        failDelete(0)
+        assertTrue(manager.getCurrentState().failedInboxDeletes.isEmpty())
+
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(keep)
+        fetchSucceeds()
+
+        assertEquals(1, pendingDeletes.size)
+        assertEquals(setOf("keep-1"), visibleIds())
+    }
+
+    @Test
     fun retryDelete_givenLaterFetchNoLongerListsMessage_expectNoRetry() {
         deleteDoomed()
         failDelete(0)

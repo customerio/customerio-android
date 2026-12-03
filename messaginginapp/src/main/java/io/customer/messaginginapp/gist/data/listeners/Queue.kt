@@ -256,12 +256,12 @@ internal class Queue(
 
     // Writes [update]'s result over [list] (null keeps it) in [key]'s body, while [key] is current.
     private fun updateCachedList(list: QueueMessageList, key: QueueFetchKey, fromSse: Boolean = false, update: (cached: JsonArray?) -> JsonArray?) {
-        if (QueueFetchKey.from(state) != key) return
         val owner = key.cacheOwner
         val cacheUrl = queueCacheUrl()
         try {
             val store = inAppPreferenceStore
             synchronized(queueCacheLock) {
+                if (QueueFetchKey.from(state) != key) return
                 // Gist's 304 doesn't depend on what this device cached, so SSE starts a body for its owner.
                 val body = cachedBody(store, cacheUrl, owner) ?: if (fromSse) emptyBody() else return
                 body.add(list.responseKey, update(body.cachedList(list)) ?: return)

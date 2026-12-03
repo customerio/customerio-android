@@ -142,4 +142,21 @@ class SseUserSwitchTest : JUnitTest() {
         connectedTokens shouldBeEqualTo listOf("user-a", "user-b")
         events shouldBeEqualTo listOf("disconnect", "connect:user-b")
     }
+
+    // The SSE header can come back before the lagging collectors run: the flag reads true -> true.
+    @Test
+    fun setUserId_givenSseFlagRestoredBeforeCollectorsRun_expectStreamReopenedForNewUser() {
+        setUp(ScopeProviderStub.Standard())
+        gistSdk.setUserId("user-a")
+        manager.dispatch(InAppMessagingAction.SetSseEnabled(true))
+        scope.advanceUntilIdle()
+        events.clear()
+
+        gistSdk.setUserId("user-b")
+        manager.dispatch(InAppMessagingAction.SetSseEnabled(true))
+        scope.advanceUntilIdle()
+
+        connectedTokens shouldBeEqualTo listOf("user-a", "user-b")
+        events shouldBeEqualTo listOf("disconnect", "connect:user-b")
+    }
 }

@@ -102,6 +102,9 @@ internal class Queue(
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
 
+    // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
+    private val sseListRevisions = LongArray(QueueMessageList.values().size)
+
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
         get() = SDKComponent.inboxRepository
@@ -128,12 +131,13 @@ internal class Queue(
                 val originalRequest = chain.request()
                 // One state read, so the user token sent and the cache owner recorded always agree.
                 val requestState = state
+                val sseRevisions = synchronized(queueCacheLock) { sseListRevisions.copyOf() }
                 val networkRequest = originalRequest.newBuilder()
                 NetworkUtilities.addCommonHeaders(networkRequest, requestState)
                 networkRequest.header("Cache-Control", "no-cache")
                 val finalRequest = networkRequest.build()
 
-                interceptResponse(chain.proceed(finalRequest), originalRequest, requestState)
+                interceptResponse(chain.proceed(finalRequest), originalRequest, requestState, sseRevisions)
             }
             .build()
     }
@@ -150,10 +154,11 @@ internal class Queue(
     private fun interceptResponse(
         response: okhttp3.Response,
         originalRequest: okhttp3.Request,
-        requestState: InAppMessagingState
+        requestState: InAppMessagingState,
+        sseRevisions: LongArray
     ): okhttp3.Response {
         return when (response.code) {
-            200 -> interceptSuccessfulResponse(response, originalRequest, requestState, requirePreferenceStore(response))
+            200 -> interceptSuccessfulResponse(response, originalRequest, requestState, sseRevisions, requirePreferenceStore(response))
             304 -> interceptNotModifiedResponse(response, originalRequest, requestState, requirePreferenceStore(response))
             else -> response
         }
@@ -172,6 +177,7 @@ internal class Queue(
         response: okhttp3.Response,
         originalRequest: okhttp3.Request,
         requestState: InAppMessagingState,
+        sseRevisions: LongArray,
         preferenceStore: InAppPreferenceStore
     ): okhttp3.Response {
         response.body?.let { responseBody ->
@@ -184,10 +190,13 @@ internal class Queue(
                 // A response for an identity that is no longer current is discarded by fetchUserMessages,
                 // so it must not become the body the current identity's 304s replay either.
                 if (requestKey == QueueFetchKey.from(state)) {
+                    val owner = requestKey?.cacheOwner.orEmpty()
                     val cacheUrl = queueCacheUrl()
                     synchronized(queueCacheLock) {
-                        preferenceStore.saveNetworkResponse(cacheUrl, responseBodyString)
-                        preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), requestKey?.cacheOwner.orEmpty())
+                        val newerLists = QueueMessageList.values().filter { sseListRevisions[it.ordinal] != sseRevisions[it.ordinal] }
+                        val body = keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner))
+                        preferenceStore.saveNetworkResponse(cacheUrl, body)
+                        preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
                     }
                 }
             }
@@ -230,7 +239,7 @@ internal class Queue(
     }
 
     override fun cacheSseMessages(list: QueueMessageList, messagesJson: String) {
-        updateCachedList(list) { cached ->
+        updateCachedList(list, fromSse = true) { cached ->
             gson.fromJson(messagesJson, JsonArray::class.java)?.also { messages ->
                 if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
             }
@@ -245,21 +254,48 @@ internal class Queue(
     }
 
     // Writes [update]'s result over [list] (null keeps it), only in the current identity's body.
-    private fun updateCachedList(list: QueueMessageList, update: (cached: JsonArray?) -> JsonArray?) {
+    private fun updateCachedList(list: QueueMessageList, fromSse: Boolean = false, update: (cached: JsonArray?) -> JsonArray?) {
         val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
         val cacheUrl = queueCacheUrl()
         try {
             val store = inAppPreferenceStore
             synchronized(queueCacheLock) {
-                if (store.getNetworkResponse(cacheOwnerKey(cacheUrl)) != owner) return
-                val body = store.getNetworkResponse(cacheUrl)
-                    ?.let { gson.fromJson(it, JsonObject::class.java) } ?: return
-                val cached = body.get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
-                body.add(list.responseKey, update(cached) ?: return)
+                val body = cachedBody(store, cacheUrl, owner) ?: return
+                body.add(list.responseKey, update(body.cachedList(list)) ?: return)
                 store.saveNetworkResponse(cacheUrl, body.toString())
+                if (fromSse) sseListRevisions[list.ordinal]++
             }
         } catch (e: Exception) {
             logger.debug("Could not update ${list.responseKey} in the cached queue: ${e.message}")
+        }
+    }
+
+    // Callers hold queueCacheLock.
+    private fun cachedBody(store: InAppPreferenceStore, cacheUrl: String, owner: String): JsonObject? =
+        store.getNetworkResponse(cacheUrl)
+            ?.takeIf { store.getNetworkResponse(cacheOwnerKey(cacheUrl)) == owner }
+            ?.let { gson.fromJson(it, JsonObject::class.java) }
+
+    private fun JsonObject.cachedList(list: QueueMessageList): JsonArray? =
+        get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
+
+    // Keeps the cached copy of each of [lists], which SSE rewrote after the response was requested.
+    private fun keepCachedLists(responseBody: String, lists: List<QueueMessageList>, cached: JsonObject?): String {
+        if (lists.isEmpty() || cached == null) return responseBody
+        return try {
+            val body = gson.fromJson(responseBody, JsonObject::class.java)
+            lists.forEach { list ->
+                val kept = cached.cachedList(list) ?: return@forEach
+                // Only a 200 carries broadcasts, so this one's replace the cached ones.
+                if (list == QueueMessageList.IN_APP) {
+                    kept.removeAll { gson.fromJson(it, Message::class.java)?.isMessageAnonymous() == true }
+                    addCachedBroadcasts(kept, body.cachedList(list))
+                }
+                body.add(list.responseKey, kept)
+            }
+            body.toString()
+        } catch (e: Exception) {
+            responseBody
         }
     }
 

@@ -36,8 +36,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -164,6 +166,7 @@ class QueueResponseCacheTest : IntegrationTest() {
         requestState: InAppMessagingState = manager.getCurrentState(),
         responseBody: String = body
     ): Response {
+        val sseRevisions = Queue::class.java.getDeclaredField("sseListRevisions").apply { isAccessible = true }.get(queue) as LongArray
         val request = Request.Builder().url(url).post("{}".toRequestBody()).build()
         val response = Response.Builder()
             .request(request)
@@ -176,10 +179,11 @@ class QueueResponseCacheTest : IntegrationTest() {
             "interceptResponse",
             Response::class.java,
             Request::class.java,
-            InAppMessagingState::class.java
+            InAppMessagingState::class.java,
+            LongArray::class.java
         )
         method.isAccessible = true
-        return method.invoke(queue, response, request, requestState) as Response
+        return method.invoke(queue, response, request, requestState, sseRevisions.copyOf()) as Response
     }
 
     @Test
@@ -472,6 +476,37 @@ class QueueResponseCacheTest : IntegrationTest() {
             assert(requests.all { it.requestUrl?.encodedPath == "/api/v4/users" })
             val sessionIds = requests.map { it.requestUrl?.queryParameter("sessionId") }
             assert(sessionIds.distinct().size == 2) { "expected each session to send its own id, got $sessionIds" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // A 200 requested before SSE updated the cache lands after it, so the cache keeps the SSE lists.
+    @Test
+    fun fetchUserMessages_givenSseWhileOlderResponseInFlight_expectReplayKeepsSseListsAndBroadcast() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.enqueue(MockResponse().setResponseCode(200).setBody(body))
+            fetching.fetchUserMessages()
+
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-1")}]"))
+                    deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
+                    return MockResponse().setResponseCode(200).setBody("""{"inAppMessages":[$broadcast],"inboxMessages":[]}""")
+                }
+            }
+            fetching.fetchUserMessages()
+
+            val replayed = replayAfterRestart()
+            assert(replayed.inboxMessages.map { it.queueId } == listOf("sse-inbox-1")) { "expected the SSE inbox kept, got ${replayed.inboxMessages}" }
+            assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1", "broadcast-queue")) {
+                "expected the SSE in-app message and the 200's broadcast, got ${replayed.inAppMessages}"
+            }
         } finally {
             server.shutdown()
         }

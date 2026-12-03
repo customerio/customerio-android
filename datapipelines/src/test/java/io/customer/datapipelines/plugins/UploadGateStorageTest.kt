@@ -28,7 +28,17 @@ class UploadGateStorageTest : JUnit5Test() {
         override fun nextBits(bitCount: Int): Int = 0
         override fun nextInt(until: Int): Int = probeIndexes.removeFirstOrNull() ?: 0
     }
-    private val gate = UploadGateStorage(storage, clock, random, { backoffs += it })
+    private val savedCounts = mutableListOf<Int>()
+    private val gate = gate()
+
+    private fun gate(savedFailures: Int = 0) = UploadGateStorage(
+        storage,
+        clock,
+        savedFailures = savedFailures,
+        onFailuresChanged = { savedCounts += it },
+        random = random,
+        onBackoff = { backoffs += it }
+    )
 
     private fun flushSees(): List<String> = gate.read(Storage.Constants.Events)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
 
@@ -128,5 +138,81 @@ class UploadGateStorageTest : JUnit5Test() {
         queue.remove("f2")
 
         flushSees() shouldBeEqualTo listOf("bad")
+    }
+
+    @Test
+    fun read_givenHealthyFlushes_expectNothingSaved() {
+        queue += listOf("f1", "f2")
+        flushSees()
+        queue.clear()
+        queue += "f3"
+        flushSees()
+        queue.clear()
+        flushSees()
+
+        savedCounts shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun read_givenFailuresThenUpload_expectCountSavedThenCleared() {
+        queue += listOf("f1", "f2")
+        failOnce()
+        now += backoffs.last()
+        flushSees()
+        flushSees()
+        savedCounts shouldBeEqualTo listOf(1, 2)
+
+        now += backoffs.last()
+        flushSees()
+        queue.remove("f1")
+        flushSees()
+
+        // 3 is saved before the retry that then uploads
+        savedCounts shouldBeEqualTo listOf(1, 2, 3, 0)
+    }
+
+    @Test
+    fun removeFile_givenFileNotHandedOut_expectCountKept() {
+        queue += listOf("f1", "f2")
+        val restarted = gate(savedFailures = 2)
+        restarted.read(Storage.Constants.Events)
+
+        restarted.removeFile("f2")
+
+        savedCounts shouldBeEqualTo listOf(3)
+    }
+
+    @Test
+    fun removeFile_givenRetryUploads_expectCountClearedBeforeNextFlush() {
+        queue += listOf("f1", "f2")
+        val restarted = gate(savedFailures = 2)
+        restarted.read(Storage.Constants.Events)
+
+        restarted.removeFile("f1")
+
+        savedCounts shouldBeEqualTo listOf(3, 0)
+    }
+
+    @Test
+    fun read_givenSavedFailuresAndProbeFails_expectBackoffContinuesFromSavedCount() {
+        queue += listOf("f1", "f2")
+        val restarted = gate(savedFailures = 2)
+        restarted.read(Storage.Constants.Events)
+
+        restarted.read(Storage.Constants.Events) shouldBeEqualTo ""
+        backoffs shouldBeEqualTo listOf(120_000L)
+        // Saved before the retry, so a restart during it already counts it as failed
+        savedCounts shouldBeEqualTo listOf(3)
+    }
+
+    @Test
+    fun read_givenSavedFailuresAndProbeUploads_expectWholeQueueAndCountCleared() {
+        queue += listOf("f1", "f2", "f3")
+        val restarted = gate(savedFailures = 2)
+        restarted.read(Storage.Constants.Events) shouldBeEqualTo "f1"
+        queue.remove("f1")
+
+        restarted.read(Storage.Constants.Events) shouldBeEqualTo "f2,f3"
+        savedCounts shouldBeEqualTo listOf(3, 0)
     }
 }

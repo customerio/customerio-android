@@ -434,6 +434,49 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(replayed == listOf("inbox-b")) { "expected only the inbox message not deleted, got $replayed" }
     }
 
+    // A later snapshot that still carries a deleted or viewed message must not put it back.
+    @Test
+    fun notModified_givenInboxMessageDeletedThenOlderSseSnapshot_expectDeletedMessageNotServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"), inboxMessage("inbox-b"))))
+        sdkUsesQueue()
+        dispatch(InAppMessagingAction.ProcessInboxMessages(listOf(inboxMessageWithId("inbox-a"), inboxMessageWithId("inbox-b"))))
+
+        dispatch(InAppMessagingAction.InboxAction.DeleteMessage(inboxMessageWithId("inbox-a")))
+        deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("inbox-a")},${inboxMessage("inbox-b")}]"))
+
+        val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-b")) { "expected the deleted message to stay out, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenInboxMessageDeletedThenOlderResponse_expectDeletedMessageNotServed() {
+        identify("user-a")
+        val olderBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"), inboxMessage("inbox-b")))
+        intercept(currentSessionQueueUrl(), 200, responseBody = olderBody)
+        sdkUsesQueue()
+        dispatch(InAppMessagingAction.ProcessInboxMessages(listOf(inboxMessageWithId("inbox-a"), inboxMessageWithId("inbox-b"))))
+
+        dispatch(InAppMessagingAction.InboxAction.DeleteMessage(inboxMessageWithId("inbox-a")))
+        intercept(currentSessionQueueUrl(), 200, responseBody = olderBody)
+
+        val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-b")) { "expected the deleted message to stay out, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenInAppMessageShownThenOlderSseSnapshot_expectShownMessageNotServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inAppMessages = listOf(inAppMessage("queue-m"))))
+        sdkUsesQueue()
+
+        dispatch(InAppMessagingAction.DisplayMessage(message(inAppMessage("queue-m"))))
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, "[${inAppMessage("queue-m")},${inAppMessage("queue-n")}]"))
+
+        val replayed = replayAfterRestart().inAppMessages.map { it.queueId }
+        assert(replayed == listOf("queue-n")) { "expected the shown message to stay out, got $replayed" }
+    }
+
     @Test
     fun notModified_givenInAppMessageShownThenAppRestart_expectShownMessageNotServedAndBroadcastKept() {
         identify("user-a")

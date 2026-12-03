@@ -3,6 +3,7 @@ package io.customer.messaginginapp.gist.data.listeners
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
@@ -192,9 +193,10 @@ internal class Queue(
                 if (requestKey == QueueFetchKey.from(state)) {
                     val owner = requestKey?.cacheOwner.orEmpty()
                     val cacheUrl = queueCacheUrl()
+                    val removed = QueueMessageList.values().associateWith(::removedIds)
                     synchronized(queueCacheLock) {
                         val newerLists = QueueMessageList.values().filter { sseListRevisions[it.ordinal] != sseRevisions[it.ordinal] }
-                        val body = keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner))
+                        val body = withoutRemoved(keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner)), removed)
                         preferenceStore.saveNetworkResponse(cacheUrl, body)
                         preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
                     }
@@ -239,8 +241,9 @@ internal class Queue(
     }
 
     override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
+        val removed = removedIds(list)
         updateCachedList(list, streamKey, fromSse = true) { cached ->
-            gson.fromJson(messagesJson, JsonArray::class.java)?.also { messages ->
+            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removed)?.also { messages ->
                 if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
             }
         }
@@ -250,7 +253,7 @@ internal class Queue(
     private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
         val key = QueueFetchKey.from(state) ?: return
         updateCachedList(list, key) { cached ->
-            cached?.apply { removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString == queueId } }
+            cached?.apply { removeAll { queueIdOf(it) == queueId } }
         }
     }
 
@@ -294,7 +297,7 @@ internal class Queue(
                 val kept = cached.cachedList(list) ?: return@forEach
                 // Only a 200 carries broadcasts, so this one's replace the cached ones.
                 if (list == QueueMessageList.IN_APP) {
-                    kept.removeAll { gson.fromJson(it, Message::class.java)?.isMessageAnonymous() == true }
+                    kept.removeAll(::isBroadcast)
                     addCachedBroadcasts(kept, body.cachedList(list))
                 }
                 body.add(list.responseKey, kept)
@@ -304,6 +307,28 @@ internal class Queue(
             responseBody
         }
     }
+
+    // Messages deleted or viewed in this process stay out of later snapshots, as they do in memory.
+    private fun withoutRemoved(body: String, removed: Map<QueueMessageList, Set<String>>): String {
+        if (removed.values.all { it.isEmpty() }) return body
+        return try {
+            gson.fromJson(body, JsonObject::class.java).apply { removed.forEach { (list, ids) -> cachedList(list)?.withoutRemoved(list, ids) } }.toString()
+        } catch (e: Exception) {
+            body
+        }
+    }
+
+    private fun JsonArray.withoutRemoved(list: QueueMessageList, removed: Set<String>): JsonArray = apply {
+        if (removed.isNotEmpty()) removeAll { queueIdOf(it) in removed && (list == QueueMessageList.INBOX || !isBroadcast(it)) }
+    }
+
+    private fun removedIds(list: QueueMessageList): Set<String> =
+        if (list == QueueMessageList.INBOX) state.deletedInboxMessageIds else state.shownMessageQueueIds
+
+    private fun queueIdOf(entry: JsonElement): String? =
+        (entry as? JsonObject)?.get("queueId")?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun isBroadcast(entry: JsonElement): Boolean = gson.fromJson(entry, Message::class.java)?.isMessageAnonymous() == true
 
     private fun addCachedBroadcasts(messages: JsonArray, cached: JsonArray?) {
         if (cached == null) return

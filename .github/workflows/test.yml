@@ -58,14 +58,33 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        module: [messagingpush, messaginginapp, messaginginapp-compose, messaginginbox, base, datapipelines, core, tracking-migration, location, geofence]
+        # robolectric-cache-id names the SDK jars a module's tests need. A saved cache never picks up a new
+        # jar, so change the id when a module's SDK set changes. base and messaginginapp-compose have none.
+        include:
+          - module: messagingpush
+            robolectric-cache-id: sdk35
+          - module: messaginginapp
+            robolectric-cache-id: sdk24-26-28-35
+          - module: messaginginapp-compose
+          - module: messaginginbox
+            robolectric-cache-id: sdk35
+          - module: base
+          - module: datapipelines
+            robolectric-cache-id: sdk35
+          - module: core
+            robolectric-cache-id: sdk35
+          - module: tracking-migration
+            robolectric-cache-id: sdk35
+          - module: location
+            robolectric-cache-id: sdk35
+          - module: geofence
+            robolectric-cache-id: sdk28-29-34-35
     name: Unit tests (${{ matrix.module }})
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-android
         with:
-          # messaginginapp and geofence test on extra SDKs; base and messaginginapp-compose have no Robolectric tests.
-          robolectric-cache-id: ${{ (matrix.module == 'messaginginapp' || matrix.module == 'geofence') && matrix.module || (matrix.module != 'base' && matrix.module != 'messaginginapp-compose') && 'sdk35' || '' }}
+          robolectric-cache-id: ${{ matrix.robolectric-cache-id }}
       - name: Run unit tests (${{ matrix.module }})
         run: ./gradlew :${{ matrix.module }}:runJacocoTestReport
       - name: Upload code coverage report

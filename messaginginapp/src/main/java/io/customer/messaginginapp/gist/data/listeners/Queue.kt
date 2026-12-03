@@ -14,6 +14,7 @@ import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageFactory
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
 import io.customer.messaginginapp.gist.data.model.response.toLogString
+import io.customer.messaginginapp.state.FailedInboxDelete
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.store.InAppPreferenceStore
@@ -60,6 +61,7 @@ internal interface GistQueue {
     fun logView(message: Message)
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
+    fun retryDelete(failedDelete: FailedInboxDelete)
 
     /**
      * The shared gist OkHttp client (HTTP cache + 304/network-response interceptor +
@@ -250,6 +252,9 @@ internal class Queue(
                     )
 
                     else -> handleFailedFetch(code)
+                }
+                if ((code == 304 || latestMessagesResponse.isSuccessful) && state.failedInboxDeletes.isNotEmpty()) {
+                    inAppMessagingManager.dispatch(InAppMessagingAction.RetryFailedInboxDeletes)
                 }
 
                 updatePollingInterval(latestMessagesResponse.headers())
@@ -450,7 +455,20 @@ internal class Queue(
         }
     }
 
-    override fun logDeleted(message: InboxMessage) {
+    override fun logDeleted(message: InboxMessage) = sendDelete(message) {
+        InAppMessagingAction.RecordFailedInboxDelete(FailedInboxDelete(message))
+    }
+
+    override fun retryDelete(failedDelete: FailedInboxDelete) = sendDelete(failedDelete.message) {
+        val retries = failedDelete.retries + 1
+        if (retries < FailedInboxDelete.MAX_RETRIES) {
+            InAppMessagingAction.RecordFailedInboxDelete(failedDelete.copy(retries = retries))
+        } else {
+            InAppMessagingAction.RestoreInboxMessage(failedDelete.message)
+        }
+    }
+
+    private fun sendDelete(message: InboxMessage, actionOnFailure: () -> InAppMessagingAction) {
         scope.launch {
             try {
                 logger.debug("Deleting inbox message: ${message.toLogString()}")
@@ -459,12 +477,14 @@ internal class Queue(
                     queueId = message.queueId,
                     sessionId = state.sessionId
                 )
-                // Clear any cached opened status for deleted message
-                inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
             } catch (e: Exception) {
                 logger.error("Failed to delete inbox message ${message.toLogString()}: ${e.message}")
-                inAppMessagingManager.dispatch(InAppMessagingAction.RestoreInboxMessage(message))
+                inAppMessagingManager.dispatch(actionOnFailure())
+                return@launch
             }
+            // Clear any cached opened status for deleted message
+            runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
+                .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
         }
     }
 

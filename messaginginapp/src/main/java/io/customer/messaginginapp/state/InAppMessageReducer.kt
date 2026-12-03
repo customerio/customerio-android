@@ -125,6 +125,18 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             }
         }
 
+        is InAppMessagingAction.RecordFailedInboxDelete -> {
+            val queueId = action.failedDelete.message.queueId
+            if (queueId in state.deletedInboxMessageIds) {
+                state.copy(failedInboxDeletes = state.failedInboxDeletes + (queueId to action.failedDelete))
+            } else {
+                state
+            }
+        }
+
+        is InAppMessagingAction.RetryFailedInboxDeletes ->
+            state.copy(failedInboxDeletes = emptyMap())
+
         is InAppMessagingAction.InboxAction.TrackClicked ->
             state // No state changes for tap action
 
@@ -156,6 +168,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             sseMessageRevision = state.sseMessageRevision + 1,
             inboxMessages = emptySet(),
             deletedInboxMessageIds = emptySet(),
+            failedInboxDeletes = emptyMap(),
             shownMessageQueueIds = emptySet(),
             sseEnabled = false,
             isInboxEnabled = false

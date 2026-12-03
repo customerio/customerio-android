@@ -16,7 +16,6 @@ import java.net.ConnectException
 import java.net.HttpURLConnection
 import kotlinx.coroutines.test.runTest
 import org.amshove.kluent.shouldBeEqualTo
-import org.amshove.kluent.shouldBeLessOrEqualTo
 import org.junit.jupiter.api.Test
 
 class BatchUploadTest : JUnitTest() {
@@ -139,8 +138,8 @@ class BatchUploadTest : JUnitTest() {
 
         // Nothing was delivered, so every batch must still be queued
         queuedFileCount() shouldBeEqualTo flushes
-        // Retrying every queued file on every flush would be 1 + 2 + ... + 5 = 15 attempts
-        uploadAttempts shouldBeLessOrEqualTo flushes
+        // Only the first flush tries; the rest fall inside its backoff (the test clock doesn't move)
+        uploadAttempts shouldBeEqualTo 1
     }
 
     @Test
@@ -157,8 +156,8 @@ class BatchUploadTest : JUnitTest() {
         repeat(5) { analytics.flush() }
 
         queuedFileCount() shouldBeEqualTo queued
-        // Retrying every queued file on every flush would be 5 x 5 = 25 attempts
-        uploadAttempts shouldBeLessOrEqualTo 1
+        // All inside the backoff, so no retries (retrying every file would be 25 attempts)
+        uploadAttempts shouldBeEqualTo 0
     }
 
     @Test

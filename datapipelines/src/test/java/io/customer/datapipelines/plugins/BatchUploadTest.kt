@@ -181,13 +181,24 @@ class BatchUploadTest : JUnitTest() {
     }
 
     @Test
-    fun flush_givenUploadsFailThenRecover_expectFailureCountSavedThenCleared() = runTest {
+    fun flush_givenUploadsFail_expectFailureCountSaved() = runTest {
+        failToConnect()
+
+        sdkInstance.track("event-0")
+        analytics.flush()
+        sdkInstance.track("event-1")
+        analytics.flush()
+
+        failureStore.counts.values.single() shouldBeEqualTo 1
+    }
+
+    @Test
+    fun flush_givenUploadsFailThenRecover_expectFailureCountCleared() = runTest {
         failToConnect()
         sdkInstance.track("event-0")
         analytics.flush()
         sdkInstance.track("event-1")
         analytics.flush()
-        failureStore.counts.values.single() shouldBeEqualTo 1
 
         respondWith(200)
         now += 34_000 // 30 s backoff plus up to 10% jitter

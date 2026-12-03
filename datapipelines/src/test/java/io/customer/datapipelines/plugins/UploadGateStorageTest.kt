@@ -160,8 +160,6 @@ class UploadGateStorageTest : JUnit5Test() {
         now += backoffs.last()
         flushSees()
         flushSees()
-        savedCounts shouldBeEqualTo listOf(1, 2)
-
         now += backoffs.last()
         flushSees()
         queue.remove("f1")

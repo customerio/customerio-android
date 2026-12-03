@@ -79,6 +79,7 @@ internal class UploadGateStorage(
             consecutiveFailures == 0 -> files
             now < nextAttemptAtMillis -> emptyList()
             // Any queued file, so one batch the server keeps failing can't hold back the rest
+            // Saved as failed before the retry, so a process killed before the next flush keeps it
             files.isNotEmpty() -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
             else -> emptyList()
         }
@@ -109,7 +110,6 @@ internal class UploadGateStorage(
         onBackoff(delay)
     }
 
-    // Assumes the retry fails until a file goes out, so a process killed before the next flush keeps it
     private fun save(count: Int) {
         if (count == lastSavedFailures) return
         lastSavedFailures = count

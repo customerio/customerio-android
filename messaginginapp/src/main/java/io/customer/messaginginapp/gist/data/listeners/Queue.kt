@@ -253,7 +253,7 @@ internal class Queue(
 
                     else -> handleFailedFetch(code)
                 }
-                if ((code == 304 || latestMessagesResponse.isSuccessful) && state.failedInboxDeletes.isNotEmpty()) {
+                if ((code == 304 || latestMessagesResponse.isSuccessful) && state.failedInboxDeletes.values.any { !it.inFlight }) {
                     inAppMessagingManager.dispatch(InAppMessagingAction.RetryFailedInboxDeletes)
                 }
 
@@ -462,7 +462,7 @@ internal class Queue(
     override fun retryDelete(failedDelete: FailedInboxDelete) = sendDelete(failedDelete.message) {
         val retries = failedDelete.retries + 1
         if (retries < FailedInboxDelete.MAX_RETRIES) {
-            InAppMessagingAction.RecordFailedInboxDelete(failedDelete.copy(retries = retries))
+            InAppMessagingAction.RecordFailedInboxDelete(failedDelete.copy(retries = retries, inFlight = false))
         } else {
             InAppMessagingAction.RestoreInboxMessage(failedDelete.message)
         }

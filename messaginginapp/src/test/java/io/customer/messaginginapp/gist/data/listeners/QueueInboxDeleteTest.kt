@@ -101,6 +101,13 @@ class QueueInboxDeleteTest : IntegrationTest() {
         )
     }
 
+    private fun noContentResponse(): Response<QueueMessagesResponse> = mockk(relaxed = true) {
+        every { code() } returns 204
+        every { headers() } returns Headers.headersOf()
+        every { isSuccessful() } returns true
+        every { body() } returns null
+    }
+
     private fun deleteDoomed() {
         manager.dispatch(InAppMessagingAction.InboxAction.DeleteMessage(doomed))
         flushCoroutines(scopeProviderStub.inAppLifecycleScope)
@@ -158,6 +165,10 @@ class QueueInboxDeleteTest : IntegrationTest() {
         assertEquals(2, pendingDeletes.size)
 
         acceptDelete(1)
+        fetchSucceeds()
+        assertEquals(2, pendingDeletes.size)
+
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(keep)
         fetchSucceeds()
 
         assertEquals(2, pendingDeletes.size)
@@ -254,6 +265,61 @@ class QueueInboxDeleteTest : IntegrationTest() {
         val state = manager.getCurrentState()
         assertEquals(1, pendingDeletes.size)
         assertEquals(setOf("keep-1"), visibleIds())
+        assertTrue(state.failedInboxDeletes.isEmpty())
+    }
+
+    @Test
+    fun retryDelete_givenLaterFetchHasNoContent_expectNoRetryAndNoRestore() {
+        deleteDoomed()
+        failDelete(0)
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns noContentResponse()
+
+        fetchSucceeds()
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(keep, doomed)
+        fetchSucceeds()
+
+        val state = manager.getCurrentState()
+        assertEquals(1, pendingDeletes.size)
+        assertEquals(setOf("keep-1"), visibleIds())
+        assertTrue(state.failedInboxDeletes.isEmpty())
+    }
+
+    @Test
+    fun retryDelete_givenEmptyListWhileRetryInFlight_expectNotRecordedOrRetried() {
+        deleteDoomed()
+        failDelete(0)
+        fetchSucceeds()
+        assertEquals(2, pendingDeletes.size)
+
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse()
+        fetchSucceeds()
+        failDelete(1)
+        assertTrue(manager.getCurrentState().failedInboxDeletes.isEmpty())
+
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(keep, doomed)
+        fetchSucceeds()
+
+        assertEquals(2, pendingDeletes.size)
+        assertEquals(setOf("keep-1"), visibleIds())
+    }
+
+    @Test
+    fun retryDelete_givenEmptyListWhileThirdRetryInFlight_expectMessageNotRestored() {
+        deleteDoomed()
+        failDelete(0)
+        for (retry in 1..2) {
+            fetchSucceeds()
+            failDelete(retry)
+        }
+        fetchSucceeds()
+        assertEquals(4, pendingDeletes.size)
+
+        manager.dispatch(InAppMessagingAction.ProcessInboxMessages(emptyList()))
+        failDelete(3)
+
+        val state = manager.getCurrentState()
+        assertTrue(visibleIds().isEmpty())
+        assertTrue(state.deletedInboxMessageIds.contains("doomed-1"))
         assertTrue(state.failedInboxDeletes.isEmpty())
     }
 }

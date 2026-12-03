@@ -29,6 +29,7 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.Protocol
@@ -317,6 +318,24 @@ class QueueResponseCacheTest : IntegrationTest() {
         val replayed = replayAfterRestart()
         assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1")) { "expected user-b's SSE message, got ${replayed.inAppMessages}" }
         assert(replayed.inboxMessages.isEmpty()) { "expected nothing of user-a's, got ${replayed.inboxMessages}" }
+    }
+
+    // user-a's stream delivers an event after the switch to user-b and user-b's 200.
+    @Test
+    fun sseMessages_givenOldStreamEventHandledAfterUserSwitch_expectNotCachedForNewUser() {
+        identify("user-a")
+        coEvery { sseService.connectSse(any(), any(), any()) } returns flow {
+            identify("user-b")
+            intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-b"))))
+            emit(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("inbox-a")}]"))
+        }
+        SDKComponent.sseConnectionManager.startConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        SDKComponent.sseConnectionManager.stopConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+
+        val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-b")) { "expected only user-b's inbox, got $replayed" }
     }
 
     // SSE `messages` never carries broadcasts, so the cached ones have to survive its write.

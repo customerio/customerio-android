@@ -3,6 +3,7 @@ package io.customer.messaginginapp.gist.data.sse
 import io.customer.messaginginapp.gist.data.AnonymousMessageManager
 import io.customer.messaginginapp.gist.data.NetworkUtilities
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.listeners.QueueMessageList
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
@@ -300,7 +301,7 @@ class SseConnectionManagerTest : JUnitTest() {
         actionSlot.captured.messages.shouldBeEqualTo(mockMessages)
         actionSlot.captured.shouldReconcileInlineMessages.shouldBeEqualTo(true)
         actionSlot.captured.isSseSnapshot.shouldBeEqualTo(true)
-        verify { gistQueue.cacheSseMessages(QueueMessageList.IN_APP, messagesJson) }
+        verify { gistQueue.cacheSseMessages(QueueMessageList.IN_APP, messagesJson, QueueFetchKey.from(mockState)!!) }
     }
 
     @Test
@@ -419,7 +420,7 @@ class SseConnectionManagerTest : JUnitTest() {
         // Then
         verify { sseLogger.logReceivedEmptyMessagesEvent() }
         verify(exactly = 0) { inAppMessagingManager.dispatch(any()) }
-        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any()) }
+        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any(), any()) }
     }
 
     @Test
@@ -520,7 +521,7 @@ class SseConnectionManagerTest : JUnitTest() {
         verify { sseDataParser.parseInboxMessages(inboxMessagesJson) }
         verify { inAppMessagingManager.dispatch(capture(actionSlot)) }
         actionSlot.captured.messages.shouldBeEqualTo(mockInboxMessages)
-        verify { gistQueue.cacheSseMessages(QueueMessageList.INBOX, inboxMessagesJson) }
+        verify { gistQueue.cacheSseMessages(QueueMessageList.INBOX, inboxMessagesJson, QueueFetchKey.from(mockState)!!) }
     }
 
     @Test
@@ -544,7 +545,7 @@ class SseConnectionManagerTest : JUnitTest() {
         // Then
         verify { sseLogger.logReceivedEmptyMessagesEvent() }
         verify(exactly = 0) { inAppMessagingManager.dispatch(any()) }
-        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any()) }
+        verify(exactly = 0) { gistQueue.cacheSseMessages(any(), any(), any()) }
     }
 
     @Test

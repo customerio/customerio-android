@@ -66,8 +66,8 @@ internal interface GistQueue {
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
 
-    /** Replaces [list] in the cached queue body with an SSE snapshot, keeping cached broadcasts. */
-    fun cacheSseMessages(list: QueueMessageList, messagesJson: String)
+    /** Replaces [list] in [streamKey]'s cached queue body with an SSE snapshot, keeping cached broadcasts. */
+    fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey)
 
     /**
      * The shared gist OkHttp client (HTTP cache + 304/network-response interceptor +
@@ -238,8 +238,8 @@ internal class Queue(
         } ?: response
     }
 
-    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String) {
-        updateCachedList(list, fromSse = true) { cached ->
+    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
+        updateCachedList(list, streamKey, fromSse = true) { cached ->
             gson.fromJson(messagesJson, JsonArray::class.java)?.also { messages ->
                 if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
             }
@@ -248,14 +248,16 @@ internal class Queue(
 
     // Views and deletes send no new body, so the cached one drops the message itself.
     private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
-        updateCachedList(list) { cached ->
+        val key = QueueFetchKey.from(state) ?: return
+        updateCachedList(list, key) { cached ->
             cached?.apply { removeAll { (it as? JsonObject)?.get("queueId")?.takeIf { id -> id.isJsonPrimitive }?.asString == queueId } }
         }
     }
 
-    // Writes [update]'s result over [list] (null keeps it), only in the current identity's body.
-    private fun updateCachedList(list: QueueMessageList, fromSse: Boolean = false, update: (cached: JsonArray?) -> JsonArray?) {
-        val owner = QueueFetchKey.from(state)?.cacheOwner ?: return
+    // Writes [update]'s result over [list] (null keeps it) in [key]'s body, while [key] is current.
+    private fun updateCachedList(list: QueueMessageList, key: QueueFetchKey, fromSse: Boolean = false, update: (cached: JsonArray?) -> JsonArray?) {
+        if (QueueFetchKey.from(state) != key) return
+        val owner = key.cacheOwner
         val cacheUrl = queueCacheUrl()
         try {
             val store = inAppPreferenceStore

@@ -320,6 +320,42 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(replayed.inboxMessages.isEmpty()) { "expected nothing of user-a's, got ${replayed.inboxMessages}" }
     }
 
+    // An SSE-started body carries no broadcasts, so its replay must not clear the stored ones.
+    @Test
+    fun fetchUserMessages_givenSseStartedBodyReplayedOn304_expectStoredBroadcastsAndTrackingKept() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"inAppMessages":[$broadcast],"inboxMessages":[]}"""))
+            fetching.fetchUserMessages()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+            val store = SDKComponent.inAppPreferenceStore
+            val before = store.getAnonymousMessages()
+            assert(before != null && before.contains("broadcast-queue")) { "expected the broadcast stored, got $before" }
+            store.incrementAnonymousTimesShown("broadcast-queue")
+
+            identify("user-b")
+            deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-1")}]"))
+            server.enqueue(MockResponse().setResponseCode(304))
+            fetching.fetchUserMessages()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+
+            val after = store.getAnonymousMessages()
+            val shown = store.getAnonymousTimesShown("broadcast-queue")
+            assert(after != null && after.contains("broadcast-queue") && shown == 1) {
+                "expected the stored broadcast and its tracking kept after the replay, got $after shown=$shown"
+            }
+            assert(manager.getCurrentState().inboxMessages.map { it.queueId } == listOf("sse-inbox-1")) {
+                "expected the replay to restore the SSE inbox, got ${manager.getCurrentState().inboxMessages}"
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
     // user-a's stream delivers an event after the switch to user-b and user-b's 200.
     @Test
     fun sseMessages_givenOldStreamEventHandledAfterUserSwitch_expectNotCachedForNewUser() {

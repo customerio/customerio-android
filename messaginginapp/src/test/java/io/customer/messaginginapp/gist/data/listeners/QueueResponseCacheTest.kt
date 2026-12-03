@@ -294,18 +294,29 @@ class QueueResponseCacheTest : IntegrationTest() {
         assert(replayed.inboxMessages.isEmpty())
     }
 
+    // Gist answers 304 from what it last sent the user, not from what this device cached.
     @Test
-    fun sseMessages_givenBodyCachedForAnotherUser_expectBodyUnchanged() {
+    fun notModified_givenSseBeforeAnyCachedResponseThenAppRestart_expectSseMessagesServed() {
         identify("user-a")
-        intercept(currentSessionQueueUrl(), 200)
-        val cachedForUserA = SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl)
+        deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-1")}]"))
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
+
+        val replayed = replayAfterRestart()
+        assert(replayed.inboxMessages.map { it.queueId } == listOf("sse-inbox-1")) { "expected the SSE inbox message, got ${replayed.inboxMessages}" }
+        assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1")) { "expected the SSE in-app message, got ${replayed.inAppMessages}" }
+    }
+
+    @Test
+    fun notModified_givenSseAfterAnotherUsersBodyThenAppRestart_expectOnlySseMessagesServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"))))
 
         identify("user-b")
-        deliverSse(ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"sse-message-1","queueId":"sse-queue-1"}]"""))
+        deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
 
-        assert(SDKComponent.inAppPreferenceStore.getNetworkResponse(queueCacheUrl) == cachedForUserA) {
-            "expected another user's cached body to stay unchanged"
-        }
+        val replayed = replayAfterRestart()
+        assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1")) { "expected user-b's SSE message, got ${replayed.inAppMessages}" }
+        assert(replayed.inboxMessages.isEmpty()) { "expected nothing of user-a's, got ${replayed.inboxMessages}" }
     }
 
     // SSE `messages` never carries broadcasts, so the cached ones have to survive its write.

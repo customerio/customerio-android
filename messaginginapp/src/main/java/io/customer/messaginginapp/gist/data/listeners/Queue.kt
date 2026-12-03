@@ -260,9 +260,11 @@ internal class Queue(
         try {
             val store = inAppPreferenceStore
             synchronized(queueCacheLock) {
-                val body = cachedBody(store, cacheUrl, owner) ?: return
+                // Gist's 304 doesn't depend on what this device cached, so SSE starts a body for its owner.
+                val body = cachedBody(store, cacheUrl, owner) ?: if (fromSse) emptyBody() else return
                 body.add(list.responseKey, update(body.cachedList(list)) ?: return)
                 store.saveNetworkResponse(cacheUrl, body.toString())
+                store.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
                 if (fromSse) sseListRevisions[list.ordinal]++
             }
         } catch (e: Exception) {
@@ -275,6 +277,8 @@ internal class Queue(
         store.getNetworkResponse(cacheUrl)
             ?.takeIf { store.getNetworkResponse(cacheOwnerKey(cacheUrl)) == owner }
             ?.let { gson.fromJson(it, JsonObject::class.java) }
+
+    private fun emptyBody(): JsonObject = JsonObject().apply { QueueMessageList.values().forEach { add(it.responseKey, JsonArray()) } }
 
     private fun JsonObject.cachedList(list: QueueMessageList): JsonArray? =
         get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray

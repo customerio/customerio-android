@@ -416,11 +416,13 @@ internal class Queue(
             // Process in-app messages first
             val inAppMessages = response.inAppMessages
             logger.debug("Found ${inAppMessages.count()} in-app messages for user")
-            // Store anonymous messages locally for frequency management, unless a replay has none
-            if (!fromCache || inAppMessages.any { it.isMessageAnonymous() }) anonymousMessageManager.updateAnonymousMessagesLocalStore(inAppMessages)
+            // A replay without broadcasts keeps the store (it may hold another user's) and shows none
+            val replayWithoutBroadcasts = fromCache && inAppMessages.none { it.isMessageAnonymous() }
+            // Store anonymous messages locally for frequency management
+            if (!replayWithoutBroadcasts) anonymousMessageManager.updateAnonymousMessagesLocalStore(inAppMessages)
 
             // Get eligible anonymous messages from local storage (respects frequency/dismissal rules)
-            val eligibleAnonymousMessages = anonymousMessageManager.getEligibleAnonymousMessages()
+            val eligibleAnonymousMessages = if (replayWithoutBroadcasts) emptyList() else anonymousMessageManager.getEligibleAnonymousMessages()
 
             // Filter out anonymous messages from server response (we use local ones instead)
             val regularMessages = inAppMessages.filter { !it.isMessageAnonymous() }

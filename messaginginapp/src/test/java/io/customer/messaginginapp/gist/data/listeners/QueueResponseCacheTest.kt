@@ -356,6 +356,35 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
+    // The broadcast store is device-wide, so a replay without broadcasts must not show user-a's.
+    @Test
+    fun fetchUserMessages_givenAnotherUsersBroadcastStoredThenSseBodyReplayedOn304_expectBroadcastNotQueued() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"inAppMessages":[$broadcast],"inboxMessages":[]}"""))
+            fetching.fetchUserMessages()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+            assert(manager.getCurrentState().messagesInQueue.map { it.queueId } == listOf("broadcast-queue"))
+
+            identify("user-b")
+            deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
+            server.enqueue(MockResponse().setResponseCode(304))
+            val service = RecordingQueueService()
+            queueServedBy(server, service).fetchUserMessages()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+
+            assert(service.lastResponse?.headers()?.get("X-CIO-MOBILE-SDK-Cache") == "true") { "expected a replay, got ${service.lastResponse}" }
+            val queued = manager.getCurrentState().messagesInQueue.map { it.queueId }
+            assert(queued == listOf("sse-queue-1")) { "expected only user-b's SSE message, got $queued" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
     // user-a's stream delivers an event after the switch to user-b and user-b's 200.
     @Test
     fun sseMessages_givenOldStreamEventHandledAfterUserSwitch_expectNotCachedForNewUser() {

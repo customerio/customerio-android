@@ -36,6 +36,7 @@ internal sealed class InAppMessagingAction {
      */
     object ReprocessMessageQueue : InAppMessagingAction()
     data class ProcessInboxMessages(val messages: List<InboxMessage>) : InAppMessagingAction()
+    data class RestoreInboxMessage(val message: InboxMessage) : InAppMessagingAction()
     data class DisplayMessage(val message: Message) : InAppMessagingAction()
     data class DismissMessage(val message: Message, val shouldLog: Boolean = true, val viaCloseAction: Boolean = true) : InAppMessagingAction()
     data class ReportError(val message: String) : InAppMessagingAction()

@@ -463,6 +463,7 @@ internal class Queue(
                 inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
             } catch (e: Exception) {
                 logger.error("Failed to delete inbox message ${message.toLogString()}: ${e.message}")
+                inAppMessagingManager.dispatch(InAppMessagingAction.RestoreInboxMessage(message))
             }
         }
     }

@@ -112,6 +112,19 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             )
         }
 
+        is InAppMessagingAction.RestoreInboxMessage -> {
+            // Undo a delete the server rejected, unless a reset or a newer poll already dropped its tombstone
+            val queueId = action.message.queueId
+            if (queueId in state.deletedInboxMessageIds) {
+                state.copy(
+                    inboxMessages = state.inboxMessages + action.message,
+                    deletedInboxMessageIds = state.deletedInboxMessageIds - queueId
+                )
+            } else {
+                state
+            }
+        }
+
         is InAppMessagingAction.InboxAction.TrackClicked ->
             state // No state changes for tap action
 

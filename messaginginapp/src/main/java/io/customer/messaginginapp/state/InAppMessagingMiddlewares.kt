@@ -369,6 +369,13 @@ internal fun processInboxMessages() = middleware<InAppMessagingState> { store, n
             }
         }
 
+        is InAppMessagingAction.RetryFailedInboxDeletes -> {
+            // Taken under the store lock, so a retry still in flight is never sent twice
+            val failedDeletes = store.state.failedInboxDeletes.values.filterNot(FailedInboxDelete::inFlight)
+            next(action)
+            failedDeletes.forEach(SDKComponent.gistQueue::retryDelete)
+        }
+
         is InAppMessagingAction.InboxAction -> {
             val logger = SDKComponent.logger
             val queueId = action.message.queueId

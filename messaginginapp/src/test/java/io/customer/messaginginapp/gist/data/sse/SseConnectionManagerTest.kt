@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.BeforeEach
@@ -583,7 +584,6 @@ class SseConnectionManagerTest : JUnitTest() {
         coVerify { retryHelper.scheduleRetry(any()) }
     }
 
-    // A server that accepts the request but never answers must not leave the client waiting for the read timeout.
     @Test
     fun testStartConnection_whenServerNeverAnswers_thenTimesOutWithinHeartbeatWindow() = runTest(testDispatcher) {
         every { inAppMessagingManager.getCurrentState() } returns InAppMessagingState(
@@ -606,12 +606,18 @@ class SseConnectionManagerTest : JUnitTest() {
         val heartbeatWindow = NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS
 
         manager.startConnection()
-        testScope.advanceTimeBy(heartbeatWindow + 1)
+        testScope.advanceTimeBy(heartbeatWindow - 1)
+        testScope.runCurrent()
+        coVerify(exactly = 0) { retryHelper.scheduleRetry(any()) }
+        testScope.advanceTimeBy(2)
         coVerify(exactly = 1) { retryHelper.scheduleRetry(SseError.TimeoutError) }
 
         // The retry's handshake gets the same window
         retryDecisionFlow.value = RetryDecision.RetryNow(attemptCount = 1)
-        testScope.advanceTimeBy(heartbeatWindow + 1)
+        testScope.advanceTimeBy(heartbeatWindow - 1)
+        testScope.runCurrent()
+        coVerify(exactly = 1) { retryHelper.scheduleRetry(any()) }
+        testScope.advanceTimeBy(2)
         coVerify(exactly = 2) { retryHelper.scheduleRetry(SseError.TimeoutError) }
         coVerify(exactly = 2) { sseService.connectSse(any(), any(), any()) }
 

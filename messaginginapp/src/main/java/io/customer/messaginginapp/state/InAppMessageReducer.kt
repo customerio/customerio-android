@@ -84,7 +84,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             state.copy(
                 inboxMessages = filteredMessages,
                 deletedInboxMessageIds = retainedTombstones,
-                // An empty list means the server has none of them, so no failed delete is retried or restored
+                // Don't retry or restore after an empty list
                 failedInboxDeletes = if (incomingIds.isEmpty()) emptyMap() else state.failedInboxDeletes.filterKeys(retainedTombstones::contains)
             )
         }
@@ -116,7 +116,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
         }
 
         is InAppMessagingAction.RestoreInboxMessage -> {
-            // Undo a delete the server rejected, unless a reset or a newer poll already dropped it
+            // Skip if a reset or newer poll already dropped it
             val queueId = action.message.queueId
             if (queueId in state.failedInboxDeletes) {
                 state.copy(

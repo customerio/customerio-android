@@ -482,7 +482,6 @@ internal class Queue(
                 inAppMessagingManager.dispatch(actionOnFailure())
                 return@launch
             }
-            // Clear any cached opened status for deleted message
             runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
                 .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
         }

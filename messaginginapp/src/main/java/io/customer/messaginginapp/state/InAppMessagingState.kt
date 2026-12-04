@@ -29,7 +29,7 @@ internal data class InAppMessagingState(
     // queue), which would otherwise resurrect it. We filter incoming messages against this set, and
     // prune a tombstone once the server list no longer contains it (server has caught up).
     val deletedInboxMessageIds: Set<String> = emptySet(),
-    // Deletes the server rejected, retried after the next successful queue fetch; kept while their tombstone is.
+    // Rejected deletes, retried after the next successful queue fetch
     val failedInboxDeletes: Map<String, FailedInboxDelete> = emptyMap(),
     val shownMessageQueueIds: Set<String> = emptySet(),
     val sseEnabled: Boolean = false,

@@ -20,6 +20,7 @@ import io.customer.sdk.util.EventNames
 import io.mockk.every
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.Base64
 import kotlinx.serialization.json.Json
@@ -192,22 +193,46 @@ class UserJwtUploadTests : JUnitTest() {
         SDKComponent.userJwtStore.current shouldBeEqualTo UserJwtStore.Entry("alex", fresh)
     }
 
-    // Answers each event upload with 200 and records the token and body it was sent with.
-    private fun captureUploads(): List<Pair<String?, String>> {
+    @Test
+    fun upload_givenEdgeAnswers429ForAnExpiredToken_resendsTheSameEventsWithTheNextToken() {
+        val expired = jwt(sub = "cio_1a2b3c", uid = "alex", exp = 1)
+        val fresh = jwt(sub = "cio_1a2b3c", uid = "alex")
+        val uploads = captureUploads { token -> if (token == expired) 429 else 200 }
+        sdkInstance.setUserJwt(expired)
+        analytics.flush()
+
+        sdkInstance.setUserJwt(fresh)
+        analytics.flush()
+
+        uploads.map { it.first } shouldBeEqualTo listOf(expired, fresh)
+        uploads[1].second shouldBeEqualTo uploads[0].second
+    }
+
+    // Answers each event upload with the status [statusFor] gives its token (200 by default) and
+    // records the token and body it was sent with.
+    private fun captureUploads(statusFor: (String?) -> Int = { 200 }): List<Pair<String?, String>> {
         val uploads = mutableListOf<Pair<String?, String>>()
         every { anyConstructed<HTTPClient>().upload(any()) } answers {
             val token = SDKComponent.userJwtUploads.token()
             val body = ByteArrayOutputStream()
-            val connection = mockk<HttpURLConnection>(relaxed = true) { every { responseCode } returns 200 }
+            val status = statusFor(token)
+            val connection = mockk<HttpURLConnection>(relaxed = true) { every { responseCode } returns status }
             object : Connection(connection, null, body) {
                 override fun close() {
                     uploads += token to body.toString()
+                    if (status != 200) throw httpException(status)
                 }
             }
         }
         analytics.add(CustomerIODestination())
         return uploads
     }
+
+    // What Segment's own connection throws for a non-2xx answer. The class is internal to Segment.
+    private fun httpException(status: Int): IOException =
+        Class.forName("com.segment.analytics.kotlin.core.HTTPException")
+            .getConstructor(Int::class.java, String::class.java, String::class.java, Map::class.java)
+            .newInstance(status, "", "", emptyMap<String, List<String>>()) as IOException
 
     // The SDK reads the claims without verifying the signature, so these tokens aren't signed.
     private fun jwt(sub: String, uid: String? = null, exp: Long = 4_102_444_800): String {

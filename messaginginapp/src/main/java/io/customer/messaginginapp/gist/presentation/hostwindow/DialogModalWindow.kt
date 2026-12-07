@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -16,10 +15,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.animation.doOnEnd
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.toColorInt
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -28,6 +24,8 @@ import io.customer.messaginginapp.R
 import io.customer.messaginginapp.databinding.ActivityGistBinding
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.gist.presentation.applyMessagePosition
+import io.customer.messaginginapp.gist.presentation.applySystemBarInsets
 import io.customer.messaginginapp.gist.utilities.MessageOverlayColorParser
 import io.customer.messaginginapp.gist.utilities.ModalAnimationUtil
 import io.customer.messaginginapp.ui.bridge.ModalInAppMessageViewCallback
@@ -89,7 +87,7 @@ internal class DialogModalWindow(
         // After setContentView, which points the view tree at the dialog's own lifecycle.
         dialog.window?.decorView?.setViewTreeLifecycleOwner(rendererLifecycleOwner)
         rendererLifecycleOwner.registry.currentState = Lifecycle.State.CREATED
-        applySystemBarInsets()
+        binding.applySystemBarInsets()
 
         // Back is handled here instead of through Dialog.cancel, which would remove the window at once and
         // report the cancellation only afterwards. Like GistModalActivity's finish, Back animates the
@@ -141,7 +139,7 @@ internal class DialogModalWindow(
         // Windows are only created for the resumed host, so the renderer starts resumed.
         rendererLifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
         binding.gistView.setup(message, shouldDispatchDisplayEvent)
-        applyPosition()
+        binding.applyMessagePosition(position)
         dialog.show()
         shown = true
     }
@@ -269,27 +267,6 @@ internal class DialogModalWindow(
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-        }
-    }
-
-    // Pad the overlay layout so the message clears the bars, keyboard and cutout while the scrim fills the screen.
-    private fun applySystemBarInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.modalGistViewLayout) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime()
-            )
-            view.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
-            insets
-        }
-    }
-
-    private fun applyPosition() {
-        when (position) {
-            MessagePosition.CENTER -> binding.modalGistViewLayout.setVerticalGravity(Gravity.CENTER_VERTICAL)
-            MessagePosition.BOTTOM -> binding.modalGistViewLayout.setVerticalGravity(Gravity.BOTTOM)
-            MessagePosition.TOP -> binding.modalGistViewLayout.setVerticalGravity(Gravity.TOP)
         }
     }
 

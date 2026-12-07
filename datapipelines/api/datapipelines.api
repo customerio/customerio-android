@@ -234,6 +234,7 @@ public abstract class io/customer/sdk/DataPipelineInstance : io/customer/sdk/Cus
 	public abstract fun setProfileAttributes (Ljava/util/Map;)V
 	public final fun setUserJwt (Ljava/lang/String;)V
 	protected abstract fun setUserJwtImpl (Ljava/lang/String;)V
+	public final fun setUserJwtProvider (Lio/customer/sdk/core/identity/UserJwtProvider;)V
 	public final fun track (Ljava/lang/String;)V
 	public final fun track (Ljava/lang/String;Ljava/lang/Object;Lkotlinx/serialization/SerializationStrategy;)V
 	public final fun track (Ljava/lang/String;Ljava/util/Map;)V

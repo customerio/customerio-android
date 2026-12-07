@@ -24,6 +24,7 @@ import io.customer.messaginginapp.state.UserJwt
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.messaginginapp.type.UserJwtRejectionReason
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtProvider
 import io.customer.sdk.core.identity.UserJwtStore
 import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.util.Clock
@@ -32,6 +33,9 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -120,6 +124,13 @@ class QueueUserJwtTest : IntegrationTest() {
 
     private fun regularMessage(elementId: String): Message =
         createMessage(elementId = elementId).also { every { it.gistProperties.broadcast } returns null }
+
+    // The SDK reads the claims without verifying the signature, so this token isn't signed.
+    private fun jwt(uid: String): String {
+        val b64 = Base64.getUrlEncoder().withoutPadding()
+        return b64.encodeToString("""{"alg":"RS256"}""".toByteArray()) + "." +
+            b64.encodeToString("""{"sub":"cio_ab","uid":"$uid","exp":4102444800}""".toByteArray()) + ".c2ln"
+    }
 
     // What CustomerIO.setUserJwt leaves in the shared store, which in-app follows.
     @OptIn(InternalCustomerIOApi::class)
@@ -245,6 +256,26 @@ class QueueUserJwtTest : IntegrationTest() {
 
         assertFalse(manager.getCurrentState().isPausedByUserJwtRejection)
         coVerify(exactly = 3) { mockQueueService.fetchMessagesForUser(any(), any()) }
+    }
+
+    @OptIn(InternalCustomerIOApi::class)
+    @Test
+    fun fetchUserMessages_givenExpiredRejectionAndProvider_expectProviderTokenResumesFetches() {
+        val fresh = jwt(uid = "user-1")
+        val refreshed = CountDownLatch(1)
+        SDKComponent.userJwtStore.addListener { if (it?.token == fresh) refreshed.countDown() }
+        SDKComponent.userJwtStore.provider = UserJwtProvider { fresh }
+        setUserJwt("user-1", "jwt-1")
+
+        responses += rejected("expired")
+        fetch()
+        assertTrue(refreshed.await(5, TimeUnit.SECONDS))
+        responses += successResponse()
+        fetch()
+
+        assertEquals(fresh, headersFor()[NetworkUtilities.USER_JWT_HEADER])
+        assertFalse(manager.getCurrentState().isPausedByUserJwtRejection)
+        coVerify(exactly = 2) { mockQueueService.fetchMessagesForUser(any(), any()) }
     }
 
     @Test

@@ -3,6 +3,7 @@ package io.customer.messaginginapp.gist.data.listeners
 import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
@@ -23,6 +24,7 @@ import io.customer.messaginginapp.state.UserJwtRejection
 import io.customer.messaginginapp.store.InAppPreferenceStore
 import io.customer.messaginginapp.type.UserJwtRejectionReason
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.util.Logger
 import java.io.File
 import java.io.IOException
@@ -355,12 +357,17 @@ internal class Queue(
     }
 
     // Messages already shown are kept: the user and their queue haven't changed, only the token.
+    @OptIn(InternalCustomerIOApi::class)
     private fun handleUserJwtRejection(key: QueueFetchKey?, reason: UserJwtRejectionReason) {
         val userId = key?.takeUnless { it.isAnonymous }?.userToken
         logger.error("In-app user JWT rejected for userId: $userId, reason: ${reason.value}")
         inAppMessagingManager.dispatch(InAppMessagingAction.UserJwtRejected(UserJwtRejection(userId = userId, token = key?.userJwt)))
         if (userId != null && state.isPausedByUserJwtRejection) {
             (SDKComponent.modules[ModuleMessagingInApp.MODULE_NAME] as? ModuleMessagingInApp)?.notifyUserJwtRejected(userId, reason)
+        }
+        val rejected = key?.userJwt
+        if (userId != null && rejected != null && reason == UserJwtRejectionReason.EXPIRED) {
+            SDKComponent.userJwtStore.refreshInBackground(userId, rejected)
         }
     }
 

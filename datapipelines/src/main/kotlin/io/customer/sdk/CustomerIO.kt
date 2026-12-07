@@ -23,7 +23,6 @@ import io.customer.datapipelines.extensions.withDeviceTokenType
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
 import io.customer.datapipelines.handoff.SegmentGateway
 import io.customer.datapipelines.handoff.gateway
-import io.customer.datapipelines.identity.UserJwtUser
 import io.customer.datapipelines.migration.AnalyticsStorageMigration
 import io.customer.datapipelines.migration.TrackingMigrationProcessor
 import io.customer.datapipelines.plugins.ApplicationLifecyclePlugin
@@ -38,6 +37,7 @@ import io.customer.sdk.communication.Event
 import io.customer.sdk.communication.subscribe
 import io.customer.sdk.core.di.AndroidSDKComponent
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtClaims
 import io.customer.sdk.core.identity.UserJwtStore
 import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.module.CustomerIOModule
@@ -445,7 +445,7 @@ class CustomerIO private constructor(
             SDKComponent.userJwtStore.set(null)
             return
         }
-        val user = UserJwtUser.of(token)
+        val user = UserJwtClaims.userOf(token)
         if (user == null) {
             logger.error("setUserJwt ignored: the token isn't a JWT whose sub is cio_<id>.")
             return

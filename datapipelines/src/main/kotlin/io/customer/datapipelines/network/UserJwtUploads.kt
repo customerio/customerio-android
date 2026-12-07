@@ -24,8 +24,11 @@ internal class UserJwtUploads(private val store: UserJwtStore) {
     @Volatile
     private var uploadingUser: String? = null
 
-    /** The token for the upload being built: its user's, or else the current one. */
-    fun token(): String? = uploadingUser?.let(store::tokenFor) ?: store.current?.token
+    /**
+     * The token for the upload being built: its user's, or else the current one, replaced first if
+     * it is about to expire.
+     */
+    fun token(): String? = (uploadingUser ?: store.current?.userId)?.let(store::freshTokenFor)
 
     /**
      * [storage], starting a new file when an event's user differs from the file's, and recording the

@@ -5,6 +5,7 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.extensions.sanitizeForJson
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtProvider
 import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.data.model.CustomAttributes
 import io.customer.sdk.events.TrackMetric
@@ -329,9 +330,10 @@ abstract class DataPipelineInstance : CustomerIOInstance {
      * in-app requests. While that user is identified, `identify` only updates their traits, and
      * one naming anyone else is ignored.
      *
-     * Call it again with each fresh token, including on every app start: the token is kept in
-     * memory only. A blank [jwt] stops sending a token; a token whose `sub` isn't `cio_<hex>` is
-     * ignored.
+     * Call it again on every app start: the token is kept in memory only. Register a
+     * [UserJwtProvider] with [setUserJwtProvider] so the SDK replaces a token before it expires, or
+     * call this again with each fresh token. A blank [jwt] stops sending a token; a token whose
+     * `sub` isn't `cio_<hex>` is ignored.
      */
     fun setUserJwt(jwt: String) {
         synchronized {
@@ -348,6 +350,16 @@ abstract class DataPipelineInstance : CustomerIOInstance {
     @OptIn(InternalCustomerIOApi::class)
     fun clearUserJwt() {
         SDKComponent.userJwtStore.set(null)
+    }
+
+    /**
+     * Registers (or, with null, removes) the [UserJwtProvider] the SDK asks for a fresh token from
+     * your backend shortly before the one set with [setUserJwt] expires, and after Customer.io
+     * rejects it as expired. Without one, events sent with an expired token are dropped.
+     */
+    @OptIn(InternalCustomerIOApi::class)
+    fun setUserJwtProvider(provider: UserJwtProvider?) {
+        SDKComponent.userJwtStore.provider = provider
     }
 
     /**

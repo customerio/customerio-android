@@ -14,7 +14,10 @@ enum class UserJwtRejectionReason(val value: String) {
     /** The signature doesn't verify with the workspace's signing key, or `alg` isn't RS256. */
     BAD_SIGNATURE("bad_signature"),
 
-    /** `exp` has passed, or `nbf` is still ahead. Fetch a fresh token. */
+    /**
+     * `exp` has passed, or `nbf` is still ahead. A registered `UserJwtProvider` is asked for a fresh
+     * token; without one, fetch it yourself.
+     */
     EXPIRED("expired"),
 
     /** `sub` isn't `cio_<cio_id>`. */

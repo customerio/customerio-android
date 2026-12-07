@@ -217,6 +217,10 @@ public final class io/customer/sdk/core/extensions/ContextExtensionsKt {
 	public static final fun applicationMetaData (Landroid/content/Context;)Landroid/os/Bundle;
 }
 
+public abstract interface class io/customer/sdk/core/identity/UserJwtProvider {
+	public abstract fun fetchUserJwt (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class io/customer/sdk/core/identity/UserJwtStore$Entry {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;

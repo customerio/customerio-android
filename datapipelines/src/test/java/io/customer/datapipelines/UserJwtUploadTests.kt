@@ -154,18 +154,7 @@ class UserJwtUploadTests : JUnitTest() {
     @Test
     fun upload_givenSwitchToAnotherSignedInUser_sendsEachUsersEventsWithThatUsersToken() {
         every { globalPreferenceStore.getDeviceToken() } returns "device-1"
-        val uploads = mutableListOf<Pair<String?, String>>()
-        every { anyConstructed<HTTPClient>().upload(any()) } answers {
-            val token = SDKComponent.userJwtUploads.token()
-            val body = ByteArrayOutputStream()
-            val connection = mockk<HttpURLConnection>(relaxed = true) { every { responseCode } returns 200 }
-            object : Connection(connection, null, body) {
-                override fun close() {
-                    uploads += token to body.toString()
-                }
-            }
-        }
-        analytics.add(CustomerIODestination())
+        val uploads = captureUploads()
         val alex = jwt(sub = "cio_1a2b3c", uid = "alex")
         val bea = jwt(sub = "cio_4d5e6f", uid = "bea")
 
@@ -188,6 +177,36 @@ class UserJwtUploadTests : JUnitTest() {
     @Test
     fun userJwtStore_toString_neverPrintsTheToken() {
         UserJwtStore.Entry("alex", "secret-token").toString() shouldBeEqualTo "Entry(userId=alex)"
+    }
+
+    @Test
+    fun upload_givenTokenExpiredAndProviderSet_sendsTheProvidersToken() {
+        val uploads = captureUploads()
+        val fresh = jwt(sub = "cio_1a2b3c", uid = "alex")
+        sdkInstance.setUserJwtProvider { userId -> fresh.takeIf { userId == "alex" } }
+        sdkInstance.setUserJwt(jwt(sub = "cio_1a2b3c", uid = "alex", exp = 1))
+
+        analytics.flush()
+
+        uploads.map { it.first } shouldBeEqualTo listOf(fresh)
+        SDKComponent.userJwtStore.current shouldBeEqualTo UserJwtStore.Entry("alex", fresh)
+    }
+
+    // Answers each event upload with 200 and records the token and body it was sent with.
+    private fun captureUploads(): List<Pair<String?, String>> {
+        val uploads = mutableListOf<Pair<String?, String>>()
+        every { anyConstructed<HTTPClient>().upload(any()) } answers {
+            val token = SDKComponent.userJwtUploads.token()
+            val body = ByteArrayOutputStream()
+            val connection = mockk<HttpURLConnection>(relaxed = true) { every { responseCode } returns 200 }
+            object : Connection(connection, null, body) {
+                override fun close() {
+                    uploads += token to body.toString()
+                }
+            }
+        }
+        analytics.add(CustomerIODestination())
+        return uploads
     }
 
     // The SDK reads the claims without verifying the signature, so these tokens aren't signed.

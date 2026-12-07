@@ -97,7 +97,4 @@ internal object Scenarios {
 
     /** Everything a run grades: recorded drives and authored scenarios alike. */
     fun replayable(): List<File> = discover().map { it.first }
-
-    /** A "found any drives" guard needs this: authored files alone can satisfy [replayable]. */
-    fun recorded(): List<File> = discover().filter { it.second.isRecorded }.map { it.first }
 }

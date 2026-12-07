@@ -1,7 +1,11 @@
 package io.customer.datapipelines
 
+import com.segment.analytics.kotlin.core.Connection
+import com.segment.analytics.kotlin.core.HTTPClient
 import io.customer.commontest.config.TestConfig
+import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.network.UserJwtRequestFactory
+import io.customer.datapipelines.plugins.CustomerIODestination
 import io.customer.datapipelines.testutils.core.JUnitTest
 import io.customer.datapipelines.testutils.extensions.deviceToken
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
@@ -14,11 +18,19 @@ import io.customer.sdk.data.store.DeviceStore
 import io.customer.sdk.data.store.GlobalPreferenceStore
 import io.customer.sdk.util.EventNames
 import io.mockk.every
+import io.mockk.mockk
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 import java.util.Base64
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
+import org.amshove.kluent.shouldContainSame
 import org.junit.jupiter.api.Test
 
 class UserJwtUploadTests : JUnitTest() {
@@ -137,6 +149,40 @@ class UserJwtUploadTests : JUnitTest() {
 
         token = null
         factory.upload("cdp.example.com").getRequestProperty(UserJwtRequestFactory.USER_JWT_HEADER).shouldBeNull()
+    }
+
+    @Test
+    fun upload_givenSwitchToAnotherSignedInUser_sendsEachUsersEventsWithThatUsersToken() {
+        every { globalPreferenceStore.getDeviceToken() } returns "device-1"
+        val uploads = mutableListOf<Pair<String?, String>>()
+        every { anyConstructed<HTTPClient>().upload(any()) } answers {
+            val token = SDKComponent.userJwtUploads.token()
+            val body = ByteArrayOutputStream()
+            val connection = mockk<HttpURLConnection>(relaxed = true) { every { responseCode } returns 200 }
+            object : Connection(connection, null, body) {
+                override fun close() {
+                    uploads += token to body.toString()
+                }
+            }
+        }
+        analytics.add(CustomerIODestination())
+        val alex = jwt(sub = "cio_1a2b3c", uid = "alex")
+        val bea = jwt(sub = "cio_4d5e6f", uid = "bea")
+
+        sdkInstance.setUserJwt(alex)
+        sdkInstance.setUserJwt(bea)
+        analytics.flush()
+
+        val sent = uploads.map { (token, body) ->
+            token to Json.parseToJsonElement(body).jsonObject["batch"]!!.jsonArray.map { event ->
+                event.jsonObject["userId"]!!.jsonPrimitive.content to event.jsonObject["event"]?.jsonPrimitive?.content
+            }
+        }
+        // Segment doesn't upload files in the order it wrote them.
+        sent shouldContainSame listOf(
+            alex to listOf("alex" to null, "alex" to EventNames.DEVICE_UPDATE, "alex" to EventNames.DEVICE_DELETE),
+            bea to listOf("bea" to null, "bea" to EventNames.DEVICE_UPDATE)
+        )
     }
 
     @Test

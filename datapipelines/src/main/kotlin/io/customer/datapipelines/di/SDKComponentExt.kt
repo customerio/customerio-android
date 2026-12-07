@@ -6,10 +6,12 @@ import com.segment.analytics.kotlin.core.RequestFactory
 import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.handoff.SegmentGateway
+import io.customer.datapipelines.network.UserJwtUploads
 import io.customer.sdk.DataPipelinesLogger
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.extensions.getOrNull
 import io.customer.sdk.core.extensions.registerDependency
+import io.customer.sdk.core.identity.userJwtStore
 
 // Extends the SDKComponent to allow overriding the analytics instance in DataPipelines module
 internal val SDKComponent.analyticsFactory: ((moduleConfig: DataPipelinesModuleConfig) -> Analytics)?
@@ -48,3 +50,7 @@ fun SDKComponent.registerSegmentCoroutineConfiguration(factory: () -> CoroutineC
 
 internal val SDKComponent.dataPipelinesLogger: DataPipelinesLogger
     get() = singleton<DataPipelinesLogger> { DataPipelinesLogger(logger) }
+
+@OptIn(InternalCustomerIOApi::class)
+internal val SDKComponent.userJwtUploads: UserJwtUploads
+    get() = singleton<UserJwtUploads> { UserJwtUploads(userJwtStore) }

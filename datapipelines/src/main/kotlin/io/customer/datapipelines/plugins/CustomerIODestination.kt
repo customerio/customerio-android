@@ -9,6 +9,7 @@ import com.segment.analytics.kotlin.core.GroupEvent
 import com.segment.analytics.kotlin.core.IdentifyEvent
 import com.segment.analytics.kotlin.core.ScreenEvent
 import com.segment.analytics.kotlin.core.Settings
+import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.System
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.platform.DestinationPlugin
@@ -19,7 +20,9 @@ import com.segment.analytics.kotlin.core.platform.plugins.DestinationMetadataPlu
 import com.segment.analytics.kotlin.core.platform.policies.CountBasedFlushPolicy
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
 import com.segment.analytics.kotlin.core.platform.policies.FrequencyFlushPolicy
+import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.plugins.policies.BackgroundAwareFrequencyFlushPolicy
+import io.customer.sdk.core.di.SDKComponent
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import sovran.kotlin.Subscriber
@@ -101,13 +104,18 @@ class CustomerIODestination : DestinationPlugin(), VersionedPlugin, Subscriber {
         add(DestinationMetadataPlugin())
 
         with(analytics) {
-            pipeline = EventPipeline(
+            pipeline = object : EventPipeline(
                 analytics,
                 key,
                 configuration.writeKey,
                 flushPolicies,
                 configuration.apiHost
-            )
+            ) {
+                // Keeps each upload file to one user's events, sent with that user's token.
+                private val uploadStorage by lazy { SDKComponent.userJwtUploads.wrap(super.storage) }
+                override val storage: Storage
+                    get() = uploadStorage
+            }
 
             analyticsScope.launch(analyticsDispatcher) {
                 store.subscribe(

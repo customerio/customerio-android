@@ -16,10 +16,10 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.di.segmentCoroutineConfiguration
 import io.customer.datapipelines.di.segmentRequestFactory
+import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.network.UserJwtRequestFactory
 import io.customer.datapipelines.plugins.CUSTOMER_IO_DATA_PIPELINES
 import io.customer.sdk.core.di.SDKComponent
-import io.customer.sdk.core.identity.userJwtStore
 import kotlinx.serialization.json.buildJsonObject
 
 /**
@@ -54,7 +54,7 @@ internal fun updateAnalyticsConfig(
     this.errorHandler = errorHandler
     // Tests only: answer Segment's requests without a network
     this.requestFactory = SDKComponent.segmentRequestFactory
-        ?: UserJwtRequestFactory { SDKComponent.userJwtStore.current?.token }
+        ?: UserJwtRequestFactory { SDKComponent.userJwtUploads.token() }
 }
 
 /**

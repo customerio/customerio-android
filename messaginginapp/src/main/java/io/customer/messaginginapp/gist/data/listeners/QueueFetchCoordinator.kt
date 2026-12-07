@@ -1,7 +1,6 @@
 package io.customer.messaginginapp.gist.data.listeners
 
 import io.customer.messaginginapp.state.InAppMessagingState
-import java.security.MessageDigest
 
 /**
  * The identity a queue request is made for, resolved the same way
@@ -17,9 +16,13 @@ internal data class QueueFetchKey(
     // the answer for another.
     val userJwt: String? = null
 ) {
-    /** Stored next to the cached queue response, so a 304 only reuses a body fetched for this identity. */
+    /**
+     * Stored next to the cached queue response, so a 304 only reuses a body fetched for this identity.
+     * A JWT is only active for the user it names, [userToken], so a refreshed token for the same user
+     * keeps the cached body.
+     */
     val cacheOwner: String
-        get() = "${if (isAnonymous) "anonymous" else "identified"}:$userToken" + userJwt?.let { ":jwt:${sha256(it)}" }.orEmpty()
+        get() = "${if (isAnonymous) "anonymous" else "identified"}:$userToken" + if (userJwt != null) ":signed" else ""
 
     // The data class's toString would print the JWT.
     override fun toString(): String =
@@ -35,10 +38,6 @@ internal data class QueueFetchKey(
                 userJwt = state.activeUserJwt
             )
         }
-
-        // The cache owner is persisted, and the JWT must not be.
-        private fun sha256(value: String): String =
-            MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }
 

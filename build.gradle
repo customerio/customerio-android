@@ -46,7 +46,6 @@ task clean(type: Delete) {
 
 apiValidation {
     ignoredPackages += [
-            'io/customer/base/extenstions',
             'io/customer/sdk/data/store',
             'io/customer/sdk/util',
     ]

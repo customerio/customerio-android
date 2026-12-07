@@ -1,5 +1,4 @@
 import io.customer.android.Dependencies
-import io.customer.android.Versions
 
 plugins {
     id 'com.android.library'
@@ -22,12 +21,6 @@ android {
         consumerProguardFiles "consumer-rules.pro"
     }
 
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-        }
-    }
     buildFeatures {
         compose true
     }
@@ -46,13 +39,4 @@ dependencies {
     implementation Dependencies.composeRuntime
     implementation Dependencies.coroutinesAndroid
     implementation Dependencies.androidxLifecycleRuntimeCompose
-    
-    // Testing
-    testImplementation project(":common-test")
-    testImplementation Dependencies.junit4
-    testImplementation Dependencies.kluentJava
-    testImplementation Dependencies.mockK
-    testImplementation Dependencies.coroutinesTest
-    androidTestImplementation Dependencies.androidxTestJunit
-    androidTestImplementation Dependencies.espressoCore
 }

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import androidx.annotation.ColorInt
+import io.customer.messaginginapp.gist.data.model.MessagePosition
 import io.customer.sdk.core.di.SDKComponent
 
 internal object ModalAnimationUtil {
@@ -18,28 +19,13 @@ internal object ModalAnimationUtil {
 
     private val logger = SDKComponent.logger
 
-    fun createAnimationSetInFromTop(target: View, overlayEndColor: String): AnimatorSet {
-        return createEnterAnimation(target, overlayEndColor, -100f)
-    }
+    // The message slides in from, and back out to, the edge it's placed at: the top for TOP, the
+    // bottom for CENTER and BOTTOM.
+    private fun translationOffset(position: MessagePosition): Float =
+        if (position == MessagePosition.TOP) -100f else 100f
 
-    fun createAnimationSetInFromBottom(target: View, overlayEndColor: String): AnimatorSet {
-        return createEnterAnimation(target, overlayEndColor, 100f)
-    }
-
-    fun createAnimationSetOutToTop(target: View): AnimatorSet {
-        return createExitAnimation(target, -100f)
-    }
-
-    fun createAnimationSetOutToBottom(target: View): AnimatorSet {
-        return createExitAnimation(target, 100f)
-    }
-
-    private fun createEnterAnimation(
-        target: View,
-        overlayEndColor: String,
-        translationYStart: Float
-    ): AnimatorSet {
-        val translationYAnimator = ObjectAnimator.ofFloat(target, View.TRANSLATION_Y, translationYStart, 0f).apply {
+    fun createEnterAnimation(target: View, overlayEndColor: String, position: MessagePosition): AnimatorSet {
+        val translationYAnimator = ObjectAnimator.ofFloat(target, View.TRANSLATION_Y, translationOffset(position), 0f).apply {
             duration = TRANSLATION_ANIMATION_DURATION
         }
         val alphaAnimator = ObjectAnimator.ofFloat(target, View.ALPHA, 0f, 1f).apply {
@@ -68,7 +54,7 @@ internal object ModalAnimationUtil {
         }
     }
 
-    private fun createExitAnimation(target: View, translationYEnd: Float): AnimatorSet {
+    fun createExitAnimation(target: View, position: MessagePosition): AnimatorSet {
         val backgroundColor = extractBackgroundColor(target)
         val backgroundColorAnimator = ObjectAnimator.ofArgb(
             target,
@@ -83,7 +69,7 @@ internal object ModalAnimationUtil {
             play(backgroundColorAnimator)
         }
 
-        val translationYAnimator = ObjectAnimator.ofFloat(target, View.TRANSLATION_Y, 0f, translationYEnd).apply {
+        val translationYAnimator = ObjectAnimator.ofFloat(target, View.TRANSLATION_Y, 0f, translationOffset(position)).apply {
             duration = TRANSLATION_ANIMATION_DURATION
         }
         val alphaAnimator = ObjectAnimator.ofFloat(target, View.ALPHA, 1f, 0f).apply {

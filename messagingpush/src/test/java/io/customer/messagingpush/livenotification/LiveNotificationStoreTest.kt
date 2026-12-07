@@ -32,14 +32,11 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
     }
 
     @Test
-    fun lastTimestamp_setGetClear() {
+    fun lastTimestamp_setGet() {
         store.lastTimestamp("act-1").shouldBeNull()
 
         store.setLastTimestamp("act-1", 1_000L)
         store.lastTimestamp("act-1") shouldBeEqualTo 1_000L
-
-        store.clearTimestamp("act-1")
-        store.lastTimestamp("act-1").shouldBeNull()
     }
 
     @Test

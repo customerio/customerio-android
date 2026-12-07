@@ -31,7 +31,7 @@ class CustomerIOConfigBuilder(
 ) {
     /**
      * Default values for CustomerIO SDK configuration.
-     * These defaults are used by both CustomerIOConfigBuilder and the deprecated CustomerIOBuilder.
+     * The deprecated CustomerIOBuilder gets them too, since it forwards every setting to this builder.
      */
     internal companion object Defaults {
         val logLevel: CioLogLevel = CioLogLevel.DEFAULT

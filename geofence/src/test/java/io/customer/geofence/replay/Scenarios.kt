@@ -50,13 +50,6 @@ internal object Scenarios {
     /** Files that failed to load or validate, so a test can fail on them. Cleared by each discovery. */
     val unreadable = mutableListOf<String>()
 
-    private fun readable(file: File, predicate: (Scenario) -> Boolean): Boolean =
-        runCatching { predicate(ScenarioLoader.load(file)) }
-            .getOrElse { error ->
-                unreadable.add("${file.name}: $error")
-                false
-            }
-
     /**
      * Recorded drives the last discovery found, readable without another one (which clears
      * [unreadable]).

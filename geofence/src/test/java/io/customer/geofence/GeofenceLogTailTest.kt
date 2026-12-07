@@ -128,29 +128,6 @@ class GeofenceLogTailTest : RobolectricTest() {
         val run: (GeofenceLogger) -> Unit
     )
 
-    /**
-     * Replay contract per `ev`: `in` is what replay injects, `out` is what it asserts, the rest is
-     * `obs`.
-     */
-    private val declaredIo: Map<String, String> = mapOf(
-        "api.fetch.result" to "in",
-        "fence.cataloged" to "in",
-        "identity.changed" to "in",
-        "location.fix" to "in",
-        "module.init" to "in",
-        "module.wake" to "in",
-        "os.callback.received" to "in",
-        "os.error" to "in",
-        "permission.changed" to "in",
-        "module.reset" to "out",
-        "os.callback.dropped" to "obs",
-        "registration.applied" to "out",
-        "transition.accepted" to "out",
-        "transition.dropped" to "obs",
-        "transition.suppressed" to "obs",
-        "transition.synthesized" to "obs"
-    )
-
     private val frozenOutputs = setOf(
         "module.reset",
         "registration.applied",

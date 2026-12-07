@@ -154,12 +154,7 @@ internal class DialogModalWindow(
         val overlayColor = MessageOverlayColorParser.parseColor(message.gistProperties.overlayColor)
             ?: ModalAnimationUtil.FALLBACK_COLOR_STRING
         if (animate) {
-            val animator = if (position == MessagePosition.TOP) {
-                ModalAnimationUtil.createAnimationSetInFromTop(layout, overlayColor)
-            } else {
-                ModalAnimationUtil.createAnimationSetInFromBottom(layout, overlayColor)
-            }
-            animator.start()
+            ModalAnimationUtil.createEnterAnimation(layout, overlayColor, position).start()
         } else {
             layout.alpha = 1f
             layout.translationY = 0f
@@ -187,11 +182,7 @@ internal class DialogModalWindow(
         pendingDismissCallbacks += onDismissed
         cleanUpRenderer()
         val layout = binding.modalGistViewLayout
-        val animator = if (position == MessagePosition.TOP) {
-            ModalAnimationUtil.createAnimationSetOutToTop(layout)
-        } else {
-            ModalAnimationUtil.createAnimationSetOutToBottom(layout)
-        }
+        val animator = ModalAnimationUtil.createExitAnimation(layout, position)
         animator.doOnEnd {
             release()
             dismissing = false

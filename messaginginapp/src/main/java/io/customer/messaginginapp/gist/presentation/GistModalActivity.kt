@@ -178,11 +178,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
         }
 
         runOnUiThread {
-            val animationSet = if (messagePosition == MessagePosition.TOP) {
-                ModalAnimationUtil.createAnimationSetOutToTop(binding.modalGistViewLayout)
-            } else {
-                ModalAnimationUtil.createAnimationSetOutToBottom(binding.modalGistViewLayout)
-            }
+            val animationSet = ModalAnimationUtil.createExitAnimation(binding.modalGistViewLayout, messagePosition)
             animationSet.start()
             animationSet.doOnEnd {
                 logger.debug("GistModelActivity finish animation completed")
@@ -231,11 +227,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
 
             val overlayColor = MessageOverlayColorParser.parseColor(message.gistProperties.overlayColor)
                 ?: ModalAnimationUtil.FALLBACK_COLOR_STRING
-            val animatorSet = if (messagePosition == MessagePosition.TOP) {
-                ModalAnimationUtil.createAnimationSetInFromTop(binding.modalGistViewLayout, overlayColor)
-            } else {
-                ModalAnimationUtil.createAnimationSetInFromBottom(binding.modalGistViewLayout, overlayColor)
-            }
+            val animatorSet = ModalAnimationUtil.createEnterAnimation(binding.modalGistViewLayout, overlayColor, messagePosition)
             animatorSet.start()
             animatorSet.doOnEnd {
                 logger.debug("GistModelActivity Message Animation Completed: $message")

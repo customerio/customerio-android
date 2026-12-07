@@ -468,14 +468,6 @@ internal class GeofenceLogger(private val logger: Logger) {
         )
     }
 
-    fun logReceiverSkipped(reason: String) {
-        logger.debug(
-            "Geofence receiver skipped: $reason" +
-                tail("os.callback.dropped", GeofenceLogIo.OBSERVATION, listOf("why" to token(reason))),
-            tag = TAG
-        )
-    }
-
     fun logGeofencingError(errorCode: Int) {
         logger.error(
             "OS reported geofencing error (code=$errorCode); see GeofenceStatusCodes for meaning" +
@@ -883,18 +875,6 @@ internal class GeofenceLogger(private val logger: Logger) {
                         "retry" to bool(willRetry),
                         "why" to token(message ?: "unknown")
                     )
-                ),
-            tag = TAG
-        )
-    }
-
-    fun logEventInvalidInput(geofenceId: String?, transitionName: String?) {
-        logger.error(
-            "Geofence event worker dropped: required field missing (geofenceId='$geofenceId', transition='$transitionName')" +
-                tail(
-                    "delivery.failed",
-                    GeofenceLogIo.OBSERVATION,
-                    listOf("ok" to bool(false), "why" to "missing_required_field")
                 ),
             tag = TAG
         )

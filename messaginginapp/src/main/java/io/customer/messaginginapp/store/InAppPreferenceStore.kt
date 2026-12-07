@@ -77,10 +77,6 @@ internal class InAppPreferenceStoreImpl(
         getString(ANONYMOUS_MESSAGES_KEY, null)
     }
 
-    private fun getAnonymousMessagesExpiry(): Long = prefs.read {
-        getLong(ANONYMOUS_MESSAGES_EXPIRY_KEY, 0)
-    } ?: 0
-
     private fun clearAnonymousMessages() = prefs.edit {
         remove(ANONYMOUS_MESSAGES_KEY)
         remove(ANONYMOUS_MESSAGES_EXPIRY_KEY)

@@ -55,10 +55,6 @@ internal class LiveNotificationStore(context: Context) {
         prefs.edit { putString(TS_PREFIX + activityId, "$timestamp|$now") }
     }
 
-    fun clearTimestamp(activityId: String) {
-        prefs.edit { remove(TS_PREFIX + activityId) }
-    }
-
     /**
      * Reclaims every per-activity entry (timestamp + activity type + ended marker) whose most
      * recent write is older than [ttlMs]. Intended to run on app launch.

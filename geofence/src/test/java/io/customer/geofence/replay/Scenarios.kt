@@ -58,12 +58,14 @@ internal object Scenarios {
         private set
 
     /**
+     * Everything a run grades: recorded drives and authored scenarios alike.
+     *
      * `platform` and `source.kind` are validated, not defaulted: both feed guards that fail open
      * when wrong.
      */
-    private fun discover(): List<Pair<File, Scenario>> {
+    fun replayable(): List<File> {
         unreadable.clear()
-        val dir = root ?: return emptyList<Pair<File, Scenario>>().also { recordedCount = 0 }
+        val dir = root ?: return emptyList<File>().also { recordedCount = 0 }
         val found = dir.listFiles { f: File -> f.name.endsWith(SUFFIX) }
             ?.sortedBy { it.name }
             ?.mapNotNull { file ->
@@ -92,9 +94,6 @@ internal object Scenarios {
             }
             .orEmpty()
         recordedCount = found.count { (_, scenario) -> scenario.isRecorded }
-        return found
+        return found.map { (file, _) -> file }
     }
-
-    /** Everything a run grades: recorded drives and authored scenarios alike. */
-    fun replayable(): List<File> = discover().map { it.first }
 }

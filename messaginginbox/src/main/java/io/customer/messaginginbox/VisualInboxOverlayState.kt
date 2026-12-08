@@ -179,11 +179,7 @@ internal class VisualInboxController(
         val messages = (visibility as? InboxVisibility.Visible)
             ?.let { JistInboxAdapter.toJist(it.messages) }
             .orEmpty()
-        // The per-session dedupe guards (shown/opened/clicked/deleted queueIds) are intentionally NOT
-        // reconciled against the live list: the data-layer tombstone (deletedInboxMessageIds) prevents
-        // a dismissed message from resurrecting and queueIds are never reused, so a guard never needs
-        // releasing within a session. Reconciling here only re-introduced edge cases (guards wiped on
-        // a transient non-Visible state, or on the empty list left after the last row is dismissed).
+        // Guards aren't reconciled here; dismissMessage re-checks the store for a restored message.
         return VisualInboxUiState(
             loading = false,
             visibility = visibility,
@@ -225,12 +221,12 @@ internal class VisualInboxController(
      * set the UI renders — so there is no Jist re-correlation, and the delete reuses the existing
      * NotificationInbox plumbing via [VisualInbox.markMessageDeleted]. Guarded by [deleteInFlight]
      * (no re-entry while a dismiss runs) and [deletedQueueIds] (a message dismissed in this session
-     * is never re-deleted, e.g. on a duplicate action event before the row is removed). Removing the
+     * is skipped until the store lists it again, e.g. a duplicate action event). Removing the
      * last message empties the list, which the overlay reacts to by auto-closing the panel.
      */
     fun dismissMessage(visibility: InboxVisibility, queueId: String) {
         val visible = visibility as? InboxVisibility.Visible ?: return
-        if (queueId in deletedQueueIds) return
+        if (queueId in deletedQueueIds && !isInStore(queueId)) return
         if (!deleteInFlight.compareAndSet(false, true)) return
         try {
             val message = visible.messages.firstOrNull { it.queueId == queueId } ?: return
@@ -242,6 +238,11 @@ internal class VisualInboxController(
             deleteInFlight.set(false)
         }
     }
+
+    // A failed delete puts the message back in the store, so it can be dismissed again.
+    private fun isInStore(queueId: String): Boolean =
+        (visualInbox.getVisibility() as? InboxVisibility.Visible)?.messages.orEmpty()
+            .any { it.queueId == queueId }
 
     /**
      * Handle a Jist action taken on an inbox message. Web/iOS parity flow:

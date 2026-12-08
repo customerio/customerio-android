@@ -48,7 +48,9 @@ import io.customer.sdk.data.model.CustomAttributes
 import io.customer.sdk.data.model.DeviceTokenType
 import io.customer.sdk.data.model.Region
 import io.customer.sdk.data.model.Settings
+import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric
+import io.customer.sdk.events.serializedName
 import io.customer.sdk.util.EventNames
 import io.customer.tracking.migration.MigrationProcessor
 import kotlinx.coroutines.flow.conflate
@@ -226,7 +228,17 @@ class CustomerIO private constructor(
             }
         }
         eventBus.subscribe<Event.TrackPushStoryPageOpenedEvent> {
-            trackMetric(TrackMetric.PushStoryPageOpened(deliveryId = it.deliveryId, deviceToken = it.deviceToken, pageId = it.pageId))
+            DataPipelinesLogTail.input("bus.push_story_page_opened", { listOf("delivery" to it.deliveryId, "page" to it.pageId) }, logInstance) {
+                track(
+                    name = EventNames.METRIC_DELIVERY,
+                    properties = mapOf(
+                        "metric" to Metric.Opened.serializedName,
+                        "deliveryId" to it.deliveryId,
+                        "recipient" to it.deviceToken,
+                        "actionName" to it.pageId
+                    )
+                )
+            }
         }
         eventBus.subscribe<Event.TrackInAppMetricEvent> {
             DataPipelinesLogTail.input("bus.inapp_metric", { listOf("metric" to it.event.name, "delivery" to it.deliveryID) }, logInstance) {

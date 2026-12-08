@@ -15,11 +15,6 @@ internal fun TrackMetric.asMap(): Map<String, Any> {
             result["recipient"] = deviceToken
         }
 
-        is TrackMetric.PushStoryPageOpened -> {
-            result["recipient"] = deviceToken
-            result["actionName"] = pageId
-        }
-
         is TrackMetric.InApp -> {
             result.putAll(metadata)
         }
@@ -35,6 +30,6 @@ internal fun TrackMetric.asMap(): Map<String, Any> {
  */
 internal val TrackMetric.type: String
     get() = when (this) {
-        is TrackMetric.Push, is TrackMetric.PushStoryPageOpened -> "push"
+        is TrackMetric.Push -> "push"
         is TrackMetric.InApp -> "in-app"
     }

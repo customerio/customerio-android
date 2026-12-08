@@ -391,22 +391,6 @@ public final class io/customer/sdk/events/TrackMetric$Push : io/customer/sdk/eve
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/customer/sdk/events/TrackMetric$PushStoryPageOpened : io/customer/sdk/events/TrackMetric {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/customer/sdk/events/TrackMetric$PushStoryPageOpened;
-	public static synthetic fun copy$default (Lio/customer/sdk/events/TrackMetric$PushStoryPageOpened;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/customer/sdk/events/TrackMetric$PushStoryPageOpened;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun getDeliveryId ()Ljava/lang/String;
-	public final fun getDeviceToken ()Ljava/lang/String;
-	public fun getMetric ()Lio/customer/sdk/events/Metric;
-	public final fun getPageId ()Ljava/lang/String;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class io/customer/sdk/lifecycle/CustomerIOActivityLifecycleCallbacks : android/app/Application$ActivityLifecycleCallbacks {
 	public fun <init> ()V
 	public fun onActivityCreated (Landroid/app/Activity;Landroid/os/Bundle;)V

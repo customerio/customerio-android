@@ -22,22 +22,6 @@ sealed interface TrackMetric {
     ) : TrackMetric
 
     /**
-     * The `opened` metric for a tap on one page of a push story. Use it in place of [Push] with
-     * [Metric.Opened] when your app tracks push metrics itself and the user tapped a story page.
-     *
-     * @param deliveryId Delivery ID of push notification
-     * @param deviceToken Device token to which the push notification was sent
-     * @param pageId The `id` of the page the user tapped
-     */
-    data class PushStoryPageOpened(
-        override val deliveryId: String,
-        val deviceToken: String,
-        val pageId: String
-    ) : TrackMetric {
-        override val metric: Metric get() = Metric.Opened
-    }
-
-    /**
      * Event class for tracking in-app metrics
      *
      * @property metric Metric event to be tracked

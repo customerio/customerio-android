@@ -179,7 +179,6 @@ internal class VisualInboxController(
         val messages = (visibility as? InboxVisibility.Visible)
             ?.let { JistInboxAdapter.toJist(it.messages) }
             .orEmpty()
-        // Guards aren't reconciled here; dismissMessage re-checks the store for a restored message.
         return VisualInboxUiState(
             loading = false,
             visibility = visibility,

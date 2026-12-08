@@ -47,7 +47,9 @@ class EventBusImpl(
     init {
         scope.launch {
             eventChannel.consumeAsFlow().collect { event ->
-                sharedFlow.tryEmit(event)
+                // Suspends while a subscriber is a full buffer behind, instead of dropping the event
+                // (tryEmit would). Publishers never wait: they only add to the unlimited channel.
+                sharedFlow.emit(event)
             }
         }
     }

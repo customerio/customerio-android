@@ -7,6 +7,7 @@ import io.customer.commontest.util.ScopeProviderStub
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
 import io.customer.sdk.events.Metric
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -303,5 +304,31 @@ class EventBusTest : JUnit5Test() {
         lastEvent.params["index"] shouldBeEqualTo "149"
 
         job.cancel()
+    }
+
+    @Test
+    fun givenSubscriberBehindByMoreThanBuffer_expectNoEventDropped(): Unit = runBlocking {
+        val metrics = mutableListOf<String>()
+        val resets = mutableListOf<Event>()
+        val subscriberMayContinue = CompletableDeferred<Unit>()
+        val metricJob = eventBus.subscribe(Event.TrackInAppMetricEvent::class) { event ->
+            metrics.add(event.deliveryID)
+            subscriberMayContinue.await()
+        }
+        // Another module's subscriber, like in-app messaging listening for logout.
+        val resetJob = eventBus.subscribe(Event.ResetEvent::class) { event -> resets.add(event) }
+
+        // A burst larger than the buffer (e.g. one opened metric per inbox message), then a logout,
+        // published while the metric subscriber is still busy with the first event.
+        repeat(150) { index -> eventBus.publish(Event.TrackInAppMetricEvent("delivery$index", Metric.Opened)) }
+        eventBus.publish(Event.ResetEvent)
+        subscriberMayContinue.complete(Unit)
+        yield()
+
+        metrics shouldBeEqualTo List(150) { index -> "delivery$index" }
+        resets shouldBeEqualTo listOf<Event>(Event.ResetEvent)
+
+        metricJob.cancel()
+        resetJob.cancel()
     }
 }

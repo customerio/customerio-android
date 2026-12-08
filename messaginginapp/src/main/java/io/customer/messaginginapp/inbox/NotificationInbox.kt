@@ -1,6 +1,7 @@
 package io.customer.messaginginapp.inbox
 
 import androidx.annotation.MainThread
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
@@ -37,6 +38,7 @@ class NotificationInbox internal constructor(
     // CopyOnWriteArraySet provides thread safe iteration without blocking
     // Ideal for this use case where iteration (on state changes) is more frequent than add/remove
     private val listeners = CopyOnWriteArraySet<ListenerRegistration>()
+    private val countListeners = CopyOnWriteArraySet<CountListenerRegistration>()
 
     init {
         // Subscribe to inbox messages on initialization to simplify listener management
@@ -45,7 +47,9 @@ class NotificationInbox internal constructor(
             selector = { state -> state.inboxMessages },
             areEquivalent = { old, new -> old == new }
         ) { inboxMessages ->
-            notifyAllListeners(messages = inboxMessages.toList())
+            val messages = inboxMessages.toList()
+            notifyAllListeners(messages = messages)
+            notifyAllCountListeners(messages = messages)
         }
     }
 
@@ -99,6 +103,84 @@ class NotificationInbox internal constructor(
     }
 
     /**
+     * Returns how many inbox messages the current user has, from local state (no network call).
+     * Always equals the size of the list [getMessages] returns for the same [topic].
+     *
+     * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
+     *              If null, all messages are counted.
+     */
+    @JvmOverloads
+    @Suppress("RedundantSuspendModifier") // suspend like getMessages, for API stability
+    suspend fun getTotalCount(topic: String? = null): Int =
+        currentState.inboxMessages.count { matchesTopic(it, topic) }
+
+    /**
+     * Returns how many of the current user's inbox messages are unopened, from local state
+     * (no network call). Counts the messages [getMessages] returns for the same [topic] that
+     * have [InboxMessage.opened] == false. Use it to drive an app icon or tab badge.
+     *
+     * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
+     *              If null, all messages are counted.
+     */
+    @JvmOverloads
+    @Suppress("RedundantSuspendModifier") // suspend like getMessages, for API stability
+    suspend fun getUnopenedCount(topic: String? = null): Int = countUnopened(currentState.inboxMessages, topic)
+
+    /**
+     * Callback variant of [getTotalCount] for Java callers.
+     *
+     * @param callback Called with the total message count.
+     */
+    fun fetchTotalCount(callback: (Int) -> Unit) {
+        fetchCountWithCallback(callback) { getTotalCount(null) }
+    }
+
+    /**
+     * Callback variant of [getTotalCount] for Java callers.
+     *
+     * @param topic Optional topic filter, matched the same way as [getMessages].
+     * @param callback Called with the total message count for the topic.
+     */
+    fun fetchTotalCount(topic: String?, callback: (Int) -> Unit) {
+        fetchCountWithCallback(callback) { getTotalCount(topic) }
+    }
+
+    /**
+     * Callback variant of [getUnopenedCount] for Java callers.
+     *
+     * @param callback Called with the unopened message count.
+     */
+    fun fetchUnopenedCount(callback: (Int) -> Unit) {
+        fetchCountWithCallback(callback) { getUnopenedCount(null) }
+    }
+
+    /**
+     * Callback variant of [getUnopenedCount] for Java callers.
+     *
+     * @param topic Optional topic filter, matched the same way as [getMessages].
+     * @param callback Called with the unopened message count for the topic.
+     */
+    fun fetchUnopenedCount(topic: String?, callback: (Int) -> Unit) {
+        fetchCountWithCallback(callback) { getUnopenedCount(topic) }
+    }
+
+    // Counts come from local state and cannot fail, so the callback gets a plain Int.
+    // An exception thrown by the app's callback is logged so it can't break the SDK scope.
+    private fun fetchCountWithCallback(callback: (Int) -> Unit, count: suspend () -> Int) {
+        coroutineScope.launch {
+            val value = count()
+            try {
+                callback(value)
+            } catch (ex: Exception) {
+                logger.error("Error in inbox count callback: ${ex.message}")
+            }
+        }
+    }
+
+    private fun countUnopened(messages: Collection<InboxMessage>, topic: String?): Int =
+        messages.count { !it.opened && matchesTopic(it, topic) }
+
+    /**
      * Registers a listener for inbox changes.
      *
      * Must be called from main thread. The listener is immediately notified with current state,
@@ -138,6 +220,73 @@ class NotificationInbox internal constructor(
     }
 
     /**
+     * Registers a listener for the number of unopened inbox messages, for example to drive a badge.
+     *
+     * Must be called from main thread. The listener is immediately called with the current count,
+     * then again only when the count changes (including 0 when the user is reset or logs out, unless
+     * the next user's inbox loads first, in which case it goes straight to that user's count).
+     * The count always equals [getUnopenedCount] for the same [topic].
+     *
+     * IMPORTANT: Call [removeUnopenedCountListener] when done (e.g., in Activity.onDestroy or
+     * Fragment.onDestroyView) to prevent memory leaks.
+     *
+     * @param listener The listener to receive unopened counts
+     * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
+     *              If null, all messages are counted.
+     */
+    @JvmOverloads
+    @MainThread
+    fun addUnopenedCountListener(listener: NotificationInboxUnopenedCountListener, topic: String? = null) {
+        // Like addChangeListener, adding the same listener and topic again keeps one registration.
+        val registration = countListeners.firstOrNull { it.listener == listener && it.topic == topic }
+            ?: CountListenerRegistration(listener, topic).also { countListeners.add(it) }
+        registration.lastDeliveredCount = null
+
+        // Same ordering guarantee as addChangeListener: this runs on main before any queued
+        // subscription delivery, which then only calls back if the count differs from this one.
+        deliverCount(registration, countUnopened(currentState.inboxMessages, topic))
+    }
+
+    /**
+     * Unregisters an unopened count listener.
+     * Removes all registrations of this listener, regardless of topic filters.
+     * No callback is delivered to it after this returns when called on the main thread.
+     */
+    fun removeUnopenedCountListener(listener: NotificationInboxUnopenedCountListener) {
+        countListeners.filter { it.listener == listener }.forEach(countListeners::remove)
+    }
+
+    /**
+     * Computes each count listener's count from the new messages, then delivers on the main
+     * thread to those still registered whose count changed.
+     */
+    private fun notifyAllCountListeners(messages: List<InboxMessage>) {
+        if (countListeners.isEmpty()) return
+        val countsToSend = countListeners.map { registration ->
+            registration to countUnopened(messages, registration.topic)
+        }
+        coroutineScope.launch(dispatchersProvider.main) {
+            countsToSend.forEach { (registration, count) ->
+                if (registration in countListeners) {
+                    deliverCount(registration, count)
+                }
+            }
+        }
+    }
+
+    @MainThread
+    private fun deliverCount(registration: CountListenerRegistration, count: Int) {
+        if (registration.lastDeliveredCount == count) return
+        registration.lastDeliveredCount = count
+        try {
+            registration.listener.onUnopenedCountChanged(count)
+        } catch (ex: Exception) {
+            // Log and continue to prevent one bad listener from breaking others
+            logger.error("Error notifying inbox unopened count listener: ${ex.message}")
+        }
+    }
+
+    /**
      * Notifies all registered listeners with filtered messages.
      * Prepares notifications on background thread, then switches to main thread for callbacks.
      */
@@ -164,15 +313,13 @@ class NotificationInbox internal constructor(
      * @return Filtered and sorted list of messages
      */
     private fun filterMessagesByTopic(messages: List<InboxMessage>, topic: String?): List<InboxMessage> {
-        val filteredMessages = if (topic == null) {
-            messages
-        } else {
-            messages.filter { message ->
-                message.topics.any { it.equals(topic, ignoreCase = true) }
-            }
-        }
+        val filteredMessages = if (topic == null) messages else messages.filter { matchesTopic(it, topic) }
         return filteredMessages.sortedByDescending { it.sentAt }
     }
+
+    // Shared by the message lists and the counts, so a count always matches its list.
+    private fun matchesTopic(message: InboxMessage, topic: String?): Boolean =
+        topic == null || message.topics.any { it.equals(topic, ignoreCase = true) }
 
     /**
      * Notifies a single listener with messages, handling errors gracefully.
@@ -204,6 +351,35 @@ class NotificationInbox internal constructor(
                 opened = true
             )
         )
+    }
+
+    /**
+     * Marks all of the current user's unopened inbox messages as opened/read.
+     *
+     * Acts on the messages that are unopened when called; messages that arrive during or after
+     * the call are left alone. Each message goes through [markMessageOpened], so each one is synced
+     * with the server and tracks its opened metric. Local state, and so [getUnopenedCount], is
+     * updated by the time this returns; the server calls finish in the background.
+     *
+     * If the user changes (logout, reset or identify) while this runs, it stops, so no message is
+     * marked for a different user.
+     *
+     * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
+     *              If null, all unopened messages are marked.
+     */
+    @JvmOverloads
+    fun markAllMessagesOpened(topic: String? = null) {
+        val snapshot = currentState
+        // Includes the session, so a logout and login as the same user also counts as a change.
+        val identity = QueueFetchKey.from(snapshot)
+        val unopened = snapshot.inboxMessages.filter { !it.opened && matchesTopic(it, topic) }
+        for (message in unopened) {
+            if (QueueFetchKey.from(currentState) != identity) {
+                logger.debug("Inbox user changed while marking all messages opened, stopping")
+                return
+            }
+            markMessageOpened(message)
+        }
     }
 
     /**
@@ -267,6 +443,17 @@ class NotificationInbox internal constructor(
                 actionValue = actionValue
             )
         )
+    }
+
+    /**
+     * A count listener with its topic filter and the last count it was given.
+     * [lastDeliveredCount] is only read and written on the main thread.
+     */
+    private class CountListenerRegistration(
+        val listener: NotificationInboxUnopenedCountListener,
+        val topic: String?
+    ) {
+        var lastDeliveredCount: Int? = null
     }
 
     /**

@@ -3,10 +3,10 @@ package io.customer.messagingpush.activity
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import io.customer.messagingpush.carousel.PushCarouselNotifier
+import io.customer.messagingpush.di.pushCarouselNotifier
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushMessageProcessor
-import io.customer.messagingpush.di.pushStoryNotifier
-import io.customer.messagingpush.story.PushStoryNotifier
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.setupAndroidComponent
 import io.customer.sdk.tracking.TrackableScreen
@@ -42,9 +42,9 @@ class NotificationClickReceiverActivity : Activity(), TrackableScreen {
             // This should never happen ideally
             logger.logNotificationActivityStartedWithInvalidIntent()
         } else {
-            // A tap on a story's page leaves the notification up, and any tap leaves its page images behind.
-            if (data.hasExtra(PushStoryNotifier.EXTRA_NOTIFICATION_ID)) {
-                diGraph.pushStoryNotifier.close(data.getIntExtra(PushStoryNotifier.EXTRA_NOTIFICATION_ID, 0))
+            // A tap on a carousel's card leaves the notification up, and any tap leaves its card images behind.
+            if (data.hasExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID)) {
+                diGraph.pushCarouselNotifier.close(data.getIntExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID, 0))
             }
             diGraph.pushMessageProcessor.processNotificationClick(
                 activityContext = this,

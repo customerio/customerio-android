@@ -227,15 +227,15 @@ class CustomerIO private constructor(
                 trackMetric(TrackMetric.Push(metric = it.event, deliveryId = it.deliveryId, deviceToken = it.deviceToken))
             }
         }
-        eventBus.subscribe<Event.TrackPushStoryPageOpenedEvent> {
-            DataPipelinesLogTail.input("bus.push_story_page_opened", { listOf("delivery" to it.deliveryId, "page" to it.pageId) }, logInstance) {
+        eventBus.subscribe<Event.TrackPushCarouselCardOpenedEvent> {
+            DataPipelinesLogTail.input("bus.push_carousel_card_opened", { listOf("delivery" to it.deliveryId, "card" to it.cardId) }, logInstance) {
                 track(
                     name = EventNames.METRIC_DELIVERY,
                     properties = mapOf(
                         "metric" to Metric.Opened.serializedName,
                         "deliveryId" to it.deliveryId,
                         "recipient" to it.deviceToken,
-                        "actionName" to it.pageId
+                        "actionName" to it.cardId
                     )
                 )
             }

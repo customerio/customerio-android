@@ -46,12 +46,12 @@ sealed class Event {
         val deviceToken: String
     ) : Event()
 
-    /** A tap on one page of a push story. It is the delivery's `opened`, naming the page that was tapped. */
+    /** A tap on one card of a push carousel. It is the delivery's `opened`, naming the card that was tapped. */
     @InternalCustomerIOApi
-    data class TrackPushStoryPageOpenedEvent(
+    data class TrackPushCarouselCardOpenedEvent(
         val deliveryId: String,
         val deviceToken: String,
-        val pageId: String
+        val cardId: String
     ) : Event()
 
     data class TrackInAppMetricEvent(

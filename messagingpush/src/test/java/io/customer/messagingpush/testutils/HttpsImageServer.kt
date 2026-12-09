@@ -19,7 +19,7 @@ import okio.Buffer
 import org.junit.rules.ExternalResource
 
 /**
- * Serves images over HTTPS on localhost, since push story pages must be https URLs. The certificate in
+ * Serves images over HTTPS on localhost, since push carousel cards must be https URLs. The certificate in
  * `tls/localhost.p12` is self-signed for localhost and trusted only while this rule runs.
  */
 class HttpsImageServer : ExternalResource() {

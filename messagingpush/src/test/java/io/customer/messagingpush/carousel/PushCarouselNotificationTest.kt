@@ -1,0 +1,346 @@
+package io.customer.messagingpush.carousel
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.os.Looper
+import android.service.notification.StatusBarNotification
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import com.google.firebase.messaging.RemoteMessage
+import io.customer.commontest.config.TestConfig
+import io.customer.commontest.config.testConfigurationDefault
+import io.customer.commontest.extensions.attachToSDKComponent
+import io.customer.commontest.util.DispatchersProviderStub
+import io.customer.messagingpush.CustomerIOPushNotificationHandler
+import io.customer.messagingpush.MessagingPushModuleConfig
+import io.customer.messagingpush.ModuleMessagingPushFCM
+import io.customer.messagingpush.R
+import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.data.communication.CustomerIOPushNotificationCallback
+import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
+import io.customer.messagingpush.extensions.parcelable
+import io.customer.messagingpush.testutils.HttpsImageServer
+import io.customer.messagingpush.testutils.core.IntegrationTest
+import io.customer.messagingpush.util.NotificationChannelCreator
+import io.customer.sdk.communication.Event
+import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.util.DispatchersProvider
+import io.customer.sdk.events.Metric
+import io.mockk.every
+import io.mockk.mockk
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeLessThan
+import org.amshove.kluent.shouldNotBeEqualTo
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+internal class PushCarouselNotificationTest : IntegrationTest() {
+    @get:Rule val images = HttpsImageServer()
+
+    override fun setup(testConfig: TestConfig) {
+        super.setup(
+            testConfigurationDefault {
+                diGraph {
+                    // Runs downloads and redraws on the test thread; Robolectric's graphics can't decode on several at once.
+                    sdk { overrideDependency<DispatchersProvider>(DispatchersProviderStub()) }
+                }
+            }
+        )
+        // RemoteViews look the app up by package name, and the base test reports one that isn't installed.
+        every { applicationMock.packageName } answers { callOriginal() }
+    }
+
+    private val notificationManager: NotificationManager
+        get() = applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    @Test
+    fun handleMessage_givenCarousel_expectFirstCardExpanded() {
+        receive(card("p-1", Color.RED, title = "Shoes", subtitle = "New in"), card("p-2", Color.BLUE))
+
+        val card = expandedCarousel()
+        card.text(R.id.cio_push_carousel_title) shouldBeEqualTo "Shoes"
+        card.text(R.id.cio_push_carousel_subtitle) shouldBeEqualTo "New in"
+        card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "1 / 2"
+        card.imageColor() shouldBeEqualTo Color.RED
+    }
+
+    @Test
+    fun handleMessage_givenInvalidCarousel_expectRichPushWithFallbackImage() {
+        receive(card("p-1", Color.RED))
+
+        val fallback = shownNotifications().single()
+        fallback.extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+        fallback.pictureColor() shouldBeEqualTo Color.GREEN
+    }
+
+    @Test
+    fun handleMessage_givenOneCardImageMissing_expectCarouselWithoutThatCard() {
+        receive(card("p-1", Color.RED), Card("p-2", images.missingImage()), card("p-3", Color.YELLOW))
+        expandedCarousel().text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "1 / 2"
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        val card = expandedCarousel()
+        card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "2 / 2"
+        card.imageColor() shouldBeEqualTo Color.YELLOW
+        card.tap(R.id.cio_push_carousel_card)
+        openNextStartedActivity()
+
+        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
+            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-3")
+    }
+
+    @Test
+    fun handleMessage_givenOnlyOneCardImageLoads_expectRichPushWithFallbackImage() {
+        receive(card("p-1", Color.RED), Card("p-2", images.missingImage()))
+
+        shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
+    }
+
+    @Test
+    fun handleMessage_givenOnlyOneCardImageLoadsAndFallbackImageIsThatCard_expectItAsPicture() {
+        val card2 = card("p-2", Color.BLUE)
+        receive(Card("p-1", images.missingImage()), card2, Card("p-3", images.missingImage()), fallbackImage = card2.image)
+
+        shownNotifications().single().pictureColor() shouldBeEqualTo Color.BLUE
+    }
+
+    @Test
+    fun handleMessage_givenCardImageThatDoesNotDecode_expectRichPushWithFallbackImage() {
+        receive(card("p-1", Color.RED), Card("p-2", images.undecodableImage()))
+
+        shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
+    }
+
+    @Test
+    fun handleMessage_givenCardImageStallsMidTransfer_expectFallbackShownByTheDeadline() {
+        (SDKComponent.dispatchersProvider as DispatchersProviderStub).setRealDispatchers()
+        val started = System.nanoTime()
+
+        // A read already waiting when the 8 s deadline passes would otherwise run to 11 s.
+        receive(
+            Card("p-1", images.stalledImage()),
+            Card("p-2", images.missingImage()),
+            fallbackImage = images.missingImage()
+        )
+
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) shouldBeLessThan 10_000L
+        shownNotifications().single().extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+    }
+
+    @Test
+    fun next_givenTwoTapsBeforeRedraw_expectTwoCardsMoved() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+        val firstCard = expandedCarousel()
+
+        firstCard.tap(R.id.cio_push_carousel_next)
+        firstCard.tap(R.id.cio_push_carousel_next)
+
+        val card = expandedCarousel()
+        card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "3 / 3"
+        card.imageColor() shouldBeEqualTo Color.YELLOW
+    }
+
+    @Test
+    fun next_givenNextCardImageEvictedFromTheCache_expectTheCardAfterIt() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+
+        // The system deletes cache files under storage pressure; card 2's image is "card-1".
+        File(applicationMock.cacheDir, "cio_push_carousels").walk().filter { it.name == "card-1" }.forEach { it.delete() }
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        val card = expandedCarousel()
+        card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "2 / 2"
+        card.imageColor() shouldBeEqualTo Color.YELLOW
+    }
+
+    @Test
+    fun previous_givenFirstCard_expectLastCard() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+
+        expandedCarousel().tap(R.id.cio_push_carousel_previous)
+
+        expandedCarousel().imageColor() shouldBeEqualTo Color.YELLOW
+    }
+
+    @Test
+    fun next_givenCarouselSwipedAwayDuringTheRedraw_expectCarouselNotShownAgain() {
+        var swipeWhileComposing = false
+        onNotificationComposed {
+            // The system removes a swiped notification before its delete intent reaches the app.
+            if (swipeWhileComposing) carouselNotification().let { swiped -> notificationManager.cancel(swiped.tag, swiped.id) }
+        }
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        swipeWhileComposing = true
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        shownNotifications() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun dismiss_givenARedrawShowedTheCarouselAgain_expectCarouselRemoved() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        carousel().deleteIntent.send()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        shownNotifications() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun tapCard_expectCarouselClosedAndOpenedTrackedWithCard() {
+        receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+
+        val opened = openNextStartedActivity()
+
+        opened.deepLink shouldBeEqualTo "app://picks"
+        shownNotifications() shouldBeEqualTo emptyList()
+        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
+            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-2")
+    }
+
+    @Test
+    fun tapCard_givenCardLink_expectCardLinkOpened() {
+        receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
+
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+
+        openNextStartedActivity().deepLink shouldBeEqualTo "app://shoes"
+    }
+
+    @Test
+    fun tapNotification_expectCarouselClosedAndPlainOpenedTracked() {
+        receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
+
+        carousel().contentIntent.send()
+        val opened = openNextStartedActivity()
+
+        opened.deepLink shouldBeEqualTo "app://picks"
+        shownNotifications() shouldBeEqualTo emptyList()
+        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
+            Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token")
+    }
+
+    @Test
+    fun next_givenHostCustomizesTheNotification_expectCustomizationKeptAndCarouselControlsKept() {
+        val hostIntent = PendingIntent.getActivity(applicationMock, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
+        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent).setOnlyAlertOnce(false) }
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        carousel().color shouldBeEqualTo Color.MAGENTA
+        carousel().contentIntent shouldNotBeEqualTo hostIntent
+        (carousel().flags and Notification.FLAG_ONLY_ALERT_ONCE) shouldNotBeEqualTo 0
+        expandedCarousel().imageColor() shouldBeEqualTo Color.BLUE
+    }
+
+    private fun onNotificationComposed(customize: (NotificationCompat.Builder) -> Unit) {
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder().setNotificationCallback(
+                object : CustomerIOPushNotificationCallback {
+                    override fun onNotificationComposed(payload: CustomerIOParsedPushPayload, builder: NotificationCompat.Builder) {
+                        customize(builder)
+                    }
+                }
+            ).build()
+        ).attachToSDKComponent()
+    }
+
+    private class Card(val id: String, val image: String, val title: String? = null, val subtitle: String? = null, val link: String? = null)
+
+    private fun card(id: String, color: Int, title: String? = null, subtitle: String? = null, link: String? = null) =
+        Card(id, images.image(color), title, subtitle, link)
+
+    private fun receive(vararg cards: Card, fallbackImage: String = images.image(Color.GREEN)) {
+        val carousel = buildJsonObject {
+            put("v", 1)
+            put(
+                "cards",
+                buildJsonArray {
+                    cards.forEach { card ->
+                        add(
+                            buildJsonObject {
+                                put("id", card.id)
+                                put("image", card.image)
+                                card.title?.let { put("title", it) }
+                                card.subtitle?.let { put("subtitle", it) }
+                                card.link?.let { put("link", it) }
+                            }
+                        )
+                    }
+                }
+            )
+        }
+        val message = RemoteMessage.Builder("destination").setData(
+            mapOf(
+                "CIO-Delivery-ID" to "delivery-id",
+                "CIO-Delivery-Token" to "delivery-token",
+                "title" to "This week's picks",
+                "body" to "Three picks for you",
+                "image" to fallbackImage,
+                "link" to "app://picks",
+                PushCarousel.DATA_KEY to carousel.toString()
+            )
+        ).build()
+        CustomerIOPushNotificationHandler(lazyOf(mockk(relaxed = true)), message, NotificationChannelCreator())
+            .handleMessage(contextMock, true)
+    }
+
+    private fun shownNotifications(): List<Notification> = shadowOf(notificationManager).activeNotifications.map { it.notification }
+
+    private fun carouselNotification(): StatusBarNotification = shadowOf(notificationManager).activeNotifications
+        .single { it.tag == PushCarouselNotifier.NOTIFICATION_TAG }
+
+    private fun carousel(): Notification = carouselNotification().notification
+
+    @Suppress("DEPRECATION")
+    private fun expandedCarousel(): View = carousel().bigContentView.apply(applicationMock, FrameLayout(applicationMock))
+
+    private fun View.tap(id: Int) {
+        findViewById<View>(id).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** Runs the click activity the way the system would for the activity a tap started. */
+    private fun openNextStartedActivity(): CustomerIOParsedPushPayload {
+        val intent = shadowOf(applicationMock).nextStartedActivity
+        Robolectric.buildActivity(NotificationClickReceiverActivity::class.java, intent).create()
+        return intent.extras!!.parcelable(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)!!
+    }
+
+    private fun View.text(id: Int): CharSequence = findViewById<TextView>(id).text
+
+    private fun View.imageColor(): Int {
+        val image = (findViewById<ImageView>(R.id.cio_push_carousel_image).drawable as BitmapDrawable).bitmap
+        return image.getPixel(image.width / 2, image.height / 2)
+    }
+
+    private fun Notification.pictureColor(): Int {
+        val picture = extras.parcelable<Bitmap>(Notification.EXTRA_PICTURE)!!
+        return picture.getPixel(picture.width / 2, picture.height / 2)
+    }
+}

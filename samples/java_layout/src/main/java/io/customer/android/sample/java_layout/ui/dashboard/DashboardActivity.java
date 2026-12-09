@@ -36,7 +36,7 @@ import io.customer.android.sample.java_layout.ui.inbox.InboxMessagesActivity;
 import io.customer.android.sample.java_layout.ui.inbox.VisualInboxActivity;
 import io.customer.android.sample.java_layout.ui.inline.InlineExamplesActivity;
 import io.customer.android.sample.java_layout.ui.livenotification.LiveNotificationDemoActivity;
-import io.customer.android.sample.java_layout.ui.pushstory.PushStoryDemoActivity;
+import io.customer.android.sample.java_layout.ui.pushcarousel.PushCarouselDemoActivity;
 import io.customer.android.sample.java_layout.ui.location.LocationTestActivity;
 import io.customer.android.sample.java_layout.ui.login.LoginActivity;
 import io.customer.android.sample.java_layout.ui.settings.InternalSettingsActivity;
@@ -169,8 +169,8 @@ public class DashboardActivity extends BaseActivity<ActivityDashboardBinding> {
         binding.liveNotificationDemoButton.setOnClickListener(view -> {
             startActivity(new Intent(DashboardActivity.this, LiveNotificationDemoActivity.class));
         });
-        binding.pushStoryDemoButton.setOnClickListener(view -> {
-            startActivity(new Intent(DashboardActivity.this, PushStoryDemoActivity.class));
+        binding.pushCarouselDemoButton.setOnClickListener(view -> {
+            startActivity(new Intent(DashboardActivity.this, PushCarouselDemoActivity.class));
         });
         binding.logoutButton.setOnClickListener(view -> {
             authViewModel.clearLoggedInUser();

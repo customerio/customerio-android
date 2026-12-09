@@ -10,21 +10,21 @@ import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import io.customer.messagingpush.activity.createIntentForNotificationClick
+import io.customer.messagingpush.carousel.PushCarousel
 import io.customer.messagingpush.data.model.CustomerIOBackgroundPushPayload
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.backgroundPushCallbackFallback
 import io.customer.messagingpush.di.backgroundPushDeliveryMetrics
 import io.customer.messagingpush.di.liveNotificationManager
+import io.customer.messagingpush.di.pushCarouselNotifier
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushMessageProcessor
 import io.customer.messagingpush.di.pushModuleConfig
-import io.customer.messagingpush.di.pushStoryNotifier
 import io.customer.messagingpush.extensions.*
 import io.customer.messagingpush.processor.BackgroundPushDeliveryMetrics
 import io.customer.messagingpush.processor.BackgroundPushParseResult
 import io.customer.messagingpush.processor.BackgroundPushParser
 import io.customer.messagingpush.processor.PushMessageProcessor
-import io.customer.messagingpush.story.PushStory
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.customer.messagingpush.util.PushTrackingUtil.Companion.DELIVERY_ID_KEY
@@ -215,20 +215,20 @@ internal class CustomerIOPushNotificationHandler(
         // data only payload (foreground and background)
         // notification + data payload (foreground)
         val imageUrl = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
-        val storyJson = bundle.getString(PushStory.DATA_KEY)
-        val story = PushStory.parse(storyJson)
-        if (storyJson != null && story == null) pushLogger.logShowingPushStoryFallback("the story breaks the payload contract")
+        val carouselJson = bundle.getString(PushCarousel.DATA_KEY)
+        val carousel = PushCarousel.parse(carouselJson)
+        if (carouselJson != null && carousel == null) pushLogger.logShowingPushCarouselFallback("the carousel breaks the payload contract")
         val picture: Bitmap? = try {
-            if (story == null) {
+            if (carousel == null) {
                 imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight) }
             } else {
-                val storyNotifier = diGraph.pushStoryNotifier
-                val files = storyNotifier.filesForNewStory(deliveryId)
-                val downloads = files.download(story, fallbackImageUrl = imageUrl)
-                // A page whose image fails is left out, as long as two pages remain to move between.
-                if (downloads.pages.size < story.pages.size) pushLogger.logPushStoryPagesLeftOut(story.pages.size - downloads.pages.size)
-                if (downloads.pages.size >= PushStory.MIN_PAGES && storyNotifier.post(files, story, downloads.pages, remoteMessage.data, channelId)) return
-                pushLogger.logShowingPushStoryFallback("fewer than two pages could be downloaded and drawn")
+                val carouselNotifier = diGraph.pushCarouselNotifier
+                val files = carouselNotifier.filesForNewCarousel(deliveryId)
+                val downloads = files.download(carousel, fallbackImageUrl = imageUrl)
+                // A card whose image fails is left out, as long as two cards remain to move between.
+                if (downloads.cards.size < carousel.cards.size) pushLogger.logPushCarouselCardsLeftOut(carousel.cards.size - downloads.cards.size)
+                if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, channelId)) return
+                pushLogger.logShowingPushCarouselFallback("fewer than two cards could be downloaded and drawn")
                 downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
                     .also { files.delete() }
             }

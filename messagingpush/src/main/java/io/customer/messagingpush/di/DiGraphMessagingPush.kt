@@ -12,6 +12,7 @@ import io.customer.messagingpush.MessagingPushModuleConfig
 import io.customer.messagingpush.ModuleMessagingPushFCM
 import io.customer.messagingpush.PushDeliveryTracker
 import io.customer.messagingpush.PushDeliveryTrackerImpl
+import io.customer.messagingpush.carousel.PushCarouselNotifier
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClient
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClientImpl
 import io.customer.messagingpush.livenotification.LiveNotificationManager
@@ -26,7 +27,6 @@ import io.customer.messagingpush.provider.DeviceTokenProvider
 import io.customer.messagingpush.provider.FCMTokenProviderImpl
 import io.customer.messagingpush.provider.FirebaseTokenSource
 import io.customer.messagingpush.store.PendingPushDeliveryMetric
-import io.customer.messagingpush.story.PushStoryNotifier
 import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.DeepLinkUtilImpl
 import io.customer.messagingpush.util.PushTrackingUtil
@@ -155,8 +155,8 @@ internal val SDKComponent.liveNotificationManager: LiveNotificationManager
         )
     }
 
-internal val SDKComponent.pushStoryNotifier: PushStoryNotifier
-    get() = singleton<PushStoryNotifier> { PushStoryNotifier(android().applicationContext, dispatchersProvider) }
+internal val SDKComponent.pushCarouselNotifier: PushCarouselNotifier
+    get() = singleton<PushCarouselNotifier> { PushCarouselNotifier(android().applicationContext, dispatchersProvider) }
 
 internal val SDKComponent.pushDeliveryTracker: PushDeliveryTracker
     get() = singleton<PushDeliveryTracker> { PushDeliveryTrackerImpl() }

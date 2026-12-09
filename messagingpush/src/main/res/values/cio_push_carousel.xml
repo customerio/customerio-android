@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cio_push_carousel_previous">Previous card</string>
+    <string name="cio_push_carousel_next">Next card</string>
+    <string name="cio_push_carousel_indicator">%1$d / %2$d</string>
+    <string name="cio_push_carousel_indicator_description">Card %1$d of %2$d</string>
+    <dimen name="cio_push_carousel_image_height">150dp</dimen>
+    <dimen name="cio_push_carousel_arrow_size">36dp</dimen>
+</resources>

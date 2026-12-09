@@ -1,16 +1,16 @@
 {
-  "name": "valid_two_pages_minimal",
-  "description": "The smallest valid story: two pages with only an id and an image.",
+  "name": "valid_two_cards_minimal",
+  "description": "The smallest valid carousel: two cards with only an id and an image.",
   "carousel": {
     "v": 1,
     "cards": [
       {
         "id": "p-1",
-        "image": "https://cdn.example.com/stories/page-1.png"
+        "image": "https://cdn.example.com/carousels/card-1.png"
       },
       {
         "id": "p-2",
-        "image": "https://cdn.example.com/stories/page-2.png"
+        "image": "https://cdn.example.com/carousels/card-2.png"
       }
     ]
   },
@@ -18,7 +18,7 @@
   "routes": {
     "android_fcm": {
       "expect": "carousel",
-      "size": 507,
+      "size": 516,
       "request": {
         "message": {
           "android": {
@@ -28,8 +28,8 @@
             "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "body": "Three picks for you",
-            "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/carousels/card-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/carousels/card-2.png\"}]}",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks",
             "title": "This week's picks"
           }
@@ -39,33 +39,33 @@
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
-        "image": "https://cdn.example.com/stories/fallback.png",
+        "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/carousels/card-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/carousels/card-2.png\"}]}",
+        "image": "https://cdn.example.com/carousels/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
       }
     },
     "ios_apns": {
       "expect": "carousel",
-      "size": 557,
+      "size": 569,
       "request": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "v": 1,
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
@@ -83,21 +83,21 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "v": 1,
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
@@ -115,7 +115,7 @@
     },
     "ios_fcm": {
       "expect": "carousel",
-      "size": 787,
+      "size": 799,
       "request": {
         "message": {
           "apns": {
@@ -125,21 +125,21 @@
             "payload": {
               "CIO": {
                 "push": {
-                  "image": "https://cdn.example.com/stories/fallback.png",
-                  "link": "app://picks",
                   "carousel": {
                     "v": 1,
                     "cards": [
                       {
                         "id": "p-1",
-                        "image": "https://cdn.example.com/stories/page-1.png"
+                        "image": "https://cdn.example.com/carousels/card-1.png"
                       },
                       {
                         "id": "p-2",
-                        "image": "https://cdn.example.com/stories/page-2.png"
+                        "image": "https://cdn.example.com/carousels/card-2.png"
                       }
                     ]
-                  }
+                  },
+                  "image": "https://cdn.example.com/carousels/fallback.png",
+                  "link": "app://picks"
                 }
               },
               "aps": {
@@ -162,21 +162,21 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "v": 1,
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",

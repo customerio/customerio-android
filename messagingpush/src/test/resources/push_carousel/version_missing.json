@@ -5,11 +5,11 @@
     "cards": [
       {
         "id": "p-1",
-        "image": "https://cdn.example.com/stories/page-1.png"
+        "image": "https://cdn.example.com/carousels/card-1.png"
       },
       {
         "id": "p-2",
-        "image": "https://cdn.example.com/stories/page-2.png"
+        "image": "https://cdn.example.com/carousels/card-2.png"
       }
     ]
   },
@@ -21,7 +21,7 @@
     "android_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 349,
+      "size": 351,
       "request": {
         "message": {
           "android": {
@@ -31,7 +31,7 @@
             "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "body": "Three picks for you",
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks",
             "title": "This week's picks"
           }
@@ -41,7 +41,7 @@
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "image": "https://cdn.example.com/stories/fallback.png",
+        "image": "https://cdn.example.com/carousels/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
       },
@@ -49,8 +49,8 @@
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "cio_carousel": "{\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"}]}",
-        "image": "https://cdn.example.com/stories/fallback.png",
+        "cio_carousel": "{\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/carousels/card-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/carousels/card-2.png\"}]}",
+        "image": "https://cdn.example.com/carousels/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
       }
@@ -58,11 +58,11 @@
     "ios_apns": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 360,
+      "size": 362,
       "request": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -80,7 +80,7 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -98,20 +98,20 @@
       "sdk_input": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
@@ -130,7 +130,7 @@
     "ios_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 590,
+      "size": 592,
       "request": {
         "message": {
           "apns": {
@@ -140,7 +140,7 @@
             "payload": {
               "CIO": {
                 "push": {
-                  "image": "https://cdn.example.com/stories/fallback.png",
+                  "image": "https://cdn.example.com/carousels/fallback.png",
                   "link": "app://picks"
                 }
               },
@@ -163,7 +163,7 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -185,20 +185,20 @@
       "sdk_input": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",

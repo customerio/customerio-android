@@ -1,44 +1,64 @@
 {
-  "name": "six_pages",
-  "description": "More pages than services sends, but within the 10 the SDKs accept.",
+  "name": "eleven_cards",
+  "description": "More cards than the SDKs accept.",
   "carousel": {
     "v": 1,
     "cards": [
       {
         "id": "p-1",
-        "image": "https://cdn.example.com/stories/page-1.png"
+        "image": "https://cdn.example.com/carousels/card-1.png"
       },
       {
         "id": "p-2",
-        "image": "https://cdn.example.com/stories/page-2.png"
+        "image": "https://cdn.example.com/carousels/card-2.png"
       },
       {
         "id": "p-3",
-        "image": "https://cdn.example.com/stories/page-3.png"
+        "image": "https://cdn.example.com/carousels/card-3.png"
       },
       {
         "id": "p-4",
-        "image": "https://cdn.example.com/stories/page-4.png"
+        "image": "https://cdn.example.com/carousels/card-4.png"
       },
       {
         "id": "p-5",
-        "image": "https://cdn.example.com/stories/page-5.png"
+        "image": "https://cdn.example.com/carousels/card-5.png"
       },
       {
         "id": "p-6",
-        "image": "https://cdn.example.com/stories/page-6.png"
+        "image": "https://cdn.example.com/carousels/card-6.png"
+      },
+      {
+        "id": "p-7",
+        "image": "https://cdn.example.com/carousels/card-7.png"
+      },
+      {
+        "id": "p-8",
+        "image": "https://cdn.example.com/carousels/card-8.png"
+      },
+      {
+        "id": "p-9",
+        "image": "https://cdn.example.com/carousels/card-9.png"
+      },
+      {
+        "id": "p-10",
+        "image": "https://cdn.example.com/carousels/card-10.png"
+      },
+      {
+        "id": "p-11",
+        "image": "https://cdn.example.com/carousels/card-11.png"
       }
     ]
   },
   "services_error_paths": [
     "cards"
   ],
-  "sdk_expect": "carousel",
+  "sdk_expect": "fallback",
   "routes": {
     "android_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 349,
+      "size": 351,
       "request": {
         "message": {
           "android": {
@@ -48,7 +68,7 @@
             "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
             "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "body": "Three picks for you",
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks",
             "title": "This week's picks"
           }
@@ -58,7 +78,7 @@
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "image": "https://cdn.example.com/stories/fallback.png",
+        "image": "https://cdn.example.com/carousels/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
       },
@@ -66,8 +86,8 @@
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
         "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "body": "Three picks for you",
-        "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/stories/page-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/stories/page-2.png\"},{\"id\":\"p-3\",\"image\":\"https://cdn.example.com/stories/page-3.png\"},{\"id\":\"p-4\",\"image\":\"https://cdn.example.com/stories/page-4.png\"},{\"id\":\"p-5\",\"image\":\"https://cdn.example.com/stories/page-5.png\"},{\"id\":\"p-6\",\"image\":\"https://cdn.example.com/stories/page-6.png\"}]}",
-        "image": "https://cdn.example.com/stories/fallback.png",
+        "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/carousels/card-1.png\"},{\"id\":\"p-2\",\"image\":\"https://cdn.example.com/carousels/card-2.png\"},{\"id\":\"p-3\",\"image\":\"https://cdn.example.com/carousels/card-3.png\"},{\"id\":\"p-4\",\"image\":\"https://cdn.example.com/carousels/card-4.png\"},{\"id\":\"p-5\",\"image\":\"https://cdn.example.com/carousels/card-5.png\"},{\"id\":\"p-6\",\"image\":\"https://cdn.example.com/carousels/card-6.png\"},{\"id\":\"p-7\",\"image\":\"https://cdn.example.com/carousels/card-7.png\"},{\"id\":\"p-8\",\"image\":\"https://cdn.example.com/carousels/card-8.png\"},{\"id\":\"p-9\",\"image\":\"https://cdn.example.com/carousels/card-9.png\"},{\"id\":\"p-10\",\"image\":\"https://cdn.example.com/carousels/card-10.png\"},{\"id\":\"p-11\",\"image\":\"https://cdn.example.com/carousels/card-11.png\"}]}",
+        "image": "https://cdn.example.com/carousels/fallback.png",
         "link": "app://picks",
         "title": "This week's picks"
       }
@@ -75,11 +95,11 @@
     "ios_apns": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 360,
+      "size": 362,
       "request": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -97,7 +117,7 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -115,37 +135,57 @@
       "sdk_input": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "v": 1,
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 },
                 {
                   "id": "p-3",
-                  "image": "https://cdn.example.com/stories/page-3.png"
+                  "image": "https://cdn.example.com/carousels/card-3.png"
                 },
                 {
                   "id": "p-4",
-                  "image": "https://cdn.example.com/stories/page-4.png"
+                  "image": "https://cdn.example.com/carousels/card-4.png"
                 },
                 {
                   "id": "p-5",
-                  "image": "https://cdn.example.com/stories/page-5.png"
+                  "image": "https://cdn.example.com/carousels/card-5.png"
                 },
                 {
                   "id": "p-6",
-                  "image": "https://cdn.example.com/stories/page-6.png"
+                  "image": "https://cdn.example.com/carousels/card-6.png"
+                },
+                {
+                  "id": "p-7",
+                  "image": "https://cdn.example.com/carousels/card-7.png"
+                },
+                {
+                  "id": "p-8",
+                  "image": "https://cdn.example.com/carousels/card-8.png"
+                },
+                {
+                  "id": "p-9",
+                  "image": "https://cdn.example.com/carousels/card-9.png"
+                },
+                {
+                  "id": "p-10",
+                  "image": "https://cdn.example.com/carousels/card-10.png"
+                },
+                {
+                  "id": "p-11",
+                  "image": "https://cdn.example.com/carousels/card-11.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
@@ -164,7 +204,7 @@
     "ios_fcm": {
       "expect": "fallback",
       "fallback_reason": "invalid",
-      "size": 590,
+      "size": 592,
       "request": {
         "message": {
           "apns": {
@@ -174,7 +214,7 @@
             "payload": {
               "CIO": {
                 "push": {
-                  "image": "https://cdn.example.com/stories/fallback.png",
+                  "image": "https://cdn.example.com/carousels/fallback.png",
                   "link": "app://picks"
                 }
               },
@@ -197,7 +237,7 @@
       "device": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
+            "image": "https://cdn.example.com/carousels/fallback.png",
             "link": "app://picks"
           }
         },
@@ -219,37 +259,57 @@
       "sdk_input": {
         "CIO": {
           "push": {
-            "image": "https://cdn.example.com/stories/fallback.png",
-            "link": "app://picks",
             "carousel": {
               "v": 1,
               "cards": [
                 {
                   "id": "p-1",
-                  "image": "https://cdn.example.com/stories/page-1.png"
+                  "image": "https://cdn.example.com/carousels/card-1.png"
                 },
                 {
                   "id": "p-2",
-                  "image": "https://cdn.example.com/stories/page-2.png"
+                  "image": "https://cdn.example.com/carousels/card-2.png"
                 },
                 {
                   "id": "p-3",
-                  "image": "https://cdn.example.com/stories/page-3.png"
+                  "image": "https://cdn.example.com/carousels/card-3.png"
                 },
                 {
                   "id": "p-4",
-                  "image": "https://cdn.example.com/stories/page-4.png"
+                  "image": "https://cdn.example.com/carousels/card-4.png"
                 },
                 {
                   "id": "p-5",
-                  "image": "https://cdn.example.com/stories/page-5.png"
+                  "image": "https://cdn.example.com/carousels/card-5.png"
                 },
                 {
                   "id": "p-6",
-                  "image": "https://cdn.example.com/stories/page-6.png"
+                  "image": "https://cdn.example.com/carousels/card-6.png"
+                },
+                {
+                  "id": "p-7",
+                  "image": "https://cdn.example.com/carousels/card-7.png"
+                },
+                {
+                  "id": "p-8",
+                  "image": "https://cdn.example.com/carousels/card-8.png"
+                },
+                {
+                  "id": "p-9",
+                  "image": "https://cdn.example.com/carousels/card-9.png"
+                },
+                {
+                  "id": "p-10",
+                  "image": "https://cdn.example.com/carousels/card-10.png"
+                },
+                {
+                  "id": "p-11",
+                  "image": "https://cdn.example.com/carousels/card-11.png"
                 }
               ]
-            }
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
           }
         },
         "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",

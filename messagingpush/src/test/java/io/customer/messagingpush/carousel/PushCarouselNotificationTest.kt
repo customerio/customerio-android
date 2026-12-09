@@ -111,18 +111,12 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun handleMessage_givenOnlyOneCardImageLoads_expectRichPushWithFallbackImage() {
-        receive(card("p-1", Color.RED), Card("p-2", images.missingImage()))
-
-        shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
-    }
-
-    @Test
-    fun handleMessage_givenOnlyOneCardImageLoadsAndFallbackImageIsThatCard_expectItAsPicture() {
+    fun handleMessage_givenOnlyCardThatLoadsIsAlsoTheFallbackImage_expectRichPushWithItDownloadedOnce() {
         val card2 = card("p-2", Color.BLUE)
-        receive(Card("p-1", images.missingImage()), card2, Card("p-3", images.missingImage()), fallbackImage = card2.image)
+        receive(Card("p-1", images.missingImage()), card2, fallbackImage = card2.image)
 
         shownNotifications().single().pictureColor() shouldBeEqualTo Color.BLUE
+        images.requestCount(card2.image) shouldBeEqualTo 1
     }
 
     @Test

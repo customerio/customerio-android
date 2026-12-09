@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.KeyManagerFactory
@@ -25,6 +26,7 @@ import org.junit.rules.ExternalResource
 class HttpsImageServer : ExternalResource() {
     private val server = MockWebServer()
     private val responses = ConcurrentHashMap<String, () -> MockResponse>()
+    private val requestedPaths = ConcurrentLinkedQueue<String>()
     private lateinit var previousSocketFactory: SSLSocketFactory
 
     override fun before() {
@@ -37,8 +39,10 @@ class HttpsImageServer : ExternalResource() {
         val tls = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
         server.useHttps(tls.socketFactory, false)
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                responses[request.path]?.invoke() ?: MockResponse().setResponseCode(404)
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                request.path?.let(requestedPaths::add)
+                return responses[request.path]?.invoke() ?: MockResponse().setResponseCode(404)
+            }
         }
         server.start()
         previousSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
@@ -78,6 +82,8 @@ class HttpsImageServer : ExternalResource() {
 
     /** An https URL that answers 404. */
     fun missingImage(): String = server.url("/missing.png").toString()
+
+    fun requestCount(url: String): Int = requestedPaths.count { path -> server.url(path).toString() == url }
 
     private fun png(color: Int): ByteArray {
         val png = ByteArrayOutputStream()

@@ -5,9 +5,12 @@ import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.HTTPClient
+import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
+import com.segment.analytics.kotlin.core.platform.plugins.UserInfoPlugin
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.extensions.updateAnalyticsConfig
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
+import io.customer.datapipelines.testutils.stubs.TestStartupQueue
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
@@ -74,7 +77,22 @@ fun createTestAnalyticsInstance(
     testCoroutineConfiguration: TestCoroutineConfiguration = TestCoroutineConfiguration(testDispatcher)
 ): Analytics {
     val configuration = createAnalyticsConfig(moduleConfig = moduleConfig, application = application)
-    return object : Analytics(configuration, testCoroutineConfiguration) {}
+    return object : Analytics(configuration, testCoroutineConfiguration) {}.apply {
+        useTestStartupQueue()
+    }
+}
+
+/**
+ * Replaces Segment's StartupQueue with [TestStartupQueue], keeping it ahead of
+ * UserInfoPlugin as Segment orders them.
+ */
+private fun Analytics.useTestStartupQueue() {
+    val startupQueue = find(StartupQueue::class) ?: return
+    val userInfoPlugin = find(UserInfoPlugin::class)
+    remove(startupQueue)
+    userInfoPlugin?.let { remove(it) }
+    add(TestStartupQueue())
+    userInfoPlugin?.let { add(it) }
 }
 
 fun Analytics.clearPersistentStorage() {

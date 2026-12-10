@@ -29,6 +29,7 @@ import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -210,6 +211,8 @@ class NotificationInboxCountsTest : IntegrationTest() {
         queuedInbox.addUnopenedCountListener(listener)
         setInbox(createInboxMessage(queueId = "q1", expiry = Date(now + 100), opened = false))
         flush()
+        // Live by the fake clock, so the inbox reads that clock rather than the real time.
+        runBlocking { queuedInbox.getUnopenedCount() } shouldBeEqualTo 1
         now += 200
         // The message has expired; the app adds the listener again, for example on foreground.
         queuedInbox.addUnopenedCountListener(listener)

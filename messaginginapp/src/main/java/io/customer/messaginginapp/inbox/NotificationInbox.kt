@@ -34,8 +34,16 @@ class NotificationInbox internal constructor(
     private val dispatchersProvider: DispatchersProvider,
     private val inAppMessagingManager: InAppMessagingManager,
     // Tests pass a fake clock to expire messages without waiting.
-    private val clock: () -> Date = { Date() }
+    private val clock: () -> Date
 ) {
+    // Kept as its own constructor, not a default argument, so its JVM signature stays as before.
+    internal constructor(
+        logger: Logger,
+        coroutineScope: CoroutineScope,
+        dispatchersProvider: DispatchersProvider,
+        inAppMessagingManager: InAppMessagingManager
+    ) : this(logger, coroutineScope, dispatchersProvider, inAppMessagingManager, { Date() })
+
     private val currentState: InAppMessagingState
         get() = inAppMessagingManager.getCurrentState()
 

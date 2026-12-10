@@ -363,7 +363,7 @@ internal fun processInboxMessages() = middleware<InAppMessagingState> { store, n
                 // (InAppMessageReducer.kt). Filtering here would hide tombstoned ids from the reducer
                 // and cause it to prune tombstones prematurely.
                 val uniqueMessages = action.messages.distinctBy(InboxMessage::queueId)
-                next(InAppMessagingAction.ProcessInboxMessages(uniqueMessages))
+                next(action.copy(messages = uniqueMessages))
             } else {
                 next(action)
             }

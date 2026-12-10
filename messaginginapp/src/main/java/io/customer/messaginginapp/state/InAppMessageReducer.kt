@@ -73,7 +73,9 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             // response (momentary empty, cache miss) carries no "server forgot this id" signal, so
             // keep all tombstones then — otherwise a later poll re-echoing a dismissed id would
             // resurrect it (the very bug the tombstone prevents).
-            val retainedTombstones = if (incomingIds.isEmpty()) {
+            // A replayed (cached) body leaves out messages deleted here, even ones the server still
+            // has, so it can't prune them either.
+            val retainedTombstones = if (incomingIds.isEmpty() || action.fromCache) {
                 state.deletedInboxMessageIds
             } else {
                 state.deletedInboxMessageIds.intersect(incomingIds)
@@ -84,8 +86,12 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             state.copy(
                 inboxMessages = filteredMessages,
                 deletedInboxMessageIds = retainedTombstones,
-                // Don't retry or restore after an empty list
-                failedInboxDeletes = if (incomingIds.isEmpty()) emptyMap() else state.failedInboxDeletes.filterKeys(retainedTombstones::contains)
+                failedInboxDeletes = when {
+                    action.fromCache -> state.failedInboxDeletes
+                    // Don't retry or restore after an empty list
+                    incomingIds.isEmpty() -> emptyMap()
+                    else -> state.failedInboxDeletes.filterKeys(retainedTombstones::contains)
+                }
             )
         }
 

@@ -92,9 +92,9 @@ class QueueInboxDeleteTest : IntegrationTest() {
         super.teardown()
     }
 
-    private fun queueResponse(vararg messages: InboxMessage): Response<QueueMessagesResponse> = mockk(relaxed = true) {
+    private fun queueResponse(vararg messages: InboxMessage, fromCache: Boolean = false): Response<QueueMessagesResponse> = mockk(relaxed = true) {
         every { code() } returns 200
-        every { headers() } returns Headers.headersOf()
+        every { headers() } returns if (fromCache) Headers.headersOf("X-CIO-MOBILE-SDK-Cache", "true") else Headers.headersOf()
         every { isSuccessful() } returns true
         every { body() } returns QueueMessagesResponse(
             inboxMessages = messages.map { InboxMessageResponse(queueId = it.queueId, deliveryId = it.deliveryId, sentAt = Date()) }
@@ -291,6 +291,33 @@ class QueueInboxDeleteTest : IntegrationTest() {
         assertEquals(1, pendingDeletes.size)
         assertEquals(setOf("keep-1"), visibleIds())
         assertTrue(state.failedInboxDeletes.isEmpty())
+    }
+
+    @Test
+    fun retryDelete_givenReplayedCacheLeavesMessageOut_expectDeleteSentAgain() {
+        deleteDoomed()
+        failDelete(0)
+        // The cached body a 304 replays leaves out messages deleted here, even ones the server still has
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(keep, fromCache = true)
+
+        fetchSucceeds()
+
+        assertEquals(2, pendingDeletes.size)
+        assertEquals(setOf("keep-1"), visibleIds())
+    }
+
+    @Test
+    fun retryDelete_givenReplayedCacheIsEmpty_expectDeleteSentAgain() {
+        manager.dispatch(InAppMessagingAction.InboxAction.DeleteMessage(keep))
+        deleteDoomed()
+        failDelete(0)
+        failDelete(1)
+        coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns queueResponse(fromCache = true)
+
+        fetchSucceeds()
+
+        assertEquals(4, pendingDeletes.size)
+        assertTrue(visibleIds().isEmpty())
     }
 
     @Test

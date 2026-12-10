@@ -464,7 +464,7 @@ internal class Queue(
             if (inboxMessagesMapped.size < inboxMessages.size) {
                 logger.debug("Filtered out ${inboxMessages.size - inboxMessagesMapped.size} invalid inbox message(s)")
             }
-            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped))
+            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped, fromCache = fromCache))
             // Visual-inbox messages are read straight from state.inboxMessages on demand;
             // the headless store keeps the last set across a failed poll (serve-stale).
         }

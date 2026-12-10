@@ -125,7 +125,8 @@ class CustomerIO private constructor(
             newKey = newKey
         )
         storageMigration.copyIdentity(previousKey = previousKey, newKey = newKey)
-        storageMigration.moveBatchesToOwnFolder(previousKey = previousKey, newKey = newKey)
+        // Listed before analytics starts, as it can finish its open batch and open the next one
+        val leftoverBatches = storageMigration.moveBatchesToOwnFolder(previousKey = previousKey, newKey = newKey)
         createAnalytics(
             writeKey = newKey,
             context = androidSDKComponent.applicationContext,
@@ -135,8 +136,7 @@ class CustomerIO private constructor(
             )
         ).also { analytics ->
             storageMigration.moveUnfinishedEvents(
-                previousKey = previousKey,
-                newKey = newKey,
+                batches = leftoverBatches,
                 scope = analytics.analyticsScope,
                 dispatcher = analytics.fileIODispatcher,
                 storage = analytics.storage

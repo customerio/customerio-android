@@ -19,6 +19,9 @@ import com.segment.analytics.kotlin.core.utilities.FileEventStream
 internal object CustomerIOStorageProvider : StorageProvider {
     const val EVENTS_DIRECTORY = "customerio-disk-queue"
 
+    // Prefs entry with the key's batch index; its open batch is `<writeKey>-<index>.tmp`
+    fun fileIndexKey(writeKey: String) = "segment.events.file.index.$writeKey"
+
     override fun createStorage(vararg params: Any): Storage {
         val analytics = params[0] as Analytics
         val context = params[1] as Context
@@ -28,7 +31,7 @@ internal object CustomerIOStorageProvider : StorageProvider {
             eventStream = FileEventStream(context.getDir(EVENTS_DIRECTORY, Context.MODE_PRIVATE)),
             store = analytics.store,
             writeKey = writeKey,
-            fileIndexKey = "segment.events.file.index.$writeKey",
+            fileIndexKey = fileIndexKey(writeKey),
             ioDispatcher = analytics.fileIODispatcher
         )
     }

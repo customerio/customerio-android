@@ -22,8 +22,9 @@ import kotlinx.serialization.json.jsonObject
  * When an app switches to a public (`pk_`) key, this also keeps the user's identity and their unsent events.
  *
  * Finished batches need nothing on a key switch: analytics uploads every finished file in the folder,
- * and each one carries the key it was written with. Only unfinished batches of this SDK's earlier keys
- * are moved, since analytics only ever finishes the current key's batch.
+ * and each one carries the key it was written with. Analytics only ever continues the current key's
+ * open batch, so [moveBatchesToOwnFolder] finds the unfinished batches it won't continue and
+ * [moveUnfinishedEvents] adds their events to it.
  */
 internal class AnalyticsStorageMigration(
     private val context: Context,
@@ -103,72 +104,73 @@ internal class AnalyticsStorageMigration(
     }
 
     /**
-     * Moves this SDK's batches, finished or not, from Segment's shared folder to this SDK's own, under
-     * the same names. They are the batches of [newKey], [previousKey] and keys whose saved settings
-     * name the Customer.io destination. Other keys' batches, like those of Segment's own SDK, stay. A
-     * batch whose name is already taken in this SDK's folder stays too, so nothing is overwritten. Must
-     * run before the Analytics instance is created, while none of these batches is open.
+     * Moves this SDK's finished batches from Segment's shared folder to this SDK's own, under the same
+     * names, and returns the unfinished batches analytics won't continue, for [moveUnfinishedEvents].
+     * This SDK's batches in the shared folder are those of [newKey], [previousKey] and keys whose saved
+     * settings name the Customer.io destination. Other keys' batches, like those of Segment's own SDK,
+     * stay. A finished batch whose name is already taken in this SDK's folder stays too, so nothing is
+     * overwritten.
+     *
+     * Analytics only continues [newKey]'s batch at its saved index in this SDK's folder, so every other
+     * unfinished batch of ours, in either folder, is left over. Going back to an SDK version that used
+     * the shared folder leaves some: it shares the batch index, so it can open a batch with the same
+     * name as ours or move the index past ours. [newKey]'s are always returned, earlier keys' only on a
+     * switch to a public key.
+     *
+     * Must run before the Analytics instance is created, while none of these batches is open.
      */
-    fun moveBatchesToOwnFolder(previousKey: String?, newKey: String) {
-        runCatching {
-            val sharedFolder = context.getDir(SHARED_EVENTS_DIRECTORY, Context.MODE_PRIVATE)
-            val batchesByKey = sharedFolder.listFiles().orEmpty()
-                .groupBy { file -> file.name.removeSuffix(TMP_SUFFIX).substringBeforeLast('-') }
-            val ownBatches = batchesByKey
-                .filterKeys { key -> key == newKey || key == previousKey || savedSettingsOwner(key) == SettingsOwner.CUSTOMER_IO }
-                .values.flatten()
-            if (ownBatches.isEmpty()) return
-
-            val ownFolder = context.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
-            ownBatches.forEach { file ->
-                val target = File(ownFolder, file.name)
-                if (target.exists() || !file.renameTo(target)) {
-                    logger.error("Failed to move queued analytics batch ${file.name} to this SDK's folder")
-                }
+    fun moveBatchesToOwnFolder(previousKey: String?, newKey: String): List<File> = runCatching {
+        val sharedFolder = context.getDir(SHARED_EVENTS_DIRECTORY, Context.MODE_PRIVATE)
+        val ownFolder = context.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
+        val (unfinishedShared, finishedShared) = sharedFolder.listFiles().orEmpty()
+            .groupBy(::batchKey)
+            .filterKeys { key -> key == newKey || key == previousKey || savedSettingsOwner(key) == SettingsOwner.CUSTOMER_IO }
+            .values.flatten()
+            .partition { file -> file.name.endsWith(TMP_SUFFIX) }
+        finishedShared.forEach { file ->
+            val target = File(ownFolder, file.name)
+            if (target.exists() || !file.renameTo(target)) {
+                logger.error("Failed to move queued analytics batch ${file.name} to this SDK's folder")
             }
-        }.onFailure { ex ->
-            logger.error("Failed to move queued analytics batches to this SDK's folder: ${ex.message}")
         }
-    }
+
+        val openBatch = "$newKey-${prefs(newKey).getInt(CustomerIOStorageProvider.fileIndexKey(newKey), 0)}$TMP_SUFFIX"
+        val unfinishedOwn = ownFolder.listFiles().orEmpty()
+            .filter { file -> file.name.endsWith(TMP_SUFFIX) && file.name != openBatch }
+        val switchingToPublicKey = shouldMigrate(previousKey, newKey)
+        (unfinishedShared + unfinishedOwn).filter { file -> switchingToPublicKey || batchKey(file) == newKey }
+    }.onFailure { ex ->
+        logger.error("Failed to move queued analytics batches to this SDK's folder: ${ex.message}")
+    }.getOrDefault(emptyList())
 
     /**
-     * Adds the events from the unfinished batches of [previousKey] and other keys known to be this
-     * SDK's to the new key's queue as they are, keeping their messageId, timestamp and userId, then
-     * deletes those batches. Includes batches left by an earlier key change that didn't finish. Other
-     * keys' batches are left alone. Runs on [dispatcher].
+     * Adds the events from [batches] to the current key's queue as they are, keeping their messageId,
+     * timestamp and userId, then deletes those batches. Runs on [dispatcher].
      */
     fun moveUnfinishedEvents(
-        previousKey: String?,
-        newKey: String,
+        batches: List<File>,
         scope: CoroutineScope,
         dispatcher: CoroutineDispatcher,
         storage: Storage
     ) {
-        if (!shouldMigrate(previousKey, newKey)) return
+        if (batches.isEmpty()) return
 
         scope.launch(dispatcher) {
             runCatching {
-                val eventsDirectory = context.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
-                // Analytics only finishes the current key's batch, so any other key's is left over
-                val unfinishedBatches = eventsDirectory.listFiles()
-                    ?.filter { file -> file.name.endsWith(TMP_SUFFIX) }
-                    ?.filter { file ->
-                        val batchKey = file.name.removeSuffix(TMP_SUFFIX).substringBeforeLast('-')
-                        batchKey != newKey &&
-                            (batchKey == previousKey || savedSettingsOwner(batchKey) == SettingsOwner.CUSTOMER_IO)
-                    }
-                    .orEmpty()
-                unfinishedBatches.forEach { file ->
+                batches.forEach { file ->
                     // Unknown formats are kept rather than deleted without moving their events
                     val events = completeEvents(file) ?: return@forEach
                     events.forEach { event -> storage.write(Storage.Constants.Events, event) }
                     file.delete()
                 }
             }.onFailure { ex ->
-                logger.error("Failed to move queued analytics events to new public key: ${ex.message}")
+                logger.error("Failed to move queued analytics events to the current batch: ${ex.message}")
             }
         }
     }
+
+    // Batches are named `<writeKey>-<index>`, with `.tmp` while open
+    private fun batchKey(file: File): String = file.name.removeSuffix(TMP_SUFFIX).substringBeforeLast('-')
 
     // Only when switching to a public key, legacy key changes behave as before
     private fun shouldMigrate(previousKey: String?, newKey: String): Boolean =

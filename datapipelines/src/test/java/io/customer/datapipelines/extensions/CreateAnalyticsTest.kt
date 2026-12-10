@@ -1,8 +1,10 @@
 package io.customer.datapipelines.extensions
 
+import android.content.Context
 import com.segment.analytics.kotlin.android.Analytics as AndroidAnalytics
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Configuration
+import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
@@ -10,6 +12,7 @@ import io.customer.datapipelines.config.ScreenView
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.utils.mockHTTPClient
 import io.customer.sdk.data.model.Region
+import kotlinx.coroutines.runBlocking
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,7 +49,8 @@ class CreateAnalyticsTest : RobolectricTest() {
         val configuration: Configuration,
         val requestFactoryType: Class<*>,
         val dispatcherTypes: List<Class<*>>,
-        val pluginTypes: List<Class<*>>
+        val pluginTypes: List<Class<*>>,
+        val batchFolder: String
     )
 
     private fun Analytics.snapshot(): Built = Built(
@@ -54,8 +58,18 @@ class CreateAnalyticsTest : RobolectricTest() {
         configuration = configuration,
         requestFactoryType = configuration.requestFactory::class.java,
         dispatcherTypes = listOf(analyticsDispatcher, networkIODispatcher, fileIODispatcher).map { it::class.java },
-        pluginTypes = findAll(Plugin::class).map { it::class.java }
+        pluginTypes = findAll(Plugin::class).map { it::class.java },
+        batchFolder = batchFolder()
     )
+
+    // The folder a batch written through the instance's storage lands in, emptied after for the next instance
+    private fun Analytics.batchFolder(): String {
+        runBlocking { storage.write(Storage.Constants.Events, "{}") }
+        val folders = listOf(CustomerIOStorageProvider.EVENTS_DIRECTORY, SEGMENT_EVENTS_DIRECTORY)
+        val written = folders.single { name -> applicationMock.getDir(name, Context.MODE_PRIVATE).list().orEmpty().isNotEmpty() }
+        folders.forEach { name -> applicationMock.getDir(name, Context.MODE_PRIVATE).listFiles()?.forEach { it.delete() } }
+        return written
+    }
 
     // One instance at a time: both use the same write key, so they share Segment's storage
     private fun build(create: () -> Analytics): Built {
@@ -75,7 +89,9 @@ class CreateAnalyticsTest : RobolectricTest() {
 
         actual.type shouldBeEqualTo expected.type
         actual.requestFactoryType shouldBeEqualTo expected.requestFactoryType
-        actual.configuration.storageProvider shouldBeEqualTo CustomerIOStorageProvider
+        // Segment's builder keeps batches in the folder every key in the app shares, this SDK in its own
+        expected.batchFolder shouldBeEqualTo SEGMENT_EVENTS_DIRECTORY
+        actual.batchFolder shouldBeEqualTo CustomerIOStorageProvider.EVENTS_DIRECTORY
         // Segment makes a new request factory per configuration, so it is compared by type above
         actual.configuration.copy(
             requestFactory = expected.configuration.requestFactory,
@@ -83,5 +99,9 @@ class CreateAnalyticsTest : RobolectricTest() {
         ) shouldBeEqualTo expected.configuration
         actual.dispatcherTypes shouldBeEqualTo expected.dispatcherTypes
         actual.pluginTypes shouldBeEqualTo expected.pluginTypes
+    }
+
+    private companion object {
+        const val SEGMENT_EVENTS_DIRECTORY = "segment-disk-queue"
     }
 }

@@ -2,20 +2,23 @@ package io.customer.datapipelines.migration
 
 import android.app.Activity
 import android.content.Context
-import com.segment.analytics.kotlin.android.AndroidStorageImpl
+import com.segment.analytics.kotlin.android.AndroidStorageProvider
 import com.segment.analytics.kotlin.android.plugins.AndroidLifecyclePlugin
-import com.segment.analytics.kotlin.android.utilities.AndroidKVS
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Settings
 import com.segment.analytics.kotlin.core.Storage
+import com.segment.analytics.kotlin.core.StorageProvider
 import com.segment.analytics.kotlin.core.TrackEvent
-import com.segment.analytics.kotlin.core.utilities.FileEventStream
+import com.segment.analytics.kotlin.core.parseFilePaths
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.TestRunPlugin
+import io.customer.datapipelines.testutils.utils.flush
+import io.customer.datapipelines.testutils.utils.storageFor
+import io.customer.datapipelines.testutils.utils.trackEventJson
 import io.customer.datapipelines.testutils.utils.useTestStartupQueue
 import io.customer.sdk.core.util.Logger
 import io.mockk.mockk
@@ -40,7 +43,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import sovran.kotlin.Store
 
 @RunWith(RobolectricTestRunner::class)
 class AnalyticsStorageMigrationTest : RobolectricTest() {
@@ -69,15 +71,17 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     // The folder Segment's AndroidStorageProvider shares between every write key in the app
     private fun sharedEventsDirectory() = applicationMock.getDir("segment-disk-queue", Context.MODE_PRIVATE)
 
-    // Storage as CustomerIOStorageProvider builds it, so the test reads and writes the same names the SDK does at runtime
-    private fun segmentStorage(writeKey: String): Storage = AndroidStorageImpl(
-        propertiesFile = AndroidKVS(applicationMock.getSharedPreferences("analytics-android-$writeKey", Context.MODE_PRIVATE)),
-        eventStream = FileEventStream(eventsDirectory()),
-        store = Store(),
-        writeKey = writeKey,
-        fileIndexKey = "segment.events.file.index.$writeKey",
-        ioDispatcher = Dispatchers.Unconfined
-    )
+    // Storage as the provider builds it at runtime: this SDK's, or Segment's for its own SDK and this SDK's versions before its own folder
+    private fun segmentStorage(writeKey: String, provider: StorageProvider = CustomerIOStorageProvider): Storage =
+        provider.storageFor(writeKey, applicationMock)
+
+    // A launch of an SDK version that writes these events and ends with its batch still open
+    private fun runSdk(provider: StorageProvider, vararg events: String) = runBlocking {
+        segmentStorage(PUBLIC_KEY, provider).apply {
+            events.forEach { name -> write(Storage.Constants.Events, trackEventJson(name)) }
+            close()
+        }
+    }
 
     private fun givenIdentityForKey(writeKey: String) = runBlocking {
         segmentStorage(writeKey).apply {
@@ -117,10 +121,11 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         prefsFile(writeKey).setLastModified(lastUsed)
     }
 
-    private fun moveUnfinishedEvents(previousKey: String, newKey: String, newStorage: Storage) = runBlocking {
+    // As a launch runs them: leftover batches are listed before analytics starts, then their events added to its storage
+    private fun migrateBatches(previousKey: String?, newKey: String, newStorage: Storage) = runBlocking {
+        val leftoverBatches = migration.moveBatchesToOwnFolder(previousKey = previousKey, newKey = newKey)
         migration.moveUnfinishedEvents(
-            previousKey = previousKey,
-            newKey = newKey,
+            batches = leftoverBatches,
             scope = this,
             dispatcher = Dispatchers.Unconfined,
             storage = newStorage
@@ -130,8 +135,16 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     // Finishes the new key's batch and returns what it will upload
     private fun uploadedEvents(storage: Storage): String = runBlocking {
         storage.rollover()
-        storage.read(Storage.Constants.Events).orEmpty().split(", ").filter { it.isNotEmpty() }
-            .joinToString { storage.readAsStream(it)!!.bufferedReader().readText() }
+        parseFilePaths(storage.read(Storage.Constants.Events)).joinToString { storage.readAsStream(it)!!.bufferedReader().readText() }
+    }
+
+    // The next launch of this SDK finds nothing more to upload, and nothing is left in either folder
+    private fun nextLaunchUploadsNothing() {
+        val storage = segmentStorage(PUBLIC_KEY)
+        migrateBatches(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = storage)
+
+        storage.flush().shouldBeEmpty()
+        (eventsDirectory().list()!!.toList() + sharedEventsDirectory().list()!!.toList()).shouldBeEmpty()
     }
 
     // Starts analytics for the key with Segment's own lifecycle plugin and returns the events it tracks on launch
@@ -325,73 +338,100 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     }
 
     @Test
-    fun moveBatchesToOwnFolder_givenCurrentKeysBatches_expectStorageContinuesAndUploadsThem() = runBlocking<Unit> {
-        applicationMock.getSharedPreferences("analytics-android-$PUBLIC_KEY", Context.MODE_PRIVATE).edit()
-            .putInt("segment.events.file.index.$PUBLIC_KEY", 1).commit()
-        sharedEventsFile("$PUBLIC_KEY-0").writeText(FINISHED_BATCH)
-        sharedEventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
-
-        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
+    fun migrateBatches_givenFirstLaunchAfterUpdate_expectEveryEventUploadedOnce() = runBlocking<Unit> {
+        segmentStorage(PUBLIC_KEY, AndroidStorageProvider).apply {
+            write(Storage.Constants.Events, trackEventJson("finished"))
+            rollover()
+            write(Storage.Constants.Events, trackEventJson("open"))
+            close()
+        }
         val storage = segmentStorage(PUBLIC_KEY)
-        storage.write(Storage.Constants.Events, SECOND_EVENT)
+
+        migrateBatches(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = storage)
+        storage.write(Storage.Constants.Events, trackEventJson("after-update"))
 
         sharedEventsDirectory().list()!!.toList().shouldBeEmpty()
-        uploadedEvents(storage).let { uploaded ->
-            uploaded shouldContain FINISHED_BATCH
-            // The open batch is picked up where it was left, so both its events go in one batch
-            uploaded shouldContain "$FIRST_EVENT,$SECOND_EVENT"
+        storage.flush() shouldBeEqualTo listOf("after-update", "finished", "open")
+        nextLaunchUploadsNothing()
+    }
+
+    // A version before this SDK's folder shares the batch index, so after a downgrade it opens a batch with the same name as ours
+    @Test
+    fun migrateBatches_givenDowngradeOpenedBatchWithSameName_expectEveryEventUploadedOnce() = runBlocking<Unit> {
+        runSdk(CustomerIOStorageProvider, "before-downgrade")
+        runSdk(AndroidStorageProvider, "during-downgrade")
+        val storage = segmentStorage(PUBLIC_KEY)
+
+        migrateBatches(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = storage)
+        storage.write(Storage.Constants.Events, trackEventJson("after-upgrade"))
+
+        storage.flush() shouldBeEqualTo listOf("after-upgrade", "before-downgrade", "during-downgrade")
+        nextLaunchUploadsNothing()
+    }
+
+    // Or it finishes its batch, whose upload can fail, and moves the shared index past our open batch
+    @Test
+    fun migrateBatches_givenDowngradeMovedBatchIndexPastOurs_expectEveryEventUploadedOnce() = runBlocking<Unit> {
+        runSdk(CustomerIOStorageProvider, "before-downgrade")
+        segmentStorage(PUBLIC_KEY, AndroidStorageProvider).apply {
+            write(Storage.Constants.Events, trackEventJson("during-downgrade"))
+            rollover()
+            write(Storage.Constants.Events, trackEventJson("during-downgrade-open"))
+            close()
         }
+        val storage = segmentStorage(PUBLIC_KEY)
+
+        migrateBatches(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = storage)
+        storage.write(Storage.Constants.Events, trackEventJson("after-upgrade"))
+
+        storage.flush() shouldBeEqualTo listOf("after-upgrade", "before-downgrade", "during-downgrade", "during-downgrade-open")
+        nextLaunchUploadsNothing()
     }
 
     @Test
-    fun moveBatchesToOwnFolder_givenEarlierKeysBatches_expectMovedAsWritten() {
+    fun migrateBatches_givenEarlierKeysBatchesInSharedFolder_expectFinishedMovedAsWrittenAndUnfinishedAdded() {
         givenStorageForKey(OTHER_LEGACY_KEY, destinations = listOf(CUSTOMER_IO_DESTINATION), lastUsed = 1_000_000L)
         sharedEventsFile("$LEGACY_KEY-0").writeText(FINISHED_BATCH)
         sharedEventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
         sharedEventsFile("$OTHER_LEGACY_KEY-4.tmp").writeText("""{"batch":[$SECOND_EVENT""")
+        val newStorage = segmentStorage(PUBLIC_KEY)
 
-        migration.moveBatchesToOwnFolder(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY)
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
 
         sharedEventsDirectory().list()!!.toList().shouldBeEmpty()
         eventsFile("$LEGACY_KEY-0").readText() shouldBeEqualTo FINISHED_BATCH
-        eventsFile("$LEGACY_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$FIRST_EVENT"""
-        eventsFile("$OTHER_LEGACY_KEY-4.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
+        uploadedEvents(newStorage).let { uploaded ->
+            uploaded shouldContain FIRST_EVENT
+            uploaded shouldContain SECOND_EVENT
+        }
     }
 
     // Apps can also run Segment's own SDK, which keeps its batches in the shared folder
     @Test
-    fun moveBatchesToOwnFolder_givenOtherSdksBatches_expectLeftInSharedFolder() {
+    fun migrateBatches_givenOtherSdksBatches_expectLeftInSharedFolder() {
         givenStorageForKey(SEGMENT_KEY, destinations = listOf(SEGMENT_DESTINATION), lastUsed = 3_000_000L)
         givenStorageForKey(OTHER_LEGACY_KEY, destinations = null, lastUsed = 2_000_000L)
         sharedEventsFile("$SEGMENT_KEY-2").writeText(FINISHED_BATCH)
         sharedEventsFile("$SEGMENT_KEY-3.tmp").writeText("""{"batch":[$SECOND_EVENT""")
         sharedEventsFile("$OTHER_LEGACY_KEY-5.tmp").writeText("""{"batch":[$SECOND_EVENT""")
-        sharedEventsFile("$PUBLIC_KEY-0.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+        sharedEventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+        val newStorage = segmentStorage(PUBLIC_KEY)
 
-        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
 
         sharedEventsDirectory().list()!!.sorted() shouldBeEqualTo listOf("$SEGMENT_KEY-2", "$SEGMENT_KEY-3.tmp", "$OTHER_LEGACY_KEY-5.tmp").sorted()
         sharedEventsFile("$SEGMENT_KEY-3.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
-        eventsDirectory().list()!!.toList() shouldBeEqualTo listOf("$PUBLIC_KEY-0.tmp")
-    }
-
-    // An SDK version before this folder, run again after a downgrade, writes to the shared folder again
-    @Test
-    fun moveBatchesToOwnFolder_givenNameAlreadyTaken_expectNeitherBatchReplaced() {
-        eventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
-        sharedEventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$SECOND_EVENT""")
-
-        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
-
-        eventsFile("$PUBLIC_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$FIRST_EVENT"""
-        sharedEventsFile("$PUBLIC_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
+        uploadedEvents(newStorage).let { uploaded ->
+            uploaded shouldContain FIRST_EVENT
+            uploaded shouldNotContain SECOND_EVENT
+        }
     }
 
     @Test
     fun moveUnfinishedEvents_givenFinishedBatches_expectFilesUntouched() {
         eventsFile("$LEGACY_KEY-0").writeText(FINISHED_BATCH)
 
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
 
         eventsDirectory().list()!!.toList() shouldBeEqualTo listOf("$LEGACY_KEY-0")
         eventsFile("$LEGACY_KEY-0").readText() shouldBeEqualTo FINISHED_BATCH
@@ -402,7 +442,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         eventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT,$SECOND_EVENT""")
         val newStorage = segmentStorage(PUBLIC_KEY)
 
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
 
         eventsFile("$LEGACY_KEY-1.tmp").exists().shouldBeFalse()
         uploadedEvents(newStorage).let { uploaded ->
@@ -418,7 +458,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         eventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT,{"messageId":"cut-off","properties":{"no""")
         val newStorage = segmentStorage(PUBLIC_KEY)
 
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
 
         eventsFile("$LEGACY_KEY-1.tmp").exists().shouldBeFalse()
         uploadedEvents(newStorage).let { uploaded ->
@@ -434,7 +474,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         eventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
         val newStorage = segmentStorage(PUBLIC_KEY)
 
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
 
         eventsFile("$OTHER_LEGACY_KEY-4.tmp").exists().shouldBeFalse()
         eventsFile("$LEGACY_KEY-1.tmp").exists().shouldBeFalse()
@@ -445,30 +485,10 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     }
 
     @Test
-    fun moveUnfinishedEvents_givenOtherKeysUnfinishedBatch_expectItUntouched() {
-        givenStorageForKey(SEGMENT_KEY, destinations = listOf(SEGMENT_DESTINATION), lastUsed = 3_000_000L)
-        givenStorageForKey(OTHER_LEGACY_KEY, destinations = null, lastUsed = 2_000_000L)
-        eventsFile("$SEGMENT_KEY-2.tmp").writeText("""{"batch":[$SECOND_EVENT""")
-        eventsFile("$OTHER_LEGACY_KEY-3.tmp").writeText("""{"batch":[$SECOND_EVENT""")
-        eventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
-        val newStorage = segmentStorage(PUBLIC_KEY)
-
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = newStorage)
-
-        eventsFile("$SEGMENT_KEY-2.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
-        eventsFile("$OTHER_LEGACY_KEY-3.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
-        eventsFile("$LEGACY_KEY-1.tmp").exists().shouldBeFalse()
-        uploadedEvents(newStorage).let { uploaded ->
-            uploaded shouldContain FIRST_EVENT
-            uploaded shouldNotContain SECOND_EVENT
-        }
-    }
-
-    @Test
     fun moveUnfinishedEvents_givenUnknownBatchFormat_expectFileKept() {
         eventsFile("$LEGACY_KEY-1.tmp").writeText("not a batch")
 
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
+        migrateBatches(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
 
         eventsFile("$LEGACY_KEY-1.tmp").readText() shouldBeEqualTo "not a batch"
     }
@@ -476,10 +496,13 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     @Test
     fun migrate_givenSameKey_expectNothingChanged() {
         givenIdentityForKey(LEGACY_KEY)
+        // The key's open batch, as its saved index names it
+        applicationMock.getSharedPreferences("analytics-android-$PUBLIC_KEY", Context.MODE_PRIVATE).edit()
+            .putInt("segment.events.file.index.$PUBLIC_KEY", 1).commit()
         eventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
 
         migration.copyIdentity(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY)
-        moveUnfinishedEvents(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
+        migrateBatches(previousKey = PUBLIC_KEY, newKey = PUBLIC_KEY, newStorage = segmentStorage(PUBLIC_KEY))
 
         segmentStorage(PUBLIC_KEY).read(Storage.Constants.AnonymousId).shouldBeNull()
         eventsFile("$PUBLIC_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$FIRST_EVENT"""
@@ -491,7 +514,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         eventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
 
         migration.copyIdentity(previousKey = LEGACY_KEY, newKey = OTHER_LEGACY_KEY)
-        moveUnfinishedEvents(previousKey = LEGACY_KEY, newKey = OTHER_LEGACY_KEY, newStorage = segmentStorage(OTHER_LEGACY_KEY))
+        migrateBatches(previousKey = LEGACY_KEY, newKey = OTHER_LEGACY_KEY, newStorage = segmentStorage(OTHER_LEGACY_KEY))
 
         segmentStorage(OTHER_LEGACY_KEY).read(Storage.Constants.AnonymousId).shouldBeNull()
         eventsFile("$LEGACY_KEY-1.tmp").exists() shouldBeEqualTo true

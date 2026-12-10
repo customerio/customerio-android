@@ -1,19 +1,16 @@
 package io.customer.messagingpush
 
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.media.RingtoneManager
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
-import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOBackgroundPushPayload
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.backgroundPushCallbackFallback
@@ -270,23 +267,6 @@ internal class CustomerIOPushNotificationHandler(
 
         val notification = notificationBuilder.build()
         notificationManager.notify(requestCode, notification)
-    }
-
-    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-    fun createIntentForNotificationClick(
-        context: Context,
-        requestCode: Int,
-        payload: CustomerIOParsedPushPayload
-    ): PendingIntent {
-        val notifyIntent = Intent(context, NotificationClickReceiverActivity::class.java)
-        notifyIntent.putExtra(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA, payload)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            notifyIntent,
-            flags
-        )
     }
 
     private fun addImage(

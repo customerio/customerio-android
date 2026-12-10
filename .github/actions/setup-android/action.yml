@@ -1,6 +1,15 @@
 name: Setup Android
 description: Setup CI with Android development tools to compile and test Android source code.
 
+inputs:
+  robolectric-cache-id:
+    description: >-
+      Caches the Android runtime jars Robolectric downloads into ~/.m2 at test time, which the Gradle
+      cache doesn't cover. Use one id per set of jars the tests need, since a saved cache can't be
+      updated. Empty skips the cache.
+    required: false
+    default: ''
+
 runs:
   using: "composite"
   steps:
@@ -21,3 +30,18 @@ runs:
 
     - name: Setup Gradle and cache dependencies
       uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+
+    - name: Read Robolectric version
+      id: robolectric
+      if: inputs.robolectric-cache-id != ''
+      shell: bash
+      run: |
+        version=$(grep -oP 'ROBOLECTRIC = "\K[^"]+' buildSrc/src/main/kotlin/io.customer/android/Versions.kt)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Robolectric runtime jars
+      if: inputs.robolectric-cache-id != ''
+      uses: actions/cache@v6
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: robolectric-${{ runner.os }}-${{ steps.robolectric.outputs.version }}-${{ inputs.robolectric-cache-id }}

@@ -15,6 +15,7 @@ import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.assertCalledOnce
 import io.customer.commontest.extensions.random
 import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.logger.PushNotificationLogger
@@ -70,7 +71,7 @@ internal class CustomerIOPushNotificationHandlerTest : IntegrationTest() {
 
     @Test
     fun createIntentForNotificationClick_givenAnyPayload_shouldStartNotificationClickReceiverActivity() {
-        val actualPendingIntent = pushNotificationHandler.createIntentForNotificationClick(
+        val actualPendingIntent = createIntentForNotificationClick(
             contextMock,
             Int.random(1000, 9999),
             pushNotificationPayload

@@ -28,7 +28,6 @@ object Dependencies {
         "org.jetbrains.kotlinx:kotlinx-coroutines-test:${Versions.COROUTINES}"
     const val espressoCore = "androidx.test.espresso:espresso-core:${Versions.ESPRESSO}"
     const val espressoIntents = "androidx.test.espresso:espresso-intents:${Versions.ESPRESSO}"
-    const val dokka = "org.jetbrains.dokka:dokka-gradle-plugin:${Versions.DOKKA}"
     const val firebaseMessaging =
         "com.google.firebase:firebase-messaging:${Versions.FIREBASE_MESSAGING}"
     const val googlePlayServicesBase =
@@ -37,8 +36,6 @@ object Dependencies {
         "com.google.android.gms:play-services-location:${Versions.GOOGLE_PLAY_SERVICES_LOCATION}"
     const val googleServicesPlugin =
         "com.google.gms:google-services:${Versions.GOOGLE_SERVICES_PLUGIN}"
-    const val gradleNexusPublishPlugin =
-        "io.github.gradle-nexus:publish-plugin:${Versions.GRADLE_NEXUS_PUBLISH_PLUGIN}"
 
     // Shared Customer.io publishing convention plugin (customerio/mobile-ci-tools).
     const val androidPublishPlugin =

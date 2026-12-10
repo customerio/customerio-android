@@ -1,10 +1,8 @@
 package io.customer.geofence.polygon
 
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.Test
 
@@ -191,24 +189,10 @@ class PolygonShapeAdversarialIntegrationTest {
     }
 
     private companion object {
-        const val EARTH_RADIUS_METERS = 6_371_000.0
-
         fun geometry(vararg vertices: PolygonCoordinate): PolygonGeometry =
             PolygonGeometry.from(vertices.toList())
 
         fun point(latitude: Double, longitude: Double) =
             PolygonCoordinate(latitude = latitude, longitude = longitude)
-
-        fun distanceMeters(first: PolygonCoordinate, second: PolygonCoordinate): Double {
-            val firstLatitude = Math.toRadians(first.latitude)
-            val secondLatitude = Math.toRadians(second.latitude)
-            val latitudeDelta = secondLatitude - firstLatitude
-            val longitudeDelta = Math.toRadians(second.longitude - first.longitude)
-            val haversine = sin(latitudeDelta / 2.0) * sin(latitudeDelta / 2.0) +
-                cos(firstLatitude) * cos(secondLatitude) *
-                sin(longitudeDelta / 2.0) * sin(longitudeDelta / 2.0)
-            val centralAngle = 2.0 * atan2(sqrt(haversine), sqrt(1.0 - haversine))
-            return EARTH_RADIUS_METERS * centralAngle
-        }
     }
 }

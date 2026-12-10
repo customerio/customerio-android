@@ -1,12 +1,10 @@
 package io.customer.messaginginapp.testutils.extension
 
-import io.customer.commontest.extensions.random
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageFactory
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageResponse
 import io.customer.messaginginapp.type.InAppMessage
-import io.customer.messaginginapp.type.getMessage
 import io.customer.messaginginapp.ui.controller.InAppMessageViewController
 import java.util.Date
 import java.util.UUID
@@ -15,8 +13,6 @@ import java.util.UUID
 internal fun dateNow(): Date = Date()
 internal fun dateHoursAgo(hours: Int): Date = Date(Date().time - hours * 3600_000L)
 internal fun dateDaysAgo(days: Int): Date = Date(Date().time - days * 86400_000L)
-
-fun getNewRandomMessage(): Message = InAppMessage(String.random, String.random, String.random).getMessage()
 
 fun mapToInAppMessage(message: Message): InAppMessage = InAppMessage.getFromGistMessage(gistMessage = message)
 

@@ -93,6 +93,14 @@ internal class Queue(
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
 
+    // Opened-status requests in flight per message; confirmed starts as the override before the first one.
+    private class OpenedStatusRequests(var confirmed: Boolean?) {
+        var latestGeneration = 0
+        var latestOpened: Boolean? = null
+        var pending = 0
+    }
+    private val openedStatusRequests = mutableMapOf<String, OpenedStatusRequests>()
+
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
         get() = SDKComponent.inboxRepository
@@ -434,10 +442,9 @@ internal class Queue(
 
     override fun logOpenedStatus(message: InboxMessage, opened: Boolean) {
         // Cached before the request so a 304 replayed while it is in flight keeps the change
-        val previousOpenedStatus = inAppPreferenceStore.getInboxMessageOpenedStatus(message.queueId)
-        inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, opened)
+        val generation = updateOpenedStatusRequests(message) { startOpenedStatusRequest(message.queueId, opened) }
         scope.launch {
-            try {
+            val succeeded = try {
                 logger.debug("Updating inbox message ${message.toLogString()} opened status to: $opened")
                 // Log updated opened status to server
                 gistQueueService.logInboxMessageOpened(
@@ -445,16 +452,44 @@ internal class Queue(
                     sessionId = state.sessionId,
                     body = mapOf("opened" to opened)
                 )
-                // Cached again in case a 200 fetched meanwhile cleared it
-                inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, opened)
+                true
             } catch (e: Exception) {
                 logger.error("Failed to update inbox message ${message.toLogString()} opened status: ${e.message}")
-                if (previousOpenedStatus == null) {
-                    inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
-                } else {
-                    inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, previousOpenedStatus)
-                }
+                false
             }
+            generation?.let { updateOpenedStatusRequests(message) { finishOpenedStatusRequest(message.queueId, it, opened, succeeded) } }
+        }
+    }
+
+    // Never throws: the preference store's DI getter does after SDK teardown.
+    private fun <T> updateOpenedStatusRequests(message: InboxMessage, update: () -> T): T? = try {
+        synchronized(openedStatusRequests, update)
+    } catch (e: Exception) {
+        logger.error("Failed to cache inbox message ${message.toLogString()} opened status: ${e.message}")
+        null
+    }
+
+    private fun startOpenedStatusRequest(queueId: String, opened: Boolean): Int {
+        val requests = openedStatusRequests[queueId] ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
+        inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, opened)
+        openedStatusRequests[queueId] = requests
+        requests.pending += 1
+        requests.latestOpened = opened
+        return ++requests.latestGeneration
+    }
+
+    // The newest request's value stands unless it failed, then the last confirmed one does
+    private fun finishOpenedStatusRequest(queueId: String, generation: Int, opened: Boolean, succeeded: Boolean) {
+        val requests = openedStatusRequests[queueId] ?: return
+        if (succeeded) requests.confirmed = opened
+        if (!succeeded && generation == requests.latestGeneration) requests.latestOpened = null
+        requests.pending -= 1
+        if (requests.pending == 0) openedStatusRequests.remove(queueId)
+        val status = requests.latestOpened ?: requests.confirmed
+        if (status == null) {
+            inAppPreferenceStore.clearInboxMessageOpenedStatus(queueId)
+        } else {
+            inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, status)
         }
     }
 

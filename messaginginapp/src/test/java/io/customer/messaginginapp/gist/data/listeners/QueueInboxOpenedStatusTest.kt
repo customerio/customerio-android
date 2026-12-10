@@ -103,6 +103,24 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         flushCoroutines(scopeProviderStub.inAppLifecycleScope)
     }
 
+    // Each opened-status request waits on its own deferred, answered in dispatch order by the caller.
+    private fun holdOpenedStatusRequests(count: Int): List<CompletableDeferred<Unit>> {
+        val requests = List(count) { CompletableDeferred<Unit>() }
+        val pending = ArrayDeque(requests)
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } coAnswers { pending.removeFirst().await() }
+        return requests
+    }
+
+    private fun CompletableDeferred<Unit>.answer(succeeded: Boolean) {
+        if (succeeded) complete(Unit) else completeExceptionally(IOException("offline"))
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+    }
+
+    private fun assertNotModifiedPollShows(opened: Boolean) {
+        fetch(fromCache = true)
+        assertEquals(opened, currentMessage().opened)
+    }
+
     @Test
     fun markMessageOpened_givenNotModifiedPollWhileRequestInFlight_expectMessageStaysOpened() {
         val openRequest = CompletableDeferred<Unit>()
@@ -149,5 +167,68 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         fetch(fromCache = true)
 
         assertEquals(true, currentMessage().opened)
+    }
+
+    @Test
+    fun markMessageUnopened_givenOpenAndUnopenBothFailInOrder_expectNotModifiedPollShowsServerStatus() {
+        val (open, unopen) = holdOpenedStatusRequests(2)
+        setOpened(true)
+        setOpened(false)
+
+        open.answer(succeeded = false)
+        unopen.answer(succeeded = false)
+
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenOpenSucceedsWhileUnopenInFlight_expectUnopenedThroughout() {
+        val (open, unopen) = holdOpenedStatusRequests(2)
+        setOpened(true)
+        setOpened(false)
+
+        open.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = false)
+        unopen.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenOpenSucceedsAndUnopenFails_expectOpenedOnceSettled() {
+        val (open, unopen) = holdOpenedStatusRequests(2)
+        setOpened(true)
+        setOpened(false)
+
+        open.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = false)
+        unopen.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = true)
+    }
+
+    @Test
+    fun markMessageUnopened_givenOpenFailsAndUnopenSucceeds_expectUnopened() {
+        val (open, unopen) = holdOpenedStatusRequests(2)
+        setOpened(true)
+        setOpened(false)
+
+        open.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = false)
+        unopen.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageOpened_givenEarlierRequestFailsWhileReopenInFlight_expectOpenedThroughout() {
+        val (open, unopen, reopen) = holdOpenedStatusRequests(3)
+        setOpened(true)
+        setOpened(false)
+        setOpened(true)
+
+        open.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = true)
+        unopen.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
     }
 }

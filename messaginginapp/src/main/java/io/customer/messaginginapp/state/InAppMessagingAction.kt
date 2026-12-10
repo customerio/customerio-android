@@ -35,7 +35,10 @@ internal sealed class InAppMessagingAction {
      * It carries no messages, so a caller outside the store lock never writes back a queue it read earlier.
      */
     object ReprocessMessageQueue : InAppMessagingAction()
-    data class ProcessInboxMessages(val messages: List<InboxMessage>) : InAppMessagingAction()
+    data class ProcessInboxMessages(val messages: List<InboxMessage>, val fromCache: Boolean = false) : InAppMessagingAction()
+    data class RestoreInboxMessage(val message: InboxMessage) : InAppMessagingAction()
+    data class RecordFailedInboxDelete(val failedDelete: FailedInboxDelete) : InAppMessagingAction()
+    object RetryFailedInboxDeletes : InAppMessagingAction()
     data class DisplayMessage(val message: Message) : InAppMessagingAction()
     data class DismissMessage(val message: Message, val shouldLog: Boolean = true, val viaCloseAction: Boolean = true) : InAppMessagingAction()
     data class ReportError(val message: String) : InAppMessagingAction()

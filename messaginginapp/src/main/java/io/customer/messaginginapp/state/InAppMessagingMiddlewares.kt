@@ -363,10 +363,17 @@ internal fun processInboxMessages() = middleware<InAppMessagingState> { store, n
                 // (InAppMessageReducer.kt). Filtering here would hide tombstoned ids from the reducer
                 // and cause it to prune tombstones prematurely.
                 val uniqueMessages = action.messages.distinctBy(InboxMessage::queueId)
-                next(InAppMessagingAction.ProcessInboxMessages(uniqueMessages))
+                next(action.copy(messages = uniqueMessages))
             } else {
                 next(action)
             }
+        }
+
+        is InAppMessagingAction.RetryFailedInboxDeletes -> {
+            // Taken under the store lock, so a retry still in flight is never sent twice
+            val failedDeletes = store.state.failedInboxDeletes.values.filterNot(FailedInboxDelete::inFlight)
+            next(action)
+            failedDeletes.forEach(SDKComponent.gistQueue::retryDelete)
         }
 
         is InAppMessagingAction.InboxAction -> {

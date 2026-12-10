@@ -127,6 +127,10 @@ class QueueResponseCacheTest : IntegrationTest() {
     /** Routes the SDK's own calls (the view and delete middlewares) to [queue]. */
     private fun sdkUsesQueue() = SDKComponent.overrideDependency<GistQueue>(queue)
 
+    private fun failingDeletes(): GistQueueService = mockk<GistQueueService>(relaxed = true).also {
+        coEvery { it.logUserMessageView(any(), any()) } throws IOException("offline")
+    }
+
     private fun message(json: String): Message = Gson().fromJson(json, Message::class.java)
 
     private fun inboxMessageWithId(queueId: String) = InboxMessage(
@@ -491,6 +495,38 @@ class QueueResponseCacheTest : IntegrationTest() {
 
         val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
         assert(replayed == listOf("inbox-b")) { "expected the deleted message to stay out, got $replayed" }
+    }
+
+    // A delete the server hasn't accepted can still be retried or undone, so snapshots keep the message.
+    @Test
+    fun notModified_givenInboxDeleteFailedThenSseSnapshotAndRestart_expectMessageServed() {
+        identify("user-a")
+        intercept(currentSessionQueueUrl(), 200, responseBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"), inboxMessage("inbox-b"))))
+        queue = Queue(queueServiceOverride = failingDeletes())
+        sdkUsesQueue()
+        dispatch(InAppMessagingAction.ProcessInboxMessages(listOf(inboxMessageWithId("inbox-a"), inboxMessageWithId("inbox-b"))))
+
+        dispatch(InAppMessagingAction.InboxAction.DeleteMessage(inboxMessageWithId("inbox-a")))
+        deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("inbox-a")},${inboxMessage("inbox-b")}]"))
+
+        val replayed = replayAfterRestart().inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-a", "inbox-b")) { "expected the message whose delete failed kept, got $replayed" }
+    }
+
+    @Test
+    fun notModified_givenInboxDeleteFailedThenOlderResponse_expectMessageServed() {
+        identify("user-a")
+        val olderBody = cachedBody(inboxMessages = listOf(inboxMessage("inbox-a"), inboxMessage("inbox-b")))
+        intercept(currentSessionQueueUrl(), 200, responseBody = olderBody)
+        queue = Queue(queueServiceOverride = failingDeletes())
+        sdkUsesQueue()
+        dispatch(InAppMessagingAction.ProcessInboxMessages(listOf(inboxMessageWithId("inbox-a"), inboxMessageWithId("inbox-b"))))
+
+        dispatch(InAppMessagingAction.InboxAction.DeleteMessage(inboxMessageWithId("inbox-a")))
+        intercept(currentSessionQueueUrl(), 200, responseBody = olderBody)
+
+        val replayed = parse(intercept(currentSessionQueueUrl(), 304)).inboxMessages.map { it.queueId }
+        assert(replayed == listOf("inbox-a", "inbox-b")) { "expected the message whose delete failed kept, got $replayed" }
     }
 
     @Test

@@ -29,6 +29,8 @@ internal data class InAppMessagingState(
     // queue), which would otherwise resurrect it. We filter incoming messages against this set, and
     // prune a tombstone once the server list no longer contains it (server has caught up).
     val deletedInboxMessageIds: Set<String> = emptySet(),
+    // Rejected deletes, retried after the next successful queue fetch
+    val failedInboxDeletes: Map<String, FailedInboxDelete> = emptyMap(),
     val shownMessageQueueIds: Set<String> = emptySet(),
     val sseEnabled: Boolean = false,
     // Visual inbox enablement gate, driven by the X-CIO-Inbox-Enabled response header.
@@ -71,6 +73,7 @@ internal data class InAppMessagingState(
         append("sseMessageRevision=$sseMessageRevision,\n")
         append("inboxMessages=${inboxMessages.map(InboxMessage::deliveryId)},\n")
         append("deletedInboxMessageIds=$deletedInboxMessageIds,\n")
+        append("failedInboxDeletes=${failedInboxDeletes.keys},\n")
         append("shownMessageQueueIds=$shownMessageQueueIds,\n")
         append("sseEnabled=$sseEnabled,\n")
         append("isInboxEnabled=$isInboxEnabled)")
@@ -93,10 +96,17 @@ internal data class InAppMessagingState(
             if (sseMessageRevision != other.sseMessageRevision) put("sseMessageRevision", sseMessageRevision to other.sseMessageRevision)
             if (inboxMessages != other.inboxMessages) put("inboxMessages", inboxMessages to other.inboxMessages)
             if (deletedInboxMessageIds != other.deletedInboxMessageIds) put("deletedInboxMessageIds", deletedInboxMessageIds to other.deletedInboxMessageIds)
+            if (failedInboxDeletes != other.failedInboxDeletes) put("failedInboxDeletes", failedInboxDeletes.keys to other.failedInboxDeletes.keys)
             if (shownMessageQueueIds != other.shownMessageQueueIds) put("shownMessageQueueIds", shownMessageQueueIds to other.shownMessageQueueIds)
             if (sseEnabled != other.sseEnabled) put("sseEnabled", sseEnabled to other.sseEnabled)
             if (isInboxEnabled != other.isInboxEnabled) put("isInboxEnabled", isInboxEnabled to other.isInboxEnabled)
         }
+    }
+}
+
+internal data class FailedInboxDelete(val message: InboxMessage, val retries: Int = 0, val inFlight: Boolean = false) {
+    companion object {
+        const val MAX_RETRIES = 3
     }
 }
 

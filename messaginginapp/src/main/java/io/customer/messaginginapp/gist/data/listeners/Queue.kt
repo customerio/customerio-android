@@ -1,6 +1,10 @@
 package io.customer.messaginginapp.gist.data.listeners
 
 import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import io.customer.messaginginapp.di.anonymousMessageManager
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppPreferenceStore
@@ -14,6 +18,7 @@ import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageFactory
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
 import io.customer.messaginginapp.gist.data.model.response.toLogString
+import io.customer.messaginginapp.state.FailedInboxDelete
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.store.InAppPreferenceStore
@@ -25,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
@@ -57,9 +63,14 @@ internal interface GistQueue {
      * other caller simply shares the in-flight request (see [QueueFetchCoordinator]).
      */
     fun fetchUserMessages(mustBeFresh: Boolean = false)
+
     fun logView(message: Message)
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
+    fun retryDelete(failedDelete: FailedInboxDelete)
+
+    /** Replaces [list] in [streamKey]'s cached queue body with an SSE snapshot, keeping cached broadcasts. */
+    fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey)
 
     /**
      * The shared gist OkHttp client (HTTP cache + 304/network-response interceptor +
@@ -88,10 +99,17 @@ internal class Queue(
     private val anonymousMessageManager: AnonymousMessageManager
         get() = SDKComponent.anonymousMessageManager
     private val queueFetches = QueueFetchCoordinator()
+    private val gson = Gson()
 
     // The cached queue body and its owner are read and written as a pair, so two overlapping responses
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
+
+    // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
+    private val sseListRevisions = LongArray(QueueMessageList.values().size)
+
+    // Inbox deletes the server accepted; cached snapshots leave out only these. Guarded by queueCacheLock.
+    private val confirmedInboxDeletes = mutableSetOf<String>()
 
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
@@ -119,12 +137,13 @@ internal class Queue(
                 val originalRequest = chain.request()
                 // One state read, so the user token sent and the cache owner recorded always agree.
                 val requestState = state
+                val sseRevisions = synchronized(queueCacheLock) { sseListRevisions.copyOf() }
                 val networkRequest = originalRequest.newBuilder()
                 NetworkUtilities.addCommonHeaders(networkRequest, requestState)
                 networkRequest.header("Cache-Control", "no-cache")
                 val finalRequest = networkRequest.build()
 
-                interceptResponse(chain.proceed(finalRequest), originalRequest, requestState)
+                interceptResponse(chain.proceed(finalRequest), originalRequest, requestState, sseRevisions)
             }
             .build()
     }
@@ -141,10 +160,11 @@ internal class Queue(
     private fun interceptResponse(
         response: okhttp3.Response,
         originalRequest: okhttp3.Request,
-        requestState: InAppMessagingState
+        requestState: InAppMessagingState,
+        sseRevisions: LongArray
     ): okhttp3.Response {
         return when (response.code) {
-            200 -> interceptSuccessfulResponse(response, originalRequest, requestState, requirePreferenceStore(response))
+            200 -> interceptSuccessfulResponse(response, originalRequest, requestState, sseRevisions, requirePreferenceStore(response))
             304 -> interceptNotModifiedResponse(response, originalRequest, requestState, requirePreferenceStore(response))
             else -> response
         }
@@ -163,6 +183,7 @@ internal class Queue(
         response: okhttp3.Response,
         originalRequest: okhttp3.Request,
         requestState: InAppMessagingState,
+        sseRevisions: LongArray,
         preferenceStore: InAppPreferenceStore
     ): okhttp3.Response {
         response.body?.let { responseBody ->
@@ -175,9 +196,14 @@ internal class Queue(
                 // A response for an identity that is no longer current is discarded by fetchUserMessages,
                 // so it must not become the body the current identity's 304s replay either.
                 if (requestKey == QueueFetchKey.from(state)) {
+                    val owner = requestKey?.cacheOwner.orEmpty()
+                    val cacheUrl = queueCacheUrl()
                     synchronized(queueCacheLock) {
-                        preferenceStore.saveNetworkResponse(url, responseBodyString)
-                        preferenceStore.saveNetworkResponse(cacheOwnerKey(url), requestKey?.cacheOwner.orEmpty())
+                        val removed = QueueMessageList.values().associateWith(::removedIds)
+                        val newerLists = QueueMessageList.values().filter { sseListRevisions[it.ordinal] != sseRevisions[it.ordinal] }
+                        val body = withoutRemoved(keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner)), removed)
+                        preferenceStore.saveNetworkResponse(cacheUrl, body)
+                        preferenceStore.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
                     }
                 }
             }
@@ -204,9 +230,10 @@ internal class Queue(
             preferenceStore.getNetworkResponse(url)
         } else {
             val requestOwner = QueueFetchKey.from(requestState)?.cacheOwner
+            val cacheUrl = queueCacheUrl()
             synchronized(queueCacheLock) {
-                preferenceStore.getNetworkResponse(url)
-                    ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(url)) == requestOwner }
+                preferenceStore.getNetworkResponse(cacheUrl)
+                    ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) == requestOwner }
             }
         }
         return cachedResponse?.let {
@@ -216,6 +243,108 @@ internal class Queue(
                 .header(HEADER_FROM_CACHE, "true")
                 .build()
         } ?: response
+    }
+
+    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
+        updateCachedList(list, streamKey, fromSse = true) { cached ->
+            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removedIds(list))?.also { messages ->
+                if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
+            }
+        }
+    }
+
+    // Views and deletes send no new body, so the cached one drops the message itself.
+    private fun removeFromCachedList(list: QueueMessageList, queueId: String) {
+        val key = QueueFetchKey.from(state) ?: return
+        updateCachedList(list, key) { cached ->
+            cached?.apply { removeAll { queueIdOf(it) == queueId } }
+        }
+    }
+
+    // Writes [update]'s result over [list] (null keeps it) in [key]'s body, while [key] is current.
+    private fun updateCachedList(list: QueueMessageList, key: QueueFetchKey, fromSse: Boolean = false, update: (cached: JsonArray?) -> JsonArray?) {
+        val owner = key.cacheOwner
+        val cacheUrl = queueCacheUrl()
+        try {
+            val store = inAppPreferenceStore
+            synchronized(queueCacheLock) {
+                if (QueueFetchKey.from(state) != key) return
+                // Gist's 304 doesn't depend on what this device cached, so SSE starts a body for its owner.
+                val body = cachedBody(store, cacheUrl, owner) ?: if (fromSse) emptyBody() else return
+                body.add(list.responseKey, update(body.cachedList(list)) ?: return)
+                store.saveNetworkResponse(cacheUrl, body.toString())
+                store.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
+                if (fromSse) sseListRevisions[list.ordinal]++
+            }
+        } catch (e: Exception) {
+            logger.debug("Could not update ${list.responseKey} in the cached queue: ${e.message}")
+        }
+    }
+
+    // Callers hold queueCacheLock.
+    private fun cachedBody(store: InAppPreferenceStore, cacheUrl: String, owner: String): JsonObject? =
+        store.getNetworkResponse(cacheUrl)
+            ?.takeIf { store.getNetworkResponse(cacheOwnerKey(cacheUrl)) == owner }
+            ?.let { gson.fromJson(it, JsonObject::class.java) }
+
+    private fun emptyBody(): JsonObject = JsonObject().apply { QueueMessageList.values().forEach { add(it.responseKey, JsonArray()) } }
+
+    private fun JsonObject.cachedList(list: QueueMessageList): JsonArray? =
+        get(list.responseKey)?.takeIf { it.isJsonArray }?.asJsonArray
+
+    // Keeps the cached copy of each of [lists], which SSE rewrote after the response was requested.
+    private fun keepCachedLists(responseBody: String, lists: List<QueueMessageList>, cached: JsonObject?): String {
+        if (lists.isEmpty() || cached == null) return responseBody
+        return try {
+            val body = gson.fromJson(responseBody, JsonObject::class.java)
+            lists.forEach { list ->
+                val kept = cached.cachedList(list) ?: return@forEach
+                // Only a 200 carries broadcasts, so this one's replace the cached ones.
+                if (list == QueueMessageList.IN_APP) {
+                    kept.removeAll(::isBroadcast)
+                    addCachedBroadcasts(kept, body.cachedList(list))
+                }
+                body.add(list.responseKey, kept)
+            }
+            body.toString()
+        } catch (e: Exception) {
+            responseBody
+        }
+    }
+
+    // Messages deleted or viewed in this process stay out of later snapshots, as they do in memory.
+    private fun withoutRemoved(body: String, removed: Map<QueueMessageList, Set<String>>): String {
+        if (removed.values.all { it.isEmpty() }) return body
+        return try {
+            gson.fromJson(body, JsonObject::class.java).apply { removed.forEach { (list, ids) -> cachedList(list)?.withoutRemoved(list, ids) } }.toString()
+        } catch (e: Exception) {
+            body
+        }
+    }
+
+    private fun JsonArray.withoutRemoved(list: QueueMessageList, removed: Set<String>): JsonArray = apply {
+        if (removed.isNotEmpty()) removeAll { queueIdOf(it) in removed && (list == QueueMessageList.INBOX || !isBroadcast(it)) }
+    }
+
+    // Callers hold queueCacheLock. A delete the server hasn't accepted can still be retried or undone,
+    // so its message stays in the body a 304 replays.
+    private fun removedIds(list: QueueMessageList): Set<String> {
+        if (list != QueueMessageList.INBOX) return state.shownMessageQueueIds
+        confirmedInboxDeletes.retainAll(state.deletedInboxMessageIds)
+        return confirmedInboxDeletes.toSet()
+    }
+
+    private fun queueIdOf(entry: JsonElement): String? =
+        (entry as? JsonObject)?.get("queueId")?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun isBroadcast(entry: JsonElement): Boolean = gson.fromJson(entry, Message::class.java)?.isMessageAnonymous() == true
+
+    private fun addCachedBroadcasts(messages: JsonArray, cached: JsonArray?) {
+        if (cached == null) return
+        val queueIds = messages.mapNotNull { gson.fromJson(it, Message::class.java)?.queueId }.toSet()
+        cached
+            .filter { entry -> gson.fromJson(entry, Message::class.java)?.let { it.isMessageAnonymous() && it.queueId !in queueIds } == true }
+            .forEach(messages::add)
     }
 
     override fun fetchUserMessages(mustBeFresh: Boolean) {
@@ -250,6 +379,9 @@ internal class Queue(
                     )
 
                     else -> handleFailedFetch(code)
+                }
+                if ((code == 304 || latestMessagesResponse.isSuccessful) && state.failedInboxDeletes.values.any { !it.inFlight }) {
+                    inAppMessagingManager.dispatch(InAppMessagingAction.RetryFailedInboxDeletes)
                 }
 
                 updatePollingInterval(latestMessagesResponse.headers())
@@ -296,11 +428,13 @@ internal class Queue(
             // Process in-app messages first
             val inAppMessages = response.inAppMessages
             logger.debug("Found ${inAppMessages.count()} in-app messages for user")
+            // A replay without broadcasts keeps the store (it may hold another user's) and shows none
+            val replayWithoutBroadcasts = fromCache && inAppMessages.none { it.isMessageAnonymous() }
             // Store anonymous messages locally for frequency management
-            anonymousMessageManager.updateAnonymousMessagesLocalStore(inAppMessages)
+            if (!replayWithoutBroadcasts) anonymousMessageManager.updateAnonymousMessagesLocalStore(inAppMessages)
 
             // Get eligible anonymous messages from local storage (respects frequency/dismissal rules)
-            val eligibleAnonymousMessages = anonymousMessageManager.getEligibleAnonymousMessages()
+            val eligibleAnonymousMessages = if (replayWithoutBroadcasts) emptyList() else anonymousMessageManager.getEligibleAnonymousMessages()
 
             // Filter out anonymous messages from server response (we use local ones instead)
             val regularMessages = inAppMessages.filter { !it.isMessageAnonymous() }
@@ -337,7 +471,7 @@ internal class Queue(
             if (inboxMessagesMapped.size < inboxMessages.size) {
                 logger.debug("Filtered out ${inboxMessages.size - inboxMessagesMapped.size} invalid inbox message(s)")
             }
-            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped))
+            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped, fromCache = fromCache))
             // Visual-inbox messages are read straight from state.inboxMessages on demand;
             // the headless store keeps the last set across a failed poll (serve-stale).
         }
@@ -423,6 +557,8 @@ internal class Queue(
                 logger.debug("Logging view for message: $message")
                 if (message.queueId != null) {
                     gistQueueService.logUserMessageView(message.queueId, sessionId = state.sessionId)
+                    // The server keeps a broadcast after its view; the SDK tracks its frequency from the replay.
+                    if (!message.isMessageAnonymous()) removeFromCachedList(QueueMessageList.IN_APP, message.queueId)
                 } else {
                     gistQueueService.logMessageView(message.messageId, sessionId = state.sessionId)
                 }
@@ -450,7 +586,20 @@ internal class Queue(
         }
     }
 
-    override fun logDeleted(message: InboxMessage) {
+    override fun logDeleted(message: InboxMessage) = sendDelete(message) {
+        InAppMessagingAction.RecordFailedInboxDelete(FailedInboxDelete(message))
+    }
+
+    override fun retryDelete(failedDelete: FailedInboxDelete) = sendDelete(failedDelete.message) {
+        val retries = failedDelete.retries + 1
+        if (retries < FailedInboxDelete.MAX_RETRIES) {
+            InAppMessagingAction.RecordFailedInboxDelete(failedDelete.copy(retries = retries, inFlight = false))
+        } else {
+            InAppMessagingAction.RestoreInboxMessage(failedDelete.message)
+        }
+    }
+
+    private fun sendDelete(message: InboxMessage, actionOnFailure: () -> InAppMessagingAction) {
         scope.launch {
             try {
                 logger.debug("Deleting inbox message: ${message.toLogString()}")
@@ -459,17 +608,24 @@ internal class Queue(
                     queueId = message.queueId,
                     sessionId = state.sessionId
                 )
-                // Clear any cached opened status for deleted message
-                inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
             } catch (e: Exception) {
                 logger.error("Failed to delete inbox message ${message.toLogString()}: ${e.message}")
+                inAppMessagingManager.dispatch(actionOnFailure())
+                return@launch
             }
+            runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
+                .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
+            synchronized(queueCacheLock) { confirmedInboxDeletes += message.queueId }
+            removeFromCachedList(QueueMessageList.INBOX, message.queueId)
         }
     }
 
     // Only the queue response is per identity; the visual-inbox templates/branding sharing this
     // client are workspace scoped and keep plain URL caching.
     private fun isQueueRequest(request: okhttp3.Request): Boolean = request.url.encodedPath == QUEUE_PATH
+
+    // Keyed without sessionId so the body survives a restart.
+    private fun queueCacheUrl(): String = baseUrl.toHttpUrl().newBuilder().encodedPath(QUEUE_PATH).build().toString()
 
     private fun cacheOwnerKey(url: String): String = "$url$CACHE_OWNER_SUFFIX"
 
@@ -490,4 +646,9 @@ internal class Queue(
         // data-layer InboxRepository.LOG_TAG).
         private const val INBOX_LOG_TAG = "[CIO-Inbox]"
     }
+}
+
+internal enum class QueueMessageList(val responseKey: String) {
+    IN_APP("inAppMessages"),
+    INBOX("inboxMessages")
 }

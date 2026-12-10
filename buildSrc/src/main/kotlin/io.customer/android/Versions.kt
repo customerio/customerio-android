@@ -36,7 +36,11 @@ object Versions {
     internal const val KOTLIN = "2.1.21"
     internal const val LEAK_CANARY = "2.14"
     internal const val MOCKK = "1.13.13"
-    internal const val SEGMENT = "1.24.1!!"
+
+    // Strict because datapipelines calls Segment constructors that change between minor releases
+    // (1.25.0 changed EventPipeline's), so a different Segment version can throw NoSuchMethodError.
+    internal const val SEGMENT = "1.27.0!!"
+
     internal const val REDUX_KOTLIN = "0.6.0"
     internal const val ROBOLECTRIC = "4.16"
     internal const val OKHTTP = "4.12.0"

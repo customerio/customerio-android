@@ -2,7 +2,6 @@ package io.customer.messaginginapp.inbox
 
 import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messaginginapp.gist.data.model.InboxMessage
-import io.customer.messaginginapp.inbox.data.Branding
 import io.customer.messaginginapp.inbox.data.InboxFetchOutcome
 import io.customer.messaginginapp.inbox.data.InboxRepository
 import io.customer.messaginginapp.inbox.data.InboxVisibility
@@ -18,13 +17,12 @@ import kotlinx.coroutines.flow.map
  * mark-opened / mark-deleted / track-clicked rather than duplicating mutation
  * logic — and adds the visual-inbox-specific surface:
  * - [isEnabled]: the server-driven enablement gate (X-CIO-Inbox-Enabled).
- * - [isInboxVisible] / [getVisibility]: the single visibility signal — the inbox shows
+ * - [getVisibility]: the single visibility signal — the inbox shows
  *   ONLY when fully renderable (enabled + templates + branding, each fresh or stale), and
  *   carries the selected messages (cio_inbox-prefix-filtered, expiry-dropped,
  *   priority+sentAt-sorted). A "no data" situation is [InboxVisibility.Hidden], never an error.
  * - [loadTemplatesAndBranding]: fetches (parallel) + caches templates/branding,
  *   returning a terminal [InboxFetchOutcome] (visible-vs-hidden; never an error to UI).
- * - [getTemplatesJson] / [getBranding]: cached accessors.
  *
  * Marked internal API; the overlay module consumes it via the SDK component.
  */
@@ -60,9 +58,6 @@ class VisualInbox internal constructor(
      */
     fun observeContentChanges(): Flow<Unit> = repository.observeContentChanges()
 
-    val isInboxVisible: Boolean
-        get() = repository.isInboxVisible
-
     /**
      * True while a templates/branding fetch cycle is running. The overlay reads this to tell a
      * not-yet-renderable inbox that is still loading apart from one that has settled on Hidden.
@@ -73,10 +68,6 @@ class VisualInbox internal constructor(
     fun getVisibility(): InboxVisibility = repository.computeVisibility()
 
     suspend fun loadTemplatesAndBranding(): InboxFetchOutcome = repository.loadTemplatesAndBranding()
-
-    fun getTemplatesJson(): String? = repository.cachedTemplatesJson()
-
-    fun getBranding(): Branding? = repository.cachedBranding()
 
     // --- Mutations: reuse existing NotificationInbox plumbing ---
 

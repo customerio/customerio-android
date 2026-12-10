@@ -359,10 +359,6 @@ internal class InboxRepository(
         }
     }
 
-    /** Convenience: whether the inbox is currently visible (see [computeVisibility]). */
-    val isInboxVisible: Boolean
-        get() = computeVisibility() is InboxVisibility.Visible
-
     /**
      * Builds the templates+branding outcome from persisted values WITHOUT fetching.
      * Used by [computeVisibility] so a visibility query never triggers network I/O.
@@ -378,11 +374,6 @@ internal class InboxRepository(
             staleBranding = branding
         )
     }
-
-    /** Raw templates JSON, if persisted (Jist-agnostic). */
-    fun cachedTemplatesJson(): String? = persistedTemplatesJson()
-
-    fun cachedBranding(): Branding? = persistedBranding()
 
     /** Reads the last persisted templates response from the HTTP-cache-backed store. */
     private fun persistedTemplatesJson(): String? = preferenceStore.getNetworkResponse(templatesUrl)

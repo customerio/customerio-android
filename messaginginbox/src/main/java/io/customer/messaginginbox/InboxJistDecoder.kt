@@ -20,8 +20,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * types. Kept as plain functions so they can be unit-tested without a Compose runtime.
  *
  * The data layer hands the overlay three raw render inputs:
- *  - templates: a raw JSON string (`VisualInbox.getTemplatesJson()`)
- *  - branding theme: a `Map<String, Any?>` (`VisualInbox.getBranding()?.theme`)
+ *  - templates: a raw JSON string (`InboxVisibility.Visible.templatesJson`)
+ *  - branding theme: a `Map<String, Any?>` (`InboxVisibility.Visible.branding.theme`)
  *  - per-message properties: a typed/nested `Map<String, Any?>` (`JistInboxMessage.properties`)
  *
  * `JistView` consumes them as `Map<String, List<JistTemplate>>`, `JsonObject`, and

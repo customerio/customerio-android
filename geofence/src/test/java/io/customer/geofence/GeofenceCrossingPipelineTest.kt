@@ -1,6 +1,5 @@
 package io.customer.geofence
 
-import android.location.Location
 import com.google.android.gms.location.Geofence
 import io.customer.commontest.config.ApplicationArgument
 import io.customer.commontest.config.TestConfig
@@ -729,11 +728,4 @@ class GeofenceCrossingPipelineTest : RobolectricTest() {
 
         coVerify(exactly = 0) { mockManager.removeGeofencesByIds(any()) }
     }
-
-    private fun realLocation(lat: Double, lng: Double): Location =
-        Location("test-provider").apply {
-            latitude = lat
-            longitude = lng
-            time = System.currentTimeMillis()
-        }
 }

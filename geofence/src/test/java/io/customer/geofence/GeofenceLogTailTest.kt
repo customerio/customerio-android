@@ -128,29 +128,6 @@ class GeofenceLogTailTest : RobolectricTest() {
         val run: (GeofenceLogger) -> Unit
     )
 
-    /**
-     * Replay contract per `ev`: `in` is what replay injects, `out` is what it asserts, the rest is
-     * `obs`.
-     */
-    private val declaredIo: Map<String, String> = mapOf(
-        "api.fetch.result" to "in",
-        "fence.cataloged" to "in",
-        "identity.changed" to "in",
-        "location.fix" to "in",
-        "module.init" to "in",
-        "module.wake" to "in",
-        "os.callback.received" to "in",
-        "os.error" to "in",
-        "permission.changed" to "in",
-        "module.reset" to "out",
-        "os.callback.dropped" to "obs",
-        "registration.applied" to "out",
-        "transition.accepted" to "out",
-        "transition.dropped" to "obs",
-        "transition.suppressed" to "obs",
-        "transition.synthesized" to "obs"
-    )
-
     private val frozenOutputs = setOf(
         "module.reset",
         "registration.applied",
@@ -190,7 +167,6 @@ class GeofenceLogTailTest : RobolectricTest() {
             Row("unknownTransition", "os.callback.dropped", listOf("id", "gms", "why"), GeofenceLogger::logUnknownTransition.name, io = "obs") { it.logUnknownTransition("notl_core", 4) },
             Row("info", "info", listOf("why"), GeofenceLogger::logInfo.name, io = "obs") { it.logInfo("broadcast_no_triggering_geofences") },
             Row("movementIgnoredNonExit", "os.callback.dropped", listOf("t", "why"), GeofenceLogger::logMovementTriggerIgnoredNonExit.name, io = "obs") { it.logMovementTriggerIgnoredNonExit("ENTER") },
-            Row("receiverSkipped", "os.callback.dropped", listOf("why"), GeofenceLogger::logReceiverSkipped.name, io = "obs") { it.logReceiverSkipped("no identified user") },
             Row("geofencingError", "os.error", listOf("ok", "code"), GeofenceLogger::logGeofencingError.name, io = "in") { it.logGeofencingError(1000) },
             Row("transitionAccepted", "transition.accepted", listOf("id", "t", "n"), GeofenceLogger::logTransitionAccepted.name) { it.logTransitionAccepted("notl_core", "ENTER", 2) },
             Row("transitionSuppressed", "transition.suppressed", listOf("id", "t", "why", "cd"), GeofenceLogger::logTransitionSuppressed.name, io = "obs") { it.logTransitionSuppressed("notl_core", "ENTER", 42.0) },
@@ -223,7 +199,6 @@ class GeofenceLogTailTest : RobolectricTest() {
             Row("persistFailed", "storage.write.failed", listOf("id", "t", "ok"), GeofenceLogger::logPersistFailed.name, io = "obs") { it.logPersistFailed("notl_core", "ENTER") },
             Row("deliveryRetryable", "delivery.failed", listOf("id", "t", "ok", "retry", "why"), GeofenceLogger::logEventDeliveryRetryable.name, io = "obs") { it.logEventDeliveryRetryable("notl_core", "ENTER", "socket timeout") },
             Row("deliveryFailed", "delivery.failed", listOf("id", "t", "ok", "retry", "why"), GeofenceLogger::logEventDeliveryFailed.name, io = "obs") { it.logEventDeliveryFailed("notl_core", "ENTER", "400 bad request", willRetry = false) },
-            Row("eventInvalidInput", "delivery.failed", listOf("ok", "why"), GeofenceLogger::logEventInvalidInput.name, io = "obs") { it.logEventInvalidInput(null, null) },
             Row("deliveryDeferredAnonymous", "delivery.queued", listOf("id", "t", "why"), GeofenceLogger::logEventDeliveryDeferredAnonymous.name, io = "obs") { it.logEventDeliveryDeferredAnonymous("notl_core", "ENTER") },
             Row("eventDelivered", "delivery.sent", listOf("id", "t", "via"), GeofenceLogger::logEventDelivered.name, io = "obs") { it.logEventDelivered("notl_core", "ENTER") },
             Row("deliverySkippedAlreadyDelivered", "delivery.sent", listOf("id", "t", "why"), GeofenceLogger::logEventDeliverySkippedAlreadyDelivered.name, io = "obs") { it.logEventDeliverySkippedAlreadyDelivered("notl_core", "ENTER") },

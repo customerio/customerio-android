@@ -210,7 +210,6 @@ internal interface GeofenceRegionStore {
         entries: List<PendingGeofenceDelivery>,
         expectedUserStateGeneration: Long
     ): Boolean
-    fun clearPendingTransitionEntries(transitionId: String)
 
     /** Synchronously clears a staged attempt after its file-outbox rows are durable. */
     fun completePendingTransition(transitionId: String): Boolean
@@ -629,15 +628,6 @@ internal class GeofenceRegionStoreImpl(
             Event.GeofenceTransition.EXIT -> exitEpochByGeofenceId[first.geofenceId] = epoch
         }
         true
-    }
-
-    override fun clearPendingTransitionEntries(transitionId: String) = synchronized(enteredLock) {
-        val retained = readPendingTransitionEntries().filterNot { it.transitionId == transitionId }
-        if (retained.isEmpty()) {
-            prefs.edit { remove(KEY_PENDING_TRANSITION_ENTRIES) }
-        } else {
-            writeJson(KEY_PENDING_TRANSITION_ENTRIES, PENDING_TRANSITIONS_SERIALIZER, retained)
-        }
     }
 
     override fun completePendingTransition(transitionId: String): Boolean = synchronized(enteredLock) {

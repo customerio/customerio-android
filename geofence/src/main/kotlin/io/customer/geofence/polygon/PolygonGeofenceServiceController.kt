@@ -200,7 +200,6 @@ internal class PolygonGeofenceServiceController(
             else -> PolygonDwellCheckResult.Uncharged
         }
         val fresh = preciseFixForCallback(
-            polygonId,
             undecidedPolygonIds = setOf(polygonId),
             pendingArrivalPolygonIds = emptySet(),
             triggeringLocation = null,
@@ -976,7 +975,6 @@ internal class PolygonGeofenceServiceController(
         if (triggeringLocation == null) {
             // This request serves the edge, so it is never charged to a dwell budget.
             val only = preciseFixForCallback(
-                polygonId,
                 undecidedPolygonIds = setOf(polygonId),
                 pendingArrivalPolygonIds = emptySet(),
                 triggeringLocation = null
@@ -1004,7 +1002,6 @@ internal class PolygonGeofenceServiceController(
         val membershipNeedsIt = (unresolvedInBudget - dwellServed).isNotEmpty() ||
             delivered.pendingArrivalPolygonIds.isNotEmpty()
         val fresh = preciseFixForCallback(
-            polygonId,
             unresolvedInBudget,
             delivered.pendingArrivalPolygonIds,
             triggeringLocation,
@@ -1071,7 +1068,6 @@ internal class PolygonGeofenceServiceController(
             )
         }
         val fresh = preciseFixForCallback(
-            unproven.first(),
             undecidedPolygonIds = unproven,
             pendingArrivalPolygonIds = emptySet(),
             triggeringLocation = sample,
@@ -1203,7 +1199,6 @@ internal class PolygonGeofenceServiceController(
      * young fix already obtained answers later callbacks, so a batch costs one request.
      */
     private suspend fun preciseFixForCallback(
-        polygonId: String,
         undecidedPolygonIds: Set<String>,
         pendingArrivalPolygonIds: Set<String>,
         triggeringLocation: Location?,

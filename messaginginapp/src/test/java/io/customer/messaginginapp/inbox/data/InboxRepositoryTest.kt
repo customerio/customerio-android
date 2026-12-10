@@ -135,7 +135,6 @@ class InboxRepositoryTest {
         visibility.shouldBeInstanceOf<InboxVisibility.Hidden>()
         // Diagnostic reason aligned BYTE-FOR-BYTE with iOS.
         (visibility as InboxVisibility.Hidden).reason shouldBeEqualTo "inbox disabled"
-        repo.isInboxVisible shouldBeEqualTo false
     }
 
     // A renderable inbox with nothing in it is "You're all caught up", not hidden: the message count

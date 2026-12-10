@@ -27,6 +27,10 @@ import io.customer.sdk.core.util.ScopeProvider
 import io.customer.sdk.events.Metric
 import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.amshove.kluent.shouldBeEqualTo
@@ -191,6 +195,34 @@ class NotificationInboxCountsTest : IntegrationTest() {
     }
 
     @Test
+    fun addUnopenedCountListener_givenMessageExpiresBeforeQueuedUpdateIsDelivered_expectNoStaleCount() {
+        // Main only runs when the test advances it, so an inbox update's delivery stays queued.
+        val main = StandardTestDispatcher()
+        val queuedInbox = NotificationInbox(
+            logger = SDKComponent.logger,
+            coroutineScope = CoroutineScope(main),
+            dispatchersProvider = QueuedMainDispatchers(main),
+            inAppMessagingManager = manager
+        )
+        val listener = RecordingCountListener()
+        queuedInbox.addUnopenedCountListener(listener)
+        setInbox(createInboxMessage(queueId = "q1", expiry = Date(System.currentTimeMillis() + 100), opened = false))
+        flush()
+        Thread.sleep(200)
+        // The message has expired; the app adds the listener again, for example on foreground.
+        queuedInbox.addUnopenedCountListener(listener)
+
+        main.scheduler.advanceUntilIdle()
+
+        listener.counts shouldBeEqualTo listOf(0, 0)
+    }
+
+    private class QueuedMainDispatchers(override val main: CoroutineDispatcher) : DispatchersProvider {
+        override val background: CoroutineDispatcher = UnconfinedTestDispatcher()
+        override val default: CoroutineDispatcher = UnconfinedTestDispatcher()
+    }
+
+    @Test
     fun addUnopenedCountListener_givenInboxChanges_expectCallbackOnlyWhenCountChanges() {
         val q1 = createInboxMessage(queueId = "q1", opened = false)
         setInbox(q1)
@@ -312,6 +344,25 @@ class NotificationInboxCountsTest : IntegrationTest() {
         inbox.getMessages().first { it.queueId == "old" }.opened shouldBeEqualTo false
         recordingGistQueue.openedCalls shouldBeEqualTo listOf("q1" to true)
         recordingEventBus.openedMetricDeliveryIds shouldBeEqualTo listOf("d1")
+    }
+
+    @Test
+    fun markAllMessagesOpened_givenMessageExpiresDuringCall_expectItLeftUnopened() = runTest {
+        setInbox(createInboxMessage(queueId = "q1", opened = false), createInboxMessage(queueId = "q2", opened = false))
+        // A refresh in the same session, while the first message is being marked, brings both back
+        // with an expiry that has passed.
+        recordingGistQueue.onLogOpened = {
+            if (recordingGistQueue.openedCalls.size == 1) {
+                setInbox(
+                    createInboxMessage(queueId = "q1", expiry = Date(1_000), opened = false),
+                    createInboxMessage(queueId = "q2", expiry = Date(1_000), opened = false)
+                )
+            }
+        }
+
+        inbox.markAllMessagesOpened()
+
+        recordingGistQueue.openedCalls.size shouldBeEqualTo 1
     }
 
     @Test

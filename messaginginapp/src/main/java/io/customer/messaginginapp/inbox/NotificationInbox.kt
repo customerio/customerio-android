@@ -51,7 +51,7 @@ class NotificationInbox internal constructor(
         ) { inboxMessages ->
             val messages = inboxMessages.toList()
             notifyAllListeners(messages = messages)
-            notifyAllCountListeners(messages = messages)
+            notifyAllCountListeners()
         }
     }
 
@@ -273,18 +273,18 @@ class NotificationInbox internal constructor(
     }
 
     /**
-     * Computes each count listener's count from the new messages, then delivers on the main
-     * thread to those still registered whose count changed.
+     * Delivers the current count on the main thread to each count listener still registered
+     * whose count changed. The count is worked out from the inbox right before delivery, so a
+     * queued delivery can't bring back a count that a later change or an expiry made stale.
      */
-    private fun notifyAllCountListeners(messages: List<InboxMessage>) {
+    private fun notifyAllCountListeners() {
         if (countListeners.isEmpty()) return
-        val countsToSend = countListeners.map { registration ->
-            registration to countUnopened(messages, registration.topic)
-        }
+        val registrations = countListeners.toList()
         coroutineScope.launch(dispatchersProvider.main) {
-            countsToSend.forEach { (registration, count) ->
+            val messages = currentState.inboxMessages
+            registrations.forEach { registration ->
                 if (registration in countListeners) {
-                    deliverCount(registration, count)
+                    deliverCount(registration, countUnopened(messages, registration.topic))
                 }
             }
         }
@@ -392,10 +392,15 @@ class NotificationInbox internal constructor(
         val now = Date()
         val unopened = snapshot.inboxMessages.filter { !it.opened && countsTowardBadge(it, topic, now) }
         for (message in unopened) {
-            if (QueueFetchKey.from(currentState) != identity) {
+            val state = currentState
+            if (QueueFetchKey.from(state) != identity) {
                 logger.debug("Inbox user changed while marking all messages opened, stopping")
                 return
             }
+            // Checked again on the current copy, so a message that expired since it was picked
+            // is left alone, as on web.
+            val current = state.inboxMessages.firstOrNull { it.queueId == message.queueId } ?: message
+            if (InboxSelection.isExpired(current, Date())) continue
             markMessageOpened(message)
         }
     }

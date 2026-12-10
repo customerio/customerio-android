@@ -43,7 +43,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             if (action.expectedSseRevision != null && action.expectedSseRevision != state.sseMessageRevision) {
                 // The in-app HTTP response is older than an SSE snapshot. A 204 can still clear
                 // the independent inbox state; a 304 has no authoritative content to apply.
-                if (action.isContentEmpty) state.copy(inboxMessages = emptySet()) else state
+                if (action.isContentEmpty) state.copy(inboxMessages = emptySet(), failedInboxDeletes = emptyMap()) else state
             } else if (action.isContentEmpty) {
                 // A no-content (HTTP 204) response is authoritative for messages that have not
                 // been displayed. Keep an actively embedded message until dismissal or view
@@ -57,7 +57,8 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                         currentRoute = state.currentRoute
                     ),
                     messagesInQueue = emptySet(),
-                    inboxMessages = emptySet()
+                    inboxMessages = emptySet(),
+                    failedInboxDeletes = emptyMap()
                 )
             } else {
                 // A failed poll or an uncached 304 is not authoritative. Retain inline messages so
@@ -83,7 +84,9 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             // response (momentary empty, cache miss) carries no "server forgot this id" signal, so
             // keep all tombstones then — otherwise a later poll re-echoing a dismissed id would
             // resurrect it (the very bug the tombstone prevents).
-            val retainedTombstones = if (incomingIds.isEmpty()) {
+            // A replayed (cached) body leaves out messages deleted here, even ones the server still
+            // has, so it can't prune them either.
+            val retainedTombstones = if (incomingIds.isEmpty() || action.fromCache) {
                 state.deletedInboxMessageIds
             } else {
                 state.deletedInboxMessageIds.intersect(incomingIds)
@@ -93,7 +96,13 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 .toSet()
             state.copy(
                 inboxMessages = filteredMessages,
-                deletedInboxMessageIds = retainedTombstones
+                deletedInboxMessageIds = retainedTombstones,
+                failedInboxDeletes = when {
+                    action.fromCache -> state.failedInboxDeletes
+                    // Don't retry or restore after an empty list
+                    incomingIds.isEmpty() -> emptyMap()
+                    else -> state.failedInboxDeletes.filterKeys(retainedTombstones::contains)
+                }
             )
         }
 
@@ -122,6 +131,33 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 deletedInboxMessageIds = state.deletedInboxMessageIds + queueId
             )
         }
+
+        is InAppMessagingAction.RestoreInboxMessage -> {
+            // Skip if a reset or newer poll already dropped it
+            val queueId = action.message.queueId
+            if (queueId in state.failedInboxDeletes) {
+                state.copy(
+                    inboxMessages = state.inboxMessages + action.message,
+                    deletedInboxMessageIds = state.deletedInboxMessageIds - queueId,
+                    failedInboxDeletes = state.failedInboxDeletes - queueId
+                )
+            } else {
+                state
+            }
+        }
+
+        is InAppMessagingAction.RecordFailedInboxDelete -> {
+            val queueId = action.failedDelete.message.queueId
+            val isPending = if (action.failedDelete.retries == 0) queueId in state.deletedInboxMessageIds else queueId in state.failedInboxDeletes
+            if (isPending) {
+                state.copy(failedInboxDeletes = state.failedInboxDeletes + (queueId to action.failedDelete))
+            } else {
+                state
+            }
+        }
+
+        is InAppMessagingAction.RetryFailedInboxDeletes ->
+            state.copy(failedInboxDeletes = state.failedInboxDeletes.mapValues { it.value.copy(inFlight = true) })
 
         is InAppMessagingAction.InboxAction.TrackClicked ->
             state // No state changes for tap action
@@ -154,6 +190,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             sseMessageRevision = state.sseMessageRevision + 1,
             inboxMessages = emptySet(),
             deletedInboxMessageIds = emptySet(),
+            failedInboxDeletes = emptyMap(),
             shownMessageQueueIds = emptySet(),
             sseEnabled = false,
             isInboxEnabled = false,

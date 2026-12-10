@@ -18,13 +18,16 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.BeforeEach
@@ -591,6 +594,48 @@ class SseConnectionManagerTest : JUnitTest() {
     }
 
     @Test
+    fun testStartConnection_whenServerNeverAnswers_thenTimesOutWithinHeartbeatWindow() = runTest(testDispatcher) {
+        every { inAppMessagingManager.getCurrentState() } returns InAppMessagingState(
+            userId = "test-user",
+            sessionId = "test-session",
+            siteId = "test-site"
+        )
+        coEvery { sseService.connectSse(any(), any(), any()) } returns flow { awaitCancellation() }
+        val manager = SseConnectionManager(
+            sseLogger = sseLogger,
+            sseService = sseService,
+            sseDataParser = sseDataParser,
+            anonymousMessageManager = anonymousMessageManager,
+            inAppMessagingManager = inAppMessagingManager,
+            gistQueue = gistQueue,
+            heartbeatTimer = HeartbeatTimer(sseLogger, testScope),
+            retryHelper = retryHelper,
+            scope = testScope
+        )
+
+        val heartbeatWindow = NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS
+
+        manager.startConnection()
+        testScope.advanceTimeBy(heartbeatWindow - 1)
+        testScope.runCurrent()
+        coVerify(exactly = 0) { retryHelper.scheduleRetry(any()) }
+        testScope.advanceTimeBy(2)
+        coVerify(exactly = 1) { retryHelper.scheduleRetry(SseError.TimeoutError) }
+
+        // The retry's handshake gets the same window
+        retryDecisionFlow.value = RetryDecision.RetryNow(attemptCount = 1)
+        testScope.advanceTimeBy(heartbeatWindow - 1)
+        testScope.runCurrent()
+        coVerify(exactly = 1) { retryHelper.scheduleRetry(any()) }
+        testScope.advanceTimeBy(2)
+        coVerify(exactly = 2) { retryHelper.scheduleRetry(SseError.TimeoutError) }
+        coVerify(exactly = 2) { sseService.connectSse(any(), any(), any()) }
+
+        manager.stopConnection()
+        testScope.advanceUntilIdle()
+    }
+
+    @Test
     fun testHandleSseEvent_whenConnectedEvent_thenStartsHeartbeatTimer() = runTest {
         // Given
         val mockState = InAppMessagingState(
@@ -609,7 +654,8 @@ class SseConnectionManagerTest : JUnitTest() {
 
         // Then
         verify { sseLogger.logConnectionConfirmed() }
-        coVerify { heartbeatTimer.startTimer(NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS) }
+        // Once for the connection attempt, once for the confirmation
+        coVerify(exactly = 2) { heartbeatTimer.startTimer(NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS) }
     }
 
     @Test
@@ -656,7 +702,8 @@ class SseConnectionManagerTest : JUnitTest() {
 
         // Then
         verify { sseLogger.logReceivedEmptyMessagesEvent() }
-        coVerify(exactly = 0) { heartbeatTimer.startTimer(any()) }
+        // Only the connection attempt's timer
+        coVerify(exactly = 1) { heartbeatTimer.startTimer(any()) }
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.config.ScreenView
+import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.utils.mockHTTPClient
 import io.customer.sdk.data.model.Region
 import org.amshove.kluent.shouldBeEqualTo
@@ -16,7 +17,8 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * With no test hook registered, [createAnalytics] builds the same Analytics as Segment's Android
- * builder `Analytics(writeKey, context, configs)`, the call it replaces in [io.customer.sdk.CustomerIO].
+ * builder `Analytics(writeKey, context, configs)`, the call it replaces in [io.customer.sdk.CustomerIO],
+ * apart from keeping queued batches in this SDK's own folder.
  */
 @RunWith(RobolectricTestRunner::class)
 class CreateAnalyticsTest : RobolectricTest() {
@@ -73,8 +75,12 @@ class CreateAnalyticsTest : RobolectricTest() {
 
         actual.type shouldBeEqualTo expected.type
         actual.requestFactoryType shouldBeEqualTo expected.requestFactoryType
+        actual.configuration.storageProvider shouldBeEqualTo CustomerIOStorageProvider
         // Segment makes a new request factory per configuration, so it is compared by type above
-        actual.configuration.copy(requestFactory = expected.configuration.requestFactory) shouldBeEqualTo expected.configuration
+        actual.configuration.copy(
+            requestFactory = expected.configuration.requestFactory,
+            storageProvider = expected.configuration.storageProvider
+        ) shouldBeEqualTo expected.configuration
         actual.dispatcherTypes shouldBeEqualTo expected.dispatcherTypes
         actual.pluginTypes shouldBeEqualTo expected.pluginTypes
     }

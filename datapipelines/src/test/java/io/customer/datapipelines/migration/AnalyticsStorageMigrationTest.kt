@@ -3,7 +3,6 @@ package io.customer.datapipelines.migration
 import android.app.Activity
 import android.content.Context
 import com.segment.analytics.kotlin.android.AndroidStorageImpl
-import com.segment.analytics.kotlin.android.AndroidStorageProvider
 import com.segment.analytics.kotlin.android.plugins.AndroidLifecyclePlugin
 import com.segment.analytics.kotlin.android.utilities.AndroidKVS
 import com.segment.analytics.kotlin.core.Analytics
@@ -14,6 +13,7 @@ import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.utilities.FileEventStream
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.RobolectricTest
+import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.TestRunPlugin
 import io.customer.datapipelines.testutils.utils.useTestStartupQueue
@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
 import org.amshove.kluent.shouldBeNull
@@ -58,14 +59,17 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
             applicationMock.getSharedPreferences("analytics-android-$key", Context.MODE_PRIVATE).edit().clear().commit()
             prefsFile(key).delete()
         }
-        eventsDirectory().listFiles()?.forEach { it.deleteRecursively() }
+        listOf(eventsDirectory(), sharedEventsDirectory()).forEach { folder -> folder.listFiles()?.forEach { it.deleteRecursively() } }
 
         super.teardown()
     }
 
-    private fun eventsDirectory() = applicationMock.getDir("segment-disk-queue", Context.MODE_PRIVATE)
+    private fun eventsDirectory() = applicationMock.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
 
-    // Uses Segment's own storage so the test reads and writes the same names the SDK does at runtime
+    // The folder Segment's AndroidStorageProvider shares between every write key in the app
+    private fun sharedEventsDirectory() = applicationMock.getDir("segment-disk-queue", Context.MODE_PRIVATE)
+
+    // Storage as CustomerIOStorageProvider builds it, so the test reads and writes the same names the SDK does at runtime
     private fun segmentStorage(writeKey: String): Storage = AndroidStorageImpl(
         propertiesFile = AndroidKVS(applicationMock.getSharedPreferences("analytics-android-$writeKey", Context.MODE_PRIVATE)),
         eventStream = FileEventStream(eventsDirectory()),
@@ -84,6 +88,8 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     }
 
     private fun eventsFile(name: String) = File(eventsDirectory(), name)
+
+    private fun sharedEventsFile(name: String) = File(sharedEventsDirectory(), name)
 
     private fun prefsFile(writeKey: String) =
         File(applicationMock.applicationInfo.dataDir, "shared_prefs/analytics-android-$writeKey.xml")
@@ -132,7 +138,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun lifecycleEventsOnLaunch(writeKey: String): List<TrackEvent> {
         val configuration = Configuration(writeKey = writeKey, application = applicationMock).apply {
-            storageProvider = AndroidStorageProvider
+            storageProvider = CustomerIOStorageProvider
             trackApplicationLifecycleEvents = true
             autoAddSegmentDestination = false
         }
@@ -319,6 +325,69 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
     }
 
     @Test
+    fun moveBatchesToOwnFolder_givenCurrentKeysBatches_expectStorageContinuesAndUploadsThem() = runBlocking<Unit> {
+        applicationMock.getSharedPreferences("analytics-android-$PUBLIC_KEY", Context.MODE_PRIVATE).edit()
+            .putInt("segment.events.file.index.$PUBLIC_KEY", 1).commit()
+        sharedEventsFile("$PUBLIC_KEY-0").writeText(FINISHED_BATCH)
+        sharedEventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+
+        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
+        val storage = segmentStorage(PUBLIC_KEY)
+        storage.write(Storage.Constants.Events, SECOND_EVENT)
+
+        sharedEventsDirectory().list()!!.toList().shouldBeEmpty()
+        uploadedEvents(storage).let { uploaded ->
+            uploaded shouldContain FINISHED_BATCH
+            // The open batch is picked up where it was left, so both its events go in one batch
+            uploaded shouldContain "$FIRST_EVENT,$SECOND_EVENT"
+        }
+    }
+
+    @Test
+    fun moveBatchesToOwnFolder_givenEarlierKeysBatches_expectMovedAsWritten() {
+        givenStorageForKey(OTHER_LEGACY_KEY, destinations = listOf(CUSTOMER_IO_DESTINATION), lastUsed = 1_000_000L)
+        sharedEventsFile("$LEGACY_KEY-0").writeText(FINISHED_BATCH)
+        sharedEventsFile("$LEGACY_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+        sharedEventsFile("$OTHER_LEGACY_KEY-4.tmp").writeText("""{"batch":[$SECOND_EVENT""")
+
+        migration.moveBatchesToOwnFolder(previousKey = LEGACY_KEY, newKey = PUBLIC_KEY)
+
+        sharedEventsDirectory().list()!!.toList().shouldBeEmpty()
+        eventsFile("$LEGACY_KEY-0").readText() shouldBeEqualTo FINISHED_BATCH
+        eventsFile("$LEGACY_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$FIRST_EVENT"""
+        eventsFile("$OTHER_LEGACY_KEY-4.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
+    }
+
+    // Apps can also run Segment's own SDK, which keeps its batches in the shared folder
+    @Test
+    fun moveBatchesToOwnFolder_givenOtherSdksBatches_expectLeftInSharedFolder() {
+        givenStorageForKey(SEGMENT_KEY, destinations = listOf(SEGMENT_DESTINATION), lastUsed = 3_000_000L)
+        givenStorageForKey(OTHER_LEGACY_KEY, destinations = null, lastUsed = 2_000_000L)
+        sharedEventsFile("$SEGMENT_KEY-2").writeText(FINISHED_BATCH)
+        sharedEventsFile("$SEGMENT_KEY-3.tmp").writeText("""{"batch":[$SECOND_EVENT""")
+        sharedEventsFile("$OTHER_LEGACY_KEY-5.tmp").writeText("""{"batch":[$SECOND_EVENT""")
+        sharedEventsFile("$PUBLIC_KEY-0.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+
+        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
+
+        sharedEventsDirectory().list()!!.sorted() shouldBeEqualTo listOf("$SEGMENT_KEY-2", "$SEGMENT_KEY-3.tmp", "$OTHER_LEGACY_KEY-5.tmp").sorted()
+        sharedEventsFile("$SEGMENT_KEY-3.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
+        eventsDirectory().list()!!.toList() shouldBeEqualTo listOf("$PUBLIC_KEY-0.tmp")
+    }
+
+    // An SDK version before this folder, run again after a downgrade, writes to the shared folder again
+    @Test
+    fun moveBatchesToOwnFolder_givenNameAlreadyTaken_expectNeitherBatchReplaced() {
+        eventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$FIRST_EVENT""")
+        sharedEventsFile("$PUBLIC_KEY-1.tmp").writeText("""{"batch":[$SECOND_EVENT""")
+
+        migration.moveBatchesToOwnFolder(previousKey = null, newKey = PUBLIC_KEY)
+
+        eventsFile("$PUBLIC_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$FIRST_EVENT"""
+        sharedEventsFile("$PUBLIC_KEY-1.tmp").readText() shouldBeEqualTo """{"batch":[$SECOND_EVENT"""
+    }
+
+    @Test
     fun moveUnfinishedEvents_givenFinishedBatches_expectFilesUntouched() {
         eventsFile("$LEGACY_KEY-0").writeText(FINISHED_BATCH)
 
@@ -375,9 +444,8 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
         }
     }
 
-    // Apps can also run Segment's own SDK, which keeps its open batch in the same folder
     @Test
-    fun moveUnfinishedEvents_givenOtherSdksUnfinishedBatch_expectItUntouched() {
+    fun moveUnfinishedEvents_givenOtherKeysUnfinishedBatch_expectItUntouched() {
         givenStorageForKey(SEGMENT_KEY, destinations = listOf(SEGMENT_DESTINATION), lastUsed = 3_000_000L)
         givenStorageForKey(OTHER_LEGACY_KEY, destinations = null, lastUsed = 2_000_000L)
         eventsFile("$SEGMENT_KEY-2.tmp").writeText("""{"batch":[$SECOND_EVENT""")

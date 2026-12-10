@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.segment.analytics.kotlin.core.Storage
 import io.customer.datapipelines.plugins.CUSTOMER_IO_DATA_PIPELINES
+import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.sdk.core.util.CioApiKey
 import io.customer.sdk.core.util.Logger
 import java.io.File
@@ -15,12 +16,14 @@ import kotlinx.serialization.json.jsonObject
 
 /**
  * Segment keeps analytics storage per write key: identity in the `analytics-android-<key>` prefs and
- * queued events in `<key>-<index>` files in the shared `segment-disk-queue` folder. When an app
- * switches to a public (`pk_`) key, this keeps the user's identity and their unsent events.
+ * queued events in `<key>-<index>` files, which this SDK keeps in its own folder
+ * ([CustomerIOStorageProvider]). Earlier versions kept them in Segment's `segment-disk-queue` folder,
+ * shared with Segment's own SDK when an app runs it too, so [moveBatchesToOwnFolder] moves them over.
+ * When an app switches to a public (`pk_`) key, this also keeps the user's identity and their unsent events.
  *
- * Finished batches need nothing: analytics uploads every finished file in the folder, and each one
- * carries the key it was written with. Only unfinished batches of this SDK's earlier keys are moved,
- * since analytics only ever finishes the current key's batch.
+ * Finished batches need nothing on a key switch: analytics uploads every finished file in the folder,
+ * and each one carries the key it was written with. Only unfinished batches of this SDK's earlier keys
+ * are moved, since analytics only ever finishes the current key's batch.
  */
 internal class AnalyticsStorageMigration(
     private val context: Context,
@@ -100,11 +103,39 @@ internal class AnalyticsStorageMigration(
     }
 
     /**
+     * Moves this SDK's batches, finished or not, from Segment's shared folder to this SDK's own, under
+     * the same names. They are the batches of [newKey], [previousKey] and keys whose saved settings
+     * name the Customer.io destination. Other keys' batches, like those of Segment's own SDK, stay. A
+     * batch whose name is already taken in this SDK's folder stays too, so nothing is overwritten. Must
+     * run before the Analytics instance is created, while none of these batches is open.
+     */
+    fun moveBatchesToOwnFolder(previousKey: String?, newKey: String) {
+        runCatching {
+            val sharedFolder = context.getDir(SHARED_EVENTS_DIRECTORY, Context.MODE_PRIVATE)
+            val batchesByKey = sharedFolder.listFiles().orEmpty()
+                .groupBy { file -> file.name.removeSuffix(TMP_SUFFIX).substringBeforeLast('-') }
+            val ownBatches = batchesByKey
+                .filterKeys { key -> key == newKey || key == previousKey || savedSettingsOwner(key) == SettingsOwner.CUSTOMER_IO }
+                .values.flatten()
+            if (ownBatches.isEmpty()) return
+
+            val ownFolder = context.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
+            ownBatches.forEach { file ->
+                val target = File(ownFolder, file.name)
+                if (target.exists() || !file.renameTo(target)) {
+                    logger.error("Failed to move queued analytics batch ${file.name} to this SDK's folder")
+                }
+            }
+        }.onFailure { ex ->
+            logger.error("Failed to move queued analytics batches to this SDK's folder: ${ex.message}")
+        }
+    }
+
+    /**
      * Adds the events from the unfinished batches of [previousKey] and other keys known to be this
      * SDK's to the new key's queue as they are, keeping their messageId, timestamp and userId, then
      * deletes those batches. Includes batches left by an earlier key change that didn't finish. Other
-     * keys' batches, like those of Segment's own SDK running in the same app, are left alone. Runs on
-     * [dispatcher].
+     * keys' batches are left alone. Runs on [dispatcher].
      */
     fun moveUnfinishedEvents(
         previousKey: String?,
@@ -117,7 +148,7 @@ internal class AnalyticsStorageMigration(
 
         scope.launch(dispatcher) {
             runCatching {
-                val eventsDirectory = context.getDir(EVENTS_DIRECTORY, Context.MODE_PRIVATE)
+                val eventsDirectory = context.getDir(CustomerIOStorageProvider.EVENTS_DIRECTORY, Context.MODE_PRIVATE)
                 // Analytics only finishes the current key's batch, so any other key's is left over
                 val unfinishedBatches = eventsDirectory.listFiles()
                     ?.filter { file -> file.name.endsWith(TMP_SUFFIX) }
@@ -191,7 +222,7 @@ internal class AnalyticsStorageMigration(
     internal companion object {
         // Names used by Segment's AndroidStorageProvider
         const val PREFS_PREFIX = "analytics-android-"
-        const val EVENTS_DIRECTORY = "segment-disk-queue"
+        private const val SHARED_EVENTS_DIRECTORY = "segment-disk-queue"
         private const val PREFS_DIRECTORY = "shared_prefs"
         private const val PREFS_SUFFIX = ".xml"
         private const val INTEGRATIONS = "integrations"

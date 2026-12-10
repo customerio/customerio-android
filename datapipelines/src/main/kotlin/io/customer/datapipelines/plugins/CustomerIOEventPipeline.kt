@@ -6,6 +6,7 @@ import com.segment.analytics.kotlin.core.parseFilePaths
 import com.segment.analytics.kotlin.core.platform.EventPipeline
 import com.segment.analytics.kotlin.core.platform.plugins.logger.log
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
+import io.customer.datapipelines.di.uploadFailureStore
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
@@ -24,9 +25,16 @@ internal class CustomerIOEventPipeline(
     apiHost: String
 ) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost) {
     override val storage: Storage by lazy {
-        UploadGateStorage(analytics.storage, SDKComponent.clock, onBackoff = { delayMillis ->
-            analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
-        })
+        val failureStore = SDKComponent.uploadFailureStore
+        UploadGateStorage(
+            analytics.storage,
+            SDKComponent.clock,
+            savedFailures = failureStore.getFailureCount(apiKey),
+            onFailuresChanged = { failureStore.setFailureCount(apiKey, it) },
+            onBackoff = { delayMillis ->
+                analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
+            }
+        )
     }
 }
 
@@ -37,17 +45,24 @@ internal class CustomerIOEventPipeline(
  * - flushes see no files until the backoff ends, then one queued file;
  * - once a flush gets a file out, flushes see every file again.
  * A flush that starts failing still tries every file once; the backoff starts after it.
+ * [savedFailures] carries the failure count across app restarts: when it's above 0, the first
+ * flush sends one file instead of the whole queue. While failing, the count is saved before each
+ * one-file retry and cleared as soon as a file uploads, so a restart in between sees the outcome.
+ * The first failure after a healthy run is saved only when the next flush notices it.
  */
 internal class UploadGateStorage(
     private val storage: Storage,
     private val clock: Clock,
+    savedFailures: Int = 0,
+    private val onFailuresChanged: (count: Int) -> Unit = {},
     private val random: Random = Random.Default,
     private val onBackoff: (delayMillis: Long) -> Unit = {}
 ) : Storage by storage {
     // Only read and written by the pipeline's upload loop, one flush at a time
     private var handedOut: Set<String> = emptySet()
     private var handedOutAtMillis = 0L
-    private var consecutiveFailures = 0
+    private var consecutiveFailures = savedFailures
+    private var lastSavedFailures = savedFailures
     private var nextAttemptAtMillis = 0L
 
     override fun read(key: Storage.Constants): String? {
@@ -56,7 +71,7 @@ internal class UploadGateStorage(
 
         val files = parseFilePaths(value)
         if (handedOut.isNotEmpty()) {
-            if (files.containsAll(handedOut)) onFailure() else consecutiveFailures = 0
+            if (files.containsAll(handedOut)) onFailure() else onSuccess()
         }
 
         val now = clock.elapsedRealtime()
@@ -64,7 +79,8 @@ internal class UploadGateStorage(
             consecutiveFailures == 0 -> files
             now < nextAttemptAtMillis -> emptyList()
             // Any queued file, so one batch the server keeps failing can't hold back the rest
-            files.isNotEmpty() -> listOf(files.random(random))
+            // Saved as failed before the retry, so a process killed before the next flush keeps it
+            files.isNotEmpty() -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
             else -> emptyList()
         }
         handedOut = allowed.toSet()
@@ -72,12 +88,32 @@ internal class UploadGateStorage(
         return allowed.joinToString(",")
     }
 
+    // Segment removes a file once it is uploaded, rejected or missing; treated as success like read() does
+    override fun removeFile(filePath: String): Boolean {
+        val removed = storage.removeFile(filePath)
+        if (filePath in handedOut) onSuccess()
+        return removed
+    }
+
+    private fun onSuccess() {
+        if (consecutiveFailures == 0) return
+        consecutiveFailures = 0
+        save(0)
+    }
+
     private fun onFailure() {
         consecutiveFailures++
+        save(consecutiveFailures)
         val delay = backoffMillis(consecutiveFailures)
         // Counted from the failed attempt, not from this later flush
         nextAttemptAtMillis = handedOutAtMillis + delay
         onBackoff(delay)
+    }
+
+    private fun save(count: Int) {
+        if (count == lastSavedFailures) return
+        lastSavedFailures = count
+        onFailuresChanged(count)
     }
 
     private fun backoffMillis(failures: Int): Long {

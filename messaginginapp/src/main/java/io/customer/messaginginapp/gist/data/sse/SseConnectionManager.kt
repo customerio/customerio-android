@@ -46,7 +46,7 @@ import kotlinx.coroutines.sync.withLock
  * - Persists: Across connection attempts and retries - remains active throughout the manager's lifetime
  *
  * **HeartbeatTimer**:
- * - Started: In `setupSuccessfulConnection()` when connection is confirmed (ConnectionOpenEvent/CONNECTED event)
+ * - Started: In `startConnection()` for each attempt, and again in `setupSuccessfulConnection()` when the connection is confirmed (ConnectionOpenEvent/CONNECTED event)
  * - Reset: In `handleConnectionFailure()`, `cleanupForReconnect()`, `handleCompleteFailure()`, and `ConnectionClosedEvent` handler
  * - Purpose: Monitors server heartbeats and triggers timeout if no heartbeat received within the timeout period
  */
@@ -109,6 +109,10 @@ internal class SseConnectionManager(
 
                 connectionJob?.cancel()
                 connectionState = SseConnectionState.CONNECTING
+                // A server that never answers times out like a missed heartbeat.
+                heartbeatTimer.startTimer(
+                    NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS
+                )
 
                 // Ensure collectors are running (they may have been canceled by stopConnection())
                 subscribeToFlows()

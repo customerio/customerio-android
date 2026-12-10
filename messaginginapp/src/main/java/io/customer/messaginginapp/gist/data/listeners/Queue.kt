@@ -18,6 +18,7 @@ import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageFactory
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
 import io.customer.messaginginapp.gist.data.model.response.toLogString
+import io.customer.messaginginapp.state.FailedInboxDelete
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.store.InAppPreferenceStore
@@ -66,6 +67,7 @@ internal interface GistQueue {
     fun logView(message: Message)
     fun logOpenedStatus(message: InboxMessage, opened: Boolean)
     fun logDeleted(message: InboxMessage)
+    fun retryDelete(failedDelete: FailedInboxDelete)
 
     /** Replaces [list] in [streamKey]'s cached queue body with an SSE snapshot, keeping cached broadcasts. */
     fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey)
@@ -114,6 +116,9 @@ internal class Queue(
 
     // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
     private val sseListRevisions = LongArray(QueueMessageList.values().size)
+
+    // Inbox deletes the server accepted; cached snapshots leave out only these. Guarded by queueCacheLock.
+    private val confirmedInboxDeletes = mutableSetOf<String>()
 
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
@@ -202,8 +207,8 @@ internal class Queue(
                 if (requestKey == QueueFetchKey.from(state)) {
                     val owner = requestKey?.cacheOwner.orEmpty()
                     val cacheUrl = queueCacheUrl()
-                    val removed = QueueMessageList.values().associateWith(::removedIds)
                     synchronized(queueCacheLock) {
+                        val removed = QueueMessageList.values().associateWith(::removedIds)
                         val newerLists = QueueMessageList.values().filter { sseListRevisions[it.ordinal] != sseRevisions[it.ordinal] }
                         val body = withoutRemoved(keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner)), removed)
                         preferenceStore.saveNetworkResponse(cacheUrl, body)
@@ -250,9 +255,8 @@ internal class Queue(
     }
 
     override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
-        val removed = removedIds(list)
         updateCachedList(list, streamKey, fromSse = true) { cached ->
-            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removed)?.also { messages ->
+            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removedIds(list))?.also { messages ->
                 if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
             }
         }
@@ -331,8 +335,13 @@ internal class Queue(
         if (removed.isNotEmpty()) removeAll { queueIdOf(it) in removed && (list == QueueMessageList.INBOX || !isBroadcast(it)) }
     }
 
-    private fun removedIds(list: QueueMessageList): Set<String> =
-        if (list == QueueMessageList.INBOX) state.deletedInboxMessageIds else state.shownMessageQueueIds
+    // Callers hold queueCacheLock. A delete the server hasn't accepted can still be retried or undone,
+    // so its message stays in the body a 304 replays.
+    private fun removedIds(list: QueueMessageList): Set<String> {
+        if (list != QueueMessageList.INBOX) return state.shownMessageQueueIds
+        confirmedInboxDeletes.retainAll(state.deletedInboxMessageIds)
+        return confirmedInboxDeletes.toSet()
+    }
 
     private fun queueIdOf(entry: JsonElement): String? =
         (entry as? JsonObject)?.get("queueId")?.takeIf { it.isJsonPrimitive }?.asString
@@ -379,6 +388,9 @@ internal class Queue(
                     )
 
                     else -> handleFailedFetch(code)
+                }
+                if ((code == 304 || latestMessagesResponse.isSuccessful) && state.failedInboxDeletes.values.any { !it.inFlight }) {
+                    inAppMessagingManager.dispatch(InAppMessagingAction.RetryFailedInboxDeletes)
                 }
 
                 updatePollingInterval(latestMessagesResponse.headers())
@@ -468,7 +480,7 @@ internal class Queue(
             if (inboxMessagesMapped.size < inboxMessages.size) {
                 logger.debug("Filtered out ${inboxMessages.size - inboxMessagesMapped.size} invalid inbox message(s)")
             }
-            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped))
+            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped, fromCache = fromCache))
             // Visual-inbox messages are read straight from state.inboxMessages on demand;
             // the headless store keeps the last set across a failed poll (serve-stale).
         }
@@ -621,7 +633,20 @@ internal class Queue(
         }
     }
 
-    override fun logDeleted(message: InboxMessage) {
+    override fun logDeleted(message: InboxMessage) = sendDelete(message) {
+        InAppMessagingAction.RecordFailedInboxDelete(FailedInboxDelete(message))
+    }
+
+    override fun retryDelete(failedDelete: FailedInboxDelete) = sendDelete(failedDelete.message) {
+        val retries = failedDelete.retries + 1
+        if (retries < FailedInboxDelete.MAX_RETRIES) {
+            InAppMessagingAction.RecordFailedInboxDelete(failedDelete.copy(retries = retries, inFlight = false))
+        } else {
+            InAppMessagingAction.RestoreInboxMessage(failedDelete.message)
+        }
+    }
+
+    private fun sendDelete(message: InboxMessage, actionOnFailure: () -> InAppMessagingAction) {
         scope.launch {
             try {
                 logger.debug("Deleting inbox message: ${message.toLogString()}")
@@ -630,12 +655,15 @@ internal class Queue(
                     queueId = message.queueId,
                     sessionId = state.sessionId
                 )
-                // Clear any cached opened status for deleted message
-                inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
-                removeFromCachedList(QueueMessageList.INBOX, message.queueId)
             } catch (e: Exception) {
                 logger.error("Failed to delete inbox message ${message.toLogString()}: ${e.message}")
+                inAppMessagingManager.dispatch(actionOnFailure())
+                return@launch
             }
+            runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
+                .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
+            synchronized(queueCacheLock) { confirmedInboxDeletes += message.queueId }
+            removeFromCachedList(QueueMessageList.INBOX, message.queueId)
         }
     }
 

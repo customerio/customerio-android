@@ -95,6 +95,7 @@ internal class Queue(
 
     // Opened-status requests in flight per message; confirmed starts as the override before the first one.
     private class OpenedStatusRequests(var confirmed: Boolean?) {
+        var confirmedGeneration = 0
         var latestGeneration = 0
         var latestOpened: Boolean? = null
         var pending = 0
@@ -478,10 +479,13 @@ internal class Queue(
         return ++requests.latestGeneration
     }
 
-    // The newest request's value stands unless it failed, then the last confirmed one does
+    // The newest request's value stands unless it failed, then the newest confirmed one does
     private fun finishOpenedStatusRequest(queueId: String, generation: Int, opened: Boolean, succeeded: Boolean) {
         val requests = openedStatusRequests[queueId] ?: return
-        if (succeeded) requests.confirmed = opened
+        if (succeeded && generation > requests.confirmedGeneration) {
+            requests.confirmed = opened
+            requests.confirmedGeneration = generation
+        }
         if (!succeeded && generation == requests.latestGeneration) requests.latestOpened = null
         requests.pending -= 1
         if (requests.pending == 0) openedStatusRequests.remove(queueId)

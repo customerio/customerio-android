@@ -231,4 +231,19 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         reopen.answer(succeeded = true)
         assertNotModifiedPollShows(opened = true)
     }
+
+    @Test
+    fun markMessageOpened_givenOlderSuccessArrivesLateAndReopenFails_expectNewestSuccessfulValue() {
+        val (open, unopen, reopen) = holdOpenedStatusRequests(3)
+        setOpened(true)
+        setOpened(false)
+        setOpened(true)
+
+        unopen.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
+        open.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = false)
+    }
 }

@@ -8,7 +8,9 @@
 #   --harness  default: the mobile-replay-harness checkout beside this repo
 #   --out      default: scenario-tests/build/datapipelines-replay-mutations
 # Env: REPLAY_REPS (default 1), REPLAY_PROCESSES (see run.sh).
-# Exit: 0 when every kind changed at least one scenario's grade, 1 otherwise or when a run's build failed.
+# Exit: 0 when every kind changed at least one scenario's grade, 1 when a kind changed none, 2 when a
+# run wasn't graded (its build failed, it has no manifest, rows are missing or the gate can't grade
+# them). A run that wasn't graded never counts as caught, and the next kind still runs.
 set -u
 cd "$(dirname "$0")/../.."
 
@@ -31,17 +33,17 @@ built() {
 }
 
 REPLAY_MUTATION="" scripts/datapipelines-replay/run.sh --harness "$harness" --out "$out/baseline" > /dev/null
-built "$out/baseline" baseline || exit 1
+built "$out/baseline" baseline || exit 2
 
-missed=0
+missed=0 ungraded=0
 for kind in drop duplicate wrong_user swap missing_field wrong_delivery; do
   REPLAY_MUTATION="$kind" scripts/datapipelines-replay/run.sh --harness "$harness" --out "$out/$kind" > /dev/null
   if ! built "$out/$kind" "$kind"; then
-    missed=1
+    ungraded=1
     continue
   fi
-  # Prints the kind's line; exits 1 when its grade changed nowhere or a run is missing its rows
-  python3 -I - "$kind" "$out/baseline/results" "$out/$kind/results" "$harness" <<'PY' || missed=1
+  # Prints the kind's line; exits 1 when its grade changed nowhere, 2 when a run wasn't graded
+  python3 -I - "$kind" "$out/baseline/results" "$out/$kind/results" "$harness" <<'PY'
 import json, pathlib, sys
 
 kind, baseline_dir, mutated_dir, harness = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), pathlib.Path(sys.argv[4])
@@ -58,8 +60,8 @@ def grades(directory):
         rows += [dict(json.loads(line), _dir=str(path.parent)) for line in path.read_text().splitlines() if line.strip()]
     ungraded = gate.grade_runs(rows, "android", harness / "scenarios/datapipelines")
     if ungraded:
-        print("%s: %d run(s) can't be graded, e.g. %s" % (kind, len(ungraded), ungraded[0]))
-        sys.exit(1)
+        print("%s: %d run(s) can't be graded, not graded: e.g. %s" % (kind, len(ungraded), ungraded[0]))
+        sys.exit(2)
     by_scenario = {}
     for row in rows:
         grade = (sorted((v["invariant"], v["detail"]) for v in row["violations"]), sorted(row["pinning"]), sorted(row["duplicates"]))
@@ -68,16 +70,22 @@ def grades(directory):
 
 baseline, mutated = grades(baseline_dir), grades(mutated_dir)
 if baseline is None or mutated is None:
-    print("%s: no rows to compare (%s has no manifest)" % (kind, baseline_dir if baseline is None else mutated_dir))
-    sys.exit(1)
+    print("%s: no rows to compare, not graded (%s has no manifest)" % (kind, baseline_dir if baseline is None else mutated_dir))
+    sys.exit(2)
 # A scenario or rep with no rows wasn't graded: compared, it would pass for a grade change
 unrun = sorted(name for name in baseline if [rep for rep, _ in baseline[name]] != [rep for rep, _ in mutated.get(name, [])])
 if unrun:
     print("%s: %d scenario(s) missing rows, not graded: %s" % (kind, len(unrun), " ".join(unrun)))
-    sys.exit(1)
+    sys.exit(2)
 changed = sorted(name for name in set(baseline) | set(mutated) if baseline.get(name) != mutated.get(name))
 print("%s: grade changed in %d of %d scenarios: %s" % (kind, len(changed), len(baseline), " ".join(changed) or "none"))
 sys.exit(0 if changed else 1)
 PY
+  case $? in
+    0) ;;
+    1) missed=1 ;;
+    *) ungraded=1 ;;
+  esac
 done
+[ "$ungraded" -ne 0 ] && exit 2
 exit $missed

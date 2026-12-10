@@ -23,6 +23,13 @@ class BatchUploadTest : JUnitTest() {
     private val uploadedBodies = mutableListOf<String>()
     private var uploadAttempts = 0
     private var now = 1_000L
+    private val failureStore = object : UploadFailureStore {
+        val counts = mutableMapOf<String, Int>()
+        override fun getFailureCount(writeKey: String): Int = counts[writeKey] ?: 0
+        override fun setFailureCount(writeKey: String, count: Int) {
+            counts[writeKey] = count
+        }
+    }
 
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -30,6 +37,7 @@ class BatchUploadTest : JUnitTest() {
                 diGraph {
                     sdk {
                         overrideDependency<Clock>(mockk { every { elapsedRealtime() } answers { now } })
+                        overrideDependency<UploadFailureStore>(failureStore)
                     }
                 }
                 sdkConfig {
@@ -170,5 +178,34 @@ class BatchUploadTest : JUnitTest() {
         queuedFileCount() shouldBeEqualTo 0
         uploadedBodies.size shouldBeEqualTo 3
         (0..2).forEach { i -> uploadedBodies.any { it.contains("\"event-$i\"") } shouldBeEqualTo true }
+    }
+
+    @Test
+    fun flush_givenUploadsFail_expectFailureCountSaved() = runTest {
+        failToConnect()
+
+        sdkInstance.track("event-0")
+        analytics.flush()
+        sdkInstance.track("event-1")
+        analytics.flush()
+
+        failureStore.counts.values.single() shouldBeEqualTo 1
+    }
+
+    @Test
+    fun flush_givenUploadsFailThenRecover_expectFailureCountCleared() = runTest {
+        failToConnect()
+        sdkInstance.track("event-0")
+        analytics.flush()
+        sdkInstance.track("event-1")
+        analytics.flush()
+
+        respondWith(200)
+        now += 34_000 // 30 s backoff plus up to 10% jitter
+        analytics.flush()
+        analytics.flush()
+
+        failureStore.counts.values.single() shouldBeEqualTo 0
+        queuedFileCount() shouldBeEqualTo 0
     }
 }

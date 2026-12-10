@@ -18,6 +18,7 @@ include ':core'
 include ':tracking-migration'
 include ':location'
 include ':geofence'
+include ':scenario-tests'
 
 // Note: :messaginginbox consumes Jist from the published Maven Central artifact
 // io.customer.android:jist (see messaginginbox/build.gradle) — no local include needed.

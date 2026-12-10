@@ -1,0 +1,33 @@
+import io.customer.android.Dependencies
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
+// The data-pipelines scenario suite: tests only, never published. It consumes the SDK modules as
+// dependencies, the way an app does, so the compiler holds it to their public and internal API.
+plugins {
+    id 'com.android.library'
+    id 'kotlin-android'
+}
+
+apply from: "${rootDir}/scripts/android-config.gradle"
+apply from: "${rootDir}/scripts/android-module-testing.gradle"
+
+android {
+    namespace 'io.customer.scenariotests'
+}
+
+tasks.withType(KotlinCompile).all {
+    kotlinOptions {
+        freeCompilerArgs += [
+                '-opt-in=io.customer.base.internal.InternalCustomerIOApi',
+        ]
+    }
+}
+
+dependencies {
+    testImplementation project(':datapipelines')
+    testImplementation project(':messagingpush')
+    testImplementation Dependencies.workManagerTesting
+    testImplementation Dependencies.kotlinxSerializationJson
+    // Parity mode hands Segment the runner's flush policy through the public builder, which takes Segment's types
+    testImplementation Dependencies.segment
+}

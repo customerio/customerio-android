@@ -108,6 +108,9 @@ internal class Queue(
     // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
     private val sseListRevisions = LongArray(QueueMessageList.values().size)
 
+    // Inbox deletes the server accepted; cached snapshots leave out only these. Guarded by queueCacheLock.
+    private val confirmedInboxDeletes = mutableSetOf<String>()
+
     // Visual-inbox data layer: templates/branding fetch orchestration.
     private val inboxRepository
         get() = SDKComponent.inboxRepository
@@ -195,8 +198,8 @@ internal class Queue(
                 if (requestKey == QueueFetchKey.from(state)) {
                     val owner = requestKey?.cacheOwner.orEmpty()
                     val cacheUrl = queueCacheUrl()
-                    val removed = QueueMessageList.values().associateWith(::removedIds)
                     synchronized(queueCacheLock) {
+                        val removed = QueueMessageList.values().associateWith(::removedIds)
                         val newerLists = QueueMessageList.values().filter { sseListRevisions[it.ordinal] != sseRevisions[it.ordinal] }
                         val body = withoutRemoved(keepCachedLists(responseBodyString, newerLists, cachedBody(preferenceStore, cacheUrl, owner)), removed)
                         preferenceStore.saveNetworkResponse(cacheUrl, body)
@@ -243,9 +246,8 @@ internal class Queue(
     }
 
     override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
-        val removed = removedIds(list)
         updateCachedList(list, streamKey, fromSse = true) { cached ->
-            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removed)?.also { messages ->
+            gson.fromJson(messagesJson, JsonArray::class.java)?.withoutRemoved(list, removedIds(list))?.also { messages ->
                 if (list == QueueMessageList.IN_APP) addCachedBroadcasts(messages, cached)
             }
         }
@@ -324,8 +326,13 @@ internal class Queue(
         if (removed.isNotEmpty()) removeAll { queueIdOf(it) in removed && (list == QueueMessageList.INBOX || !isBroadcast(it)) }
     }
 
-    private fun removedIds(list: QueueMessageList): Set<String> =
-        if (list == QueueMessageList.INBOX) state.deletedInboxMessageIds else state.shownMessageQueueIds
+    // Callers hold queueCacheLock. A delete the server hasn't accepted can still be retried or undone,
+    // so its message stays in the body a 304 replays.
+    private fun removedIds(list: QueueMessageList): Set<String> {
+        if (list != QueueMessageList.INBOX) return state.shownMessageQueueIds
+        confirmedInboxDeletes.retainAll(state.deletedInboxMessageIds)
+        return confirmedInboxDeletes.toSet()
+    }
 
     private fun queueIdOf(entry: JsonElement): String? =
         (entry as? JsonObject)?.get("queueId")?.takeIf { it.isJsonPrimitive }?.asString
@@ -608,6 +615,7 @@ internal class Queue(
             }
             runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
                 .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
+            synchronized(queueCacheLock) { confirmedInboxDeletes += message.queueId }
             removeFromCachedList(QueueMessageList.INBOX, message.queueId)
         }
     }

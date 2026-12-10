@@ -29,8 +29,10 @@ internal class CustomerIOEventPipeline(
     apiHost: String,
     httpConfig: HttpConfig?
 ) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost, httpConfig) {
-    // Null while Segment's constructor runs, which reads storage before this field is set.
-    private val uploadStorage: Storage? = SDKComponent.uploadFailureStore.let { failureStore ->
+    // Segment 1.25+ reads storage from EventPipeline's constructor, before this class's fields are
+    // set, so until then the getter returns Segment's own storage. A plain lazy override throws there.
+    private val gate: Lazy<Storage>? = lazy {
+        val failureStore = SDKComponent.uploadFailureStore
         SDKComponent.userJwtUploads.wrap(
             UploadGateStorage(
                 analytics.storage,
@@ -45,7 +47,7 @@ internal class CustomerIOEventPipeline(
     }
 
     override val storage: Storage
-        get() = uploadStorage ?: super.storage
+        get() = gate?.value ?: super.storage
 }
 
 /**

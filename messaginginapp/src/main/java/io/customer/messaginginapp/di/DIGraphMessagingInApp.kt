@@ -154,6 +154,7 @@ internal val SDKComponent.sseConnectionManager: SseConnectionManager
             sseDataParser = sseDataParser,
             anonymousMessageManager = anonymousMessageManager,
             inAppMessagingManager = inAppMessagingManager,
+            gistQueue = gistQueue,
             heartbeatTimer = heartbeatTimer,
             retryHelper = sseRetryHelper,
             scope = scopeProvider.inAppLifecycleScope

@@ -29,69 +29,41 @@ class CustomerIOConfigBuilder(
     private val applicationContext: Application,
     private val cdpApiKey: String
 ) {
-    /**
-     * Default values for CustomerIO SDK configuration.
-     * These defaults are used by both CustomerIOConfigBuilder and the deprecated CustomerIOBuilder.
-     */
-    internal companion object Defaults {
-        val logLevel: CioLogLevel = CioLogLevel.DEFAULT
-        val region: Region = Region.US
-        val apiHost: String? = null
-        val cdnHost: String? = null
-        val flushAt: Int = 20
-        val flushInterval: Int = 30
-        val flushPolicies: List<FlushPolicy> = emptyList()
-        val autoAddCustomerIODestination: Boolean = true
-        val trackApplicationLifecycleEvents: Boolean = true
-        val autoTrackDeviceAttributes: Boolean = true
-        val autoTrackActivityScreens: Boolean = false
-        val migrationSiteId: String? = null
-        val screenViewUse: ScreenView = ScreenView.All
-        val modules: List<CustomerIOModule<out CustomerIOModuleConfig>> = emptyList()
-
-        /**
-         * Region set by the app wins, then the region in the key prefix, then [region].
-         */
-        fun resolveRegion(cdpApiKey: String, region: Region?): Region {
-            return region ?: CioApiKey.region(cdpApiKey) ?: Defaults.region
-        }
-    }
-
     init {
         SDKComponent.setupAndroidComponent(context = applicationContext)
     }
 
     // Logging configuration
-    private var logLevel: CioLogLevel = Defaults.logLevel
+    private var logLevel: CioLogLevel = CioLogLevel.DEFAULT
 
     // Host Settings
-    // null means the region is picked from the key prefix, falling back to the default region
+    // null means the region is picked from the key prefix, falling back to US
     private var region: Region? = null
-    private var apiHost: String? = Defaults.apiHost
-    private var cdnHost: String? = Defaults.cdnHost
+    private var apiHost: String? = null
+    private var cdnHost: String? = null
 
     // Dispatching configuration
-    private var flushAt: Int = Defaults.flushAt
-    private var flushInterval: Int = Defaults.flushInterval
-    private var flushPolicies: List<FlushPolicy> = Defaults.flushPolicies
+    private var flushAt: Int = 20
+    private var flushInterval: Int = 30
+    private var flushPolicies: List<FlushPolicy> = emptyList()
 
     // Destination configuration
-    private var autoAddCustomerIODestination: Boolean = Defaults.autoAddCustomerIODestination
+    private var autoAddCustomerIODestination: Boolean = true
 
     // Lifecycle tracking
-    private var trackApplicationLifecycleEvents: Boolean = Defaults.trackApplicationLifecycleEvents
+    private var trackApplicationLifecycleEvents: Boolean = true
 
     // Track device information
-    private var autoTrackDeviceAttributes: Boolean = Defaults.autoTrackDeviceAttributes
+    private var autoTrackDeviceAttributes: Boolean = true
 
     // Track screen views for Activities
-    private var autoTrackActivityScreens: Boolean = Defaults.autoTrackActivityScreens
+    private var autoTrackActivityScreens: Boolean = false
 
     // Configuration options required for migration from earlier versions
-    private var migrationSiteId: String? = Defaults.migrationSiteId
+    private var migrationSiteId: String? = null
 
     // Determines how SDK should handle screen view events
-    private var screenViewUse: ScreenView = Defaults.screenViewUse
+    private var screenViewUse: ScreenView = ScreenView.All
 
     // List of modules to be initialized with the SDK
     private val modules: MutableList<CustomerIOModule<out CustomerIOModuleConfig>> = mutableListOf()
@@ -225,7 +197,7 @@ class CustomerIOConfigBuilder(
             applicationContext = applicationContext,
             cdpApiKey = cdpApiKey,
             logLevel = logLevel,
-            region = resolveRegion(cdpApiKey, region),
+            region = region ?: CioApiKey.region(cdpApiKey) ?: Region.US,
             apiHost = apiHost,
             cdnHost = cdnHost,
             flushAt = flushAt,

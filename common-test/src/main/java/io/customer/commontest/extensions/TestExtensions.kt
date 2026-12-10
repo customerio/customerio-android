@@ -8,7 +8,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.schedule
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 
 /**
  * Executes an action after a delay on the main thread and waits for completion.
@@ -40,16 +39,6 @@ inline fun postOnUiThread(
  */
 private val isMainThread: Boolean
     get() = Looper.myLooper() == Looper.getMainLooper()
-
-/**
- * Asserts that the current code is executing on the main thread.
- */
-fun assertOnMainThread() {
-    assertTrue(
-        "Expected to be on main thread but was on ${Thread.currentThread().name}",
-        isMainThread
-    )
-}
 
 /**
  * Asserts that the current code is executing on a background thread.

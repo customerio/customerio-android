@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
 import org.amshove.kluent.internal.assertEquals
 import org.json.JSONObject
 
@@ -87,8 +86,4 @@ internal val JsonObject.deviceToken: String?
 
 fun JsonObject.getStringAtPath(path: String): String? {
     return findAtPath(path).firstOrNull()?.content
-}
-
-fun JsonObject.getJsonObjectAtPath(path: String): JsonObject? {
-    return findAtPath(path).firstOrNull()?.jsonObject
 }

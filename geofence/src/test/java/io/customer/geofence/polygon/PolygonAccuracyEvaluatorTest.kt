@@ -137,15 +137,6 @@ class PolygonAccuracyEvaluatorTest {
         )
     )
 
-    private val wideGeometry = PolygonGeometry.from(
-        listOf(
-            point(-0.01, -0.01),
-            point(-0.01, 0.01),
-            point(0.01, 0.01),
-            point(0.01, -0.01)
-        )
-    )
-
     @Test
     fun decisiveEvidenceFor_whenAThinSpurDragsTheVenueScaleBelowAWhollyInsideFix_thenStillReturnsEnter() {
         // 100 m of error at the body's centre, ~150 m from every edge: the circle and a 20 m margin

@@ -24,32 +24,11 @@ buildscript {
 
 ## Configuration
 
-We can configure what we want to include in the `apiValidation` block.
-
-```groovy
-apiValidation {  
-  ignoredPackages += [  
-            'io/customer/base/extenstions',  
-            'io/customer/sdk/api',  
-            'io/customer/sdk/data/store',  
-            'io/customer/sdk/queue',  
-            'io/customer/sdk/extensions',  
-            'io/customer/sdk/util',  
-    ]  
-  
-  ignoredProjects += [  
-			'common-test'
-    ]  
-  
-  ignoredClasses.add("io.customer.messagingpush.BuildConfig")  
-  ignoredClasses.add("io.customer.messaginginapp.BuildConfig")  
-  ignoredClasses.add("io.customer.sdk.BuildConfig")  
-}
-```
+We configure what goes into the dumps in the `apiValidation` block of the root `build.gradle`.
 
  - **ignoredPackages** allows you to exclude some packages from validation.
  - **ignoredProjects** allows you to exclude non-published modules
- - **ignoredClasses** allows you to exclude classes from public api dump
+ - **nonPublicMarkers** allows you to exclude declarations marked with an annotation, such as `@InternalCustomerIOApi`
 
 > More configuration options can be found [here](https://github.com/Kotlin/binary-compatibility-validator#optional-parameters)
 

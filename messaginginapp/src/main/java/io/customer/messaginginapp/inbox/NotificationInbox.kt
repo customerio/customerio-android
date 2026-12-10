@@ -3,11 +3,13 @@ package io.customer.messaginginapp.inbox
 import androidx.annotation.MainThread
 import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
+import io.customer.messaginginapp.inbox.data.InboxSelection
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.core.util.Logger
+import java.util.Date
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -104,20 +106,24 @@ class NotificationInbox internal constructor(
 
     /**
      * Returns how many inbox messages the current user has, from local state (no network call).
-     * Always equals the size of the list [getMessages] returns for the same [topic].
+     * Counts the messages [getMessages] returns for the same [topic], leaving out any whose
+     * [InboxMessage.expiry] has passed.
      *
      * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
      *              If null, all messages are counted.
      */
     @JvmOverloads
     @Suppress("RedundantSuspendModifier") // suspend like getMessages, for API stability
-    suspend fun getTotalCount(topic: String? = null): Int =
-        currentState.inboxMessages.count { matchesTopic(it, topic) }
+    suspend fun getTotalCount(topic: String? = null): Int {
+        val now = Date()
+        return currentState.inboxMessages.count { countsTowardBadge(it, topic, now) }
+    }
 
     /**
      * Returns how many of the current user's inbox messages are unopened, from local state
      * (no network call). Counts the messages [getMessages] returns for the same [topic] that
-     * have [InboxMessage.opened] == false. Use it to drive an app icon or tab badge.
+     * have [InboxMessage.opened] == false, leaving out any whose [InboxMessage.expiry] has passed.
+     * Use it to drive an app icon or tab badge.
      *
      * @param topic Optional topic filter, matched the same way as [getMessages] (case-insensitive).
      *              If null, all messages are counted.
@@ -177,8 +183,15 @@ class NotificationInbox internal constructor(
         }
     }
 
-    private fun countUnopened(messages: Collection<InboxMessage>, topic: String?): Int =
-        messages.count { !it.opened && matchesTopic(it, topic) }
+    private fun countUnopened(messages: Collection<InboxMessage>, topic: String?): Int {
+        val now = Date()
+        return messages.count { !it.opened && countsTowardBadge(it, topic, now) }
+    }
+
+    // The messages the counts and mark all act on: the topic's list without expired messages,
+    // the same expiry rule as the visual inbox.
+    private fun countsTowardBadge(message: InboxMessage, topic: String?, now: Date): Boolean =
+        matchesTopic(message, topic) && !InboxSelection.isExpired(message, now)
 
     /**
      * Registers a listener for inbox changes.
@@ -225,7 +238,10 @@ class NotificationInbox internal constructor(
      * Must be called from main thread. The listener is immediately called with the current count,
      * then again only when the count changes (including 0 when the user is reset or logs out, unless
      * the next user's inbox loads first, in which case it goes straight to that user's count).
-     * The count always equals [getUnopenedCount] for the same [topic].
+     * The count always equals [getUnopenedCount] for the same [topic], so expired messages are
+     * left out. A message expiring is not an inbox change on its own: the count catches up at the
+     * next change, so add the listener again (for example when the app comes to the foreground)
+     * for a fresh value.
      *
      * IMPORTANT: Call [removeUnopenedCountListener] when done (e.g., in Activity.onDestroy or
      * Fragment.onDestroyView) to prevent memory leaks.
@@ -356,7 +372,8 @@ class NotificationInbox internal constructor(
     /**
      * Marks all of the current user's unopened inbox messages as opened/read.
      *
-     * Acts on the messages that are unopened when called; messages that arrive during or after
+     * Acts on the messages that are unopened when called, the same ones [getUnopenedCount] counts,
+     * so expired messages are left as they are; messages that arrive during or after
      * the call are left alone. Each message goes through [markMessageOpened], so each one is synced
      * with the server and tracks its opened metric. Local state, and so [getUnopenedCount], is
      * updated by the time this returns; the server calls finish in the background.
@@ -372,7 +389,8 @@ class NotificationInbox internal constructor(
         val snapshot = currentState
         // Includes the session, so a logout and login as the same user also counts as a change.
         val identity = QueueFetchKey.from(snapshot)
-        val unopened = snapshot.inboxMessages.filter { !it.opened && matchesTopic(it, topic) }
+        val now = Date()
+        val unopened = snapshot.inboxMessages.filter { !it.opened && countsTowardBadge(it, topic, now) }
         for (message in unopened) {
             if (QueueFetchKey.from(currentState) != identity) {
                 logger.debug("Inbox user changed while marking all messages opened, stopping")

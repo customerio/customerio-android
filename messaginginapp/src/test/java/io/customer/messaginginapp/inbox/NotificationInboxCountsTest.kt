@@ -25,6 +25,7 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.core.util.ScopeProvider
 import io.customer.sdk.events.Metric
+import java.util.Date
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -121,6 +122,19 @@ class NotificationInboxCountsTest : IntegrationTest() {
     }
 
     @Test
+    fun getCounts_givenExpiredMessage_expectLeftOutButStillListed() = runTest {
+        setInbox(
+            createInboxMessage(queueId = "old", expiry = Date(1_000), opened = false),
+            createInboxMessage(queueId = "current", expiry = Date(System.currentTimeMillis() + 3_600_000), opened = false),
+            createInboxMessage(queueId = "forever", opened = false)
+        )
+
+        inbox.getMessages().size shouldBeEqualTo 3
+        inbox.getTotalCount() shouldBeEqualTo 2
+        inbox.getUnopenedCount() shouldBeEqualTo 2
+    }
+
+    @Test
     fun getCounts_givenEmptyInbox_expectZero() = runTest {
         inbox.getTotalCount() shouldBeEqualTo 0
         inbox.getUnopenedCount() shouldBeEqualTo 0
@@ -157,6 +171,17 @@ class NotificationInboxCountsTest : IntegrationTest() {
     @Test
     fun addUnopenedCountListener_givenListenerAdded_expectCurrentCountImmediately() {
         setInbox(createInboxMessage(queueId = "q1", opened = false), createInboxMessage(queueId = "q2", opened = true))
+        flush()
+        val listener = RecordingCountListener()
+
+        inbox.addUnopenedCountListener(listener)
+
+        listener.counts shouldBeEqualTo listOf(1)
+    }
+
+    @Test
+    fun addUnopenedCountListener_givenExpiredMessage_expectLeftOut() {
+        setInbox(createInboxMessage(queueId = "old", expiry = Date(1_000), opened = false), createInboxMessage(queueId = "q1", opened = false))
         flush()
         val listener = RecordingCountListener()
 
@@ -273,6 +298,20 @@ class NotificationInboxCountsTest : IntegrationTest() {
         inbox.getTotalCount() shouldBeEqualTo 3
         recordingGistQueue.openedCalls.sortedBy { it.first } shouldBeEqualTo listOf("q1" to true, "q3" to true)
         recordingEventBus.openedMetricDeliveryIds.sorted() shouldBeEqualTo listOf("d1", "d3")
+    }
+
+    @Test
+    fun markAllMessagesOpened_givenExpiredMessage_expectLeftUnopenedWithNoServerCallOrMetric() = runTest {
+        setInbox(
+            createInboxMessage(queueId = "old", deliveryId = "d-old", expiry = Date(1_000), opened = false),
+            createInboxMessage(queueId = "q1", deliveryId = "d1", opened = false)
+        )
+
+        inbox.markAllMessagesOpened()
+
+        inbox.getMessages().first { it.queueId == "old" }.opened shouldBeEqualTo false
+        recordingGistQueue.openedCalls shouldBeEqualTo listOf("q1" to true)
+        recordingEventBus.openedMetricDeliveryIds shouldBeEqualTo listOf("d1")
     }
 
     @Test

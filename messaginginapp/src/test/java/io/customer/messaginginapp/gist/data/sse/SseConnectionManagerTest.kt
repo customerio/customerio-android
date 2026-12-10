@@ -607,6 +607,7 @@ class SseConnectionManagerTest : JUnitTest() {
             sseDataParser = sseDataParser,
             anonymousMessageManager = anonymousMessageManager,
             inAppMessagingManager = inAppMessagingManager,
+            gistQueue = gistQueue,
             heartbeatTimer = HeartbeatTimer(sseLogger, testScope),
             retryHelper = retryHelper,
             scope = testScope

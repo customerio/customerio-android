@@ -12,6 +12,10 @@ import com.segment.analytics.kotlin.core.CoroutineConfiguration
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.Settings
 import com.segment.analytics.kotlin.core.emptyJsonObject
+import com.segment.analytics.kotlin.core.retry.BackoffConfig
+import com.segment.analytics.kotlin.core.retry.HttpConfig
+import com.segment.analytics.kotlin.core.retry.RateLimitConfig
+import com.segment.analytics.kotlin.core.retry.RetryBehavior
 import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.di.segmentCoroutineConfiguration
@@ -52,9 +56,27 @@ internal fun updateAnalyticsConfig(
     this.apiHost = moduleConfig.apiHost
     this.cdnHost = moduleConfig.cdnHost
     this.errorHandler = errorHandler
+    this.httpConfig = uploadHttpConfig
     // Tests only: answer Segment's requests without a network
     this.requestFactory = SDKComponent.segmentRequestFactory
         ?: UserJwtRequestFactory { SDKComponent.userJwtUploads.token() }
+}
+
+/**
+ * How Segment retries event uploads. The CDP edge answers 401 for a batch it refused only because
+ * the user JWT expired less than an hour ago; Segment keeps that file and resends it with backoff,
+ * and each resend carries the app's next token ([UserJwtUploads][io.customer.datapipelines.network.UserJwtUploads]).
+ * Past the hour the edge answers 200 and drops those events, so the file is removed. Rate limiting
+ * is on too: with only backoff on, Segment drops a batch answered 429.
+ */
+internal val uploadHttpConfig: HttpConfig = BackoffConfig().let { backoff ->
+    HttpConfig(
+        rateLimitConfig = RateLimitConfig(enabled = true),
+        backoffConfig = backoff.copy(
+            enabled = true,
+            statusCodeOverrides = backoff.statusCodeOverrides + (401 to RetryBehavior.RETRY)
+        )
+    )
 }
 
 /**

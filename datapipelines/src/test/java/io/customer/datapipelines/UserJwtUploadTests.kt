@@ -2,6 +2,7 @@ package io.customer.datapipelines
 
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.HTTPClient
+import com.segment.analytics.kotlin.core.retry.SystemTimeProvider
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.network.UserJwtRequestFactory
@@ -19,6 +20,7 @@ import io.customer.sdk.data.store.GlobalPreferenceStore
 import io.customer.sdk.util.EventNames
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -39,8 +41,12 @@ class UserJwtUploadTests : JUnitTest() {
     private lateinit var globalPreferenceStore: GlobalPreferenceStore
     private lateinit var deviceStore: DeviceStore
     private lateinit var outputReaderPlugin: OutputReaderPlugin
+    private var nowMs = 1_000_000L
 
     override fun setup(testConfig: TestConfig) {
+        // Segment's upload pipeline reads this clock to decide when a failed batch is due again.
+        mockkConstructor(SystemTimeProvider::class)
+        every { anyConstructed<SystemTimeProvider>().currentTimeMillis() } answers { nowMs }
         super.setup(testConfig)
         globalPreferenceStore = SDKComponent.android().globalPreferenceStore
         deviceStore = SDKComponent.android().deviceStore
@@ -194,18 +200,33 @@ class UserJwtUploadTests : JUnitTest() {
     }
 
     @Test
-    fun upload_givenEdgeAnswers429ForAnExpiredToken_resendsTheSameEventsWithTheNextToken() {
+    fun upload_givenEdgeAnswers401ForAnExpiredToken_resendsTheSameEventsWithTheNextToken() {
         val expired = jwt(sub = "cio_1a2b3c", uid = "alex", exp = 1)
         val fresh = jwt(sub = "cio_1a2b3c", uid = "alex")
-        val uploads = captureUploads { token -> if (token == expired) 429 else 200 }
+        val uploads = captureUploads { token -> if (token == expired) 401 else 200 }
         sdkInstance.setUserJwt(expired)
         analytics.flush()
 
         sdkInstance.setUserJwt(fresh)
         analytics.flush()
+        nowMs += 60_000
+        analytics.flush()
 
         uploads.map { it.first } shouldBeEqualTo listOf(expired, fresh)
         uploads[1].second shouldBeEqualTo uploads[0].second
+    }
+
+    @Test
+    fun upload_givenEdgeAnswers400_dropsTheBatch() {
+        val token = jwt(sub = "cio_1a2b3c", uid = "alex")
+        val uploads = captureUploads { 400 }
+        sdkInstance.setUserJwt(token)
+        analytics.flush()
+
+        nowMs += 60_000
+        analytics.flush()
+
+        uploads.size shouldBeEqualTo 1
     }
 
     // Answers each event upload with the status [statusFor] gives its token (200 by default) and

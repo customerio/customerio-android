@@ -109,12 +109,14 @@ class CustomerIODestination : DestinationPlugin(), VersionedPlugin, Subscriber {
                 key,
                 configuration.writeKey,
                 flushPolicies,
-                configuration.apiHost
+                configuration.apiHost,
+                configuration.httpConfig
             ) {
-                // Keeps each upload file to one user's events, sent with that user's token.
-                private val uploadStorage by lazy { SDKComponent.userJwtUploads.wrap(super.storage) }
+                // Keeps each upload file to one user's events, sent with that user's token. Null while
+                // Segment's constructor runs, which reads storage before this field is set.
+                private val uploadStorage: Storage? = SDKComponent.userJwtUploads.wrap(super.storage)
                 override val storage: Storage
-                    get() = uploadStorage
+                    get() = uploadStorage ?: super.storage
             }
 
             analyticsScope.launch(analyticsDispatcher) {

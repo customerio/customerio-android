@@ -7,6 +7,8 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.handoff.SegmentGateway
 import io.customer.datapipelines.network.UserJwtUploads
+import io.customer.datapipelines.plugins.UploadFailureStore
+import io.customer.datapipelines.plugins.UploadFailureStoreImpl
 import io.customer.sdk.DataPipelinesLogger
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.extensions.getOrNull
@@ -54,3 +56,6 @@ internal val SDKComponent.dataPipelinesLogger: DataPipelinesLogger
 @OptIn(InternalCustomerIOApi::class)
 internal val SDKComponent.userJwtUploads: UserJwtUploads
     get() = singleton<UserJwtUploads> { UserJwtUploads(userJwtStore) }
+
+internal val SDKComponent.uploadFailureStore: UploadFailureStore
+    get() = singleton<UploadFailureStore> { UploadFailureStoreImpl(android().applicationContext) }

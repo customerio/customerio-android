@@ -286,6 +286,24 @@ class NotificationInboxCountsTest : IntegrationTest() {
     }
 
     @Test
+    fun addUnopenedCountListener_givenEarlierListenerMarksMessageOpened_expectLaterListenerGetsNoStaleCount() = runTest {
+        val q1 = createInboxMessage(queueId = "q1", opened = false)
+        val later = RecordingCountListener()
+        // Registered first, so it is called first in the same delivery batch and opens the message.
+        val opener = NotificationInboxUnopenedCountListener { count ->
+            if (count == 1) inbox.markMessageOpened(q1)
+        }
+        inbox.addUnopenedCountListener(opener)
+        inbox.addUnopenedCountListener(later)
+
+        setInbox(q1)
+        flush()
+
+        later.counts shouldBeEqualTo listOf(0)
+        inbox.getUnopenedCount() shouldBeEqualTo 0
+    }
+
+    @Test
     fun addUnopenedCountListener_givenSameListenerAndTopicTwice_expectOneCallbackPerChange() {
         val listener = RecordingCountListener()
         inbox.addUnopenedCountListener(listener)

@@ -274,17 +274,17 @@ class NotificationInbox internal constructor(
 
     /**
      * Delivers the current count on the main thread to each count listener still registered
-     * whose count changed. The count is worked out from the inbox right before delivery, so a
-     * queued delivery can't bring back a count that a later change or an expiry made stale.
+     * whose count changed. Each listener's count is worked out from the inbox right before its
+     * delivery, so a queued delivery, or an earlier listener's change, can't leave a stale count.
      */
     private fun notifyAllCountListeners() {
         if (countListeners.isEmpty()) return
         val registrations = countListeners.toList()
         coroutineScope.launch(dispatchersProvider.main) {
-            val messages = currentState.inboxMessages
             registrations.forEach { registration ->
                 if (registration in countListeners) {
-                    deliverCount(registration, countUnopened(messages, registration.topic))
+                    // Read per listener: an earlier listener's callback can change the inbox.
+                    deliverCount(registration, countUnopened(currentState.inboxMessages, registration.topic))
                 }
             }
         }

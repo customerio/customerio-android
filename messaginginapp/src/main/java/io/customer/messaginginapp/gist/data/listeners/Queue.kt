@@ -433,6 +433,9 @@ internal class Queue(
     }
 
     override fun logOpenedStatus(message: InboxMessage, opened: Boolean) {
+        // Cached before the request so a 304 replayed while it is in flight keeps the change
+        val previousOpenedStatus = inAppPreferenceStore.getInboxMessageOpenedStatus(message.queueId)
+        inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, opened)
         scope.launch {
             try {
                 logger.debug("Updating inbox message ${message.toLogString()} opened status to: $opened")
@@ -442,10 +445,15 @@ internal class Queue(
                     sessionId = state.sessionId,
                     body = mapOf("opened" to opened)
                 )
-                // Cache the opened status locally for 304 responses
+                // Cached again in case a 200 fetched meanwhile cleared it
                 inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, opened)
             } catch (e: Exception) {
                 logger.error("Failed to update inbox message ${message.toLogString()} opened status: ${e.message}")
+                if (previousOpenedStatus == null) {
+                    inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
+                } else {
+                    inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, previousOpenedStatus)
+                }
             }
         }
     }

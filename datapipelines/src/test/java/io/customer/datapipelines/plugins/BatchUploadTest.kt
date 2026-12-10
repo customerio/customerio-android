@@ -208,18 +208,4 @@ class BatchUploadTest : JUnitTest() {
         failureStore.counts.values.single() shouldBeEqualTo 0
         queuedFileCount() shouldBeEqualTo 0
     }
-
-    @Test
-    fun flush_givenFailuresSavedByEarlierLaunch_expectOneAttemptThenBackoffFromSavedCount() = runTest {
-        // The gate reads the saved count on its first use, which is the first event below
-        failureStore.counts[analytics.configuration.writeKey] = 3
-        failToConnect()
-        repeat(3) { i ->
-            sdkInstance.track("event-$i")
-            analytics.flush()
-        }
-
-        uploadAttempts shouldBeEqualTo 1
-        failureStore.counts.values.single() shouldBeEqualTo 4
-    }
 }

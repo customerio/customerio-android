@@ -8,6 +8,7 @@ import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.network.UserJwtRequestFactory
 import io.customer.datapipelines.plugins.CustomerIODestination
 import io.customer.datapipelines.testutils.core.JUnitTest
+import io.customer.datapipelines.testutils.core.testConfiguration
 import io.customer.datapipelines.testutils.extensions.deviceToken
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
 import io.customer.datapipelines.testutils.utils.identifyEvents
@@ -15,6 +16,7 @@ import io.customer.datapipelines.testutils.utils.trackEvents
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.identity.UserJwtStore
 import io.customer.sdk.core.identity.userJwtStore
+import io.customer.sdk.core.util.Clock
 import io.customer.sdk.data.store.DeviceStore
 import io.customer.sdk.data.store.GlobalPreferenceStore
 import io.customer.sdk.util.EventNames
@@ -44,10 +46,16 @@ class UserJwtUploadTests : JUnitTest() {
     private var nowMs = 1_000_000L
 
     override fun setup(testConfig: TestConfig) {
-        // Segment's upload pipeline reads this clock to decide when a failed batch is due again.
+        // Segment's per-batch backoff and the SDK's upload gate both read the time to decide when an upload is due again.
         mockkConstructor(SystemTimeProvider::class)
         every { anyConstructed<SystemTimeProvider>().currentTimeMillis() } answers { nowMs }
-        super.setup(testConfig)
+        super.setup(
+            testConfig + testConfiguration {
+                diGraph {
+                    sdk { overrideDependency<Clock>(mockk { every { elapsedRealtime() } answers { nowMs } }) }
+                }
+            }
+        )
         globalPreferenceStore = SDKComponent.android().globalPreferenceStore
         deviceStore = SDKComponent.android().deviceStore
         every { deviceStore.buildDeviceAttributes() } returns emptyMap()

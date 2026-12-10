@@ -16,6 +16,7 @@ import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.TestRunPlugin
+import io.customer.datapipelines.testutils.utils.useTestStartupQueue
 import io.customer.sdk.core.util.Logger
 import io.mockk.mockk
 import io.mockk.verify
@@ -135,7 +136,9 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
             trackApplicationLifecycleEvents = true
             autoAddSegmentDestination = false
         }
-        val analytics = object : Analytics(configuration, TestCoroutineConfiguration(UnconfinedTestDispatcher())) {}
+        val analytics = object : Analytics(configuration, TestCoroutineConfiguration(UnconfinedTestDispatcher())) {}.apply {
+            useTestStartupQueue()
+        }
         val lifecyclePlugin = AndroidLifecyclePlugin()
         analytics.add(lifecyclePlugin)
         val tracks = mutableListOf<TrackEvent>()

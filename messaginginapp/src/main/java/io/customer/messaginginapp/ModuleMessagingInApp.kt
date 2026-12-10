@@ -174,10 +174,6 @@ class ModuleMessagingInApp(
         SDKComponent.gistCustomAttributes[key] = value
     }
 
-    private fun removeCustomAttribute(key: String) {
-        SDKComponent.gistCustomAttributes.remove(key)
-    }
-
     private fun clearCustomAttributes() {
         SDKComponent.gistCustomAttributes.clear()
     }

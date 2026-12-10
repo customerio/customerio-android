@@ -4,14 +4,16 @@ import io.customer.messaginginapp.state.InAppMessagingState
 
 /**
  * The identity a queue request is made for, resolved the same way
- * [io.customer.messaginginapp.gist.data.NetworkUtilities.addCommonHeaders] picks the user token header,
- * within the session it was made in. Reset starts a new session, so a request from before a logout is
- * never shared with, or applied to, the session after it, even for the same user.
+ * [io.customer.messaginginapp.gist.data.NetworkUtilities.addCommonHeaders] picks the user token and
+ * workspace headers, within the session it was made in. Reset starts a new session, so a request from before
+ * a logout is never shared with, or applied to, the session after it, even for the same user.
  */
 internal data class QueueFetchKey(
     val userToken: String,
     val isAnonymous: Boolean,
     val sessionId: String = "",
+    val workspace: String = "",
+    val dataCenter: String = "",
     // Gist serves the queue of the person the JWT names, so a body fetched with one JWT is never
     // the answer for another.
     val userJwt: String? = null
@@ -22,11 +24,11 @@ internal data class QueueFetchKey(
      * keeps the cached body.
      */
     val cacheOwner: String
-        get() = "${if (isAnonymous) "anonymous" else "identified"}:$userToken" + if (userJwt != null) ":signed" else ""
+        get() = "${if (isAnonymous) "anonymous" else "identified"}:$dataCenter:$workspace:$userToken" + if (userJwt != null) ":signed" else ""
 
     // The data class's toString would print the JWT.
     override fun toString(): String =
-        "QueueFetchKey(userToken=$userToken, isAnonymous=$isAnonymous, sessionId=$sessionId, hasUserJwt=${userJwt != null})"
+        "QueueFetchKey(userToken=$userToken, isAnonymous=$isAnonymous, sessionId=$sessionId, workspace=$workspace, dataCenter=$dataCenter, hasUserJwt=${userJwt != null})"
 
     companion object {
         fun from(state: InAppMessagingState): QueueFetchKey? {
@@ -35,6 +37,8 @@ internal data class QueueFetchKey(
                 userToken = userToken,
                 isAnonymous = state.userId == null,
                 sessionId = state.sessionId,
+                workspace = state.publicKey ?: state.siteId,
+                dataCenter = state.dataCenter,
                 userJwt = state.activeUserJwt
             )
         }

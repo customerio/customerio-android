@@ -11,7 +11,7 @@ import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
-import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
 import io.customer.messagingpush.di.pushModuleConfig
@@ -474,21 +474,5 @@ internal class LiveNotificationHandler(
         } catch (e: JSONException) {
             raw
         }
-    }
-
-    private fun createIntentForNotificationClick(
-        context: Context,
-        requestCode: Int,
-        payload: CustomerIOParsedPushPayload
-    ): PendingIntent {
-        val notifyIntent = Intent(context, NotificationClickReceiverActivity::class.java)
-        notifyIntent.putExtra(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA, payload)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            notifyIntent,
-            flags
-        )
     }
 }

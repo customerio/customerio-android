@@ -24,11 +24,9 @@ object Versions {
     internal const val ANDROIDX_ANNOTATIONS = "1.9.1"
 
     internal const val COROUTINES = "1.10.2"
-    internal const val DOKKA = "1.9.20"
     internal const val JUNIT_BOM = "5.9.3"
     internal const val ESPRESSO = "3.7.0"
     internal const val FIREBASE_MESSAGING = "26.0.0"
-    internal const val GRADLE_NEXUS_PUBLISH_PLUGIN = "2.0.0"
     internal const val ANDROID_PUBLISH_PLUGIN = "0.1.0"
     internal const val GOOGLE_PLAY_SERVICES_BASE = "18.11.1"
     internal const val GOOGLE_SERVICES_PLUGIN = "4.4.2"

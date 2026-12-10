@@ -198,17 +198,19 @@ class NotificationInboxCountsTest : IntegrationTest() {
     fun addUnopenedCountListener_givenMessageExpiresBeforeQueuedUpdateIsDelivered_expectNoStaleCount() {
         // Main only runs when the test advances it, so an inbox update's delivery stays queued.
         val main = StandardTestDispatcher()
+        var now = 1_000_000L
         val queuedInbox = NotificationInbox(
             logger = SDKComponent.logger,
             coroutineScope = CoroutineScope(main),
             dispatchersProvider = QueuedMainDispatchers(main),
-            inAppMessagingManager = manager
+            inAppMessagingManager = manager,
+            clock = { Date(now) }
         )
         val listener = RecordingCountListener()
         queuedInbox.addUnopenedCountListener(listener)
-        setInbox(createInboxMessage(queueId = "q1", expiry = Date(System.currentTimeMillis() + 100), opened = false))
+        setInbox(createInboxMessage(queueId = "q1", expiry = Date(now + 100), opened = false))
         flush()
-        Thread.sleep(200)
+        now += 200
         // The message has expired; the app adds the listener again, for example on foreground.
         queuedInbox.addUnopenedCountListener(listener)
 

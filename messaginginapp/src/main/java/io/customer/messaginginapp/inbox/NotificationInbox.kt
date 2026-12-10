@@ -32,7 +32,9 @@ class NotificationInbox internal constructor(
     private val logger: Logger,
     private val coroutineScope: CoroutineScope,
     private val dispatchersProvider: DispatchersProvider,
-    private val inAppMessagingManager: InAppMessagingManager
+    private val inAppMessagingManager: InAppMessagingManager,
+    // Tests pass a fake clock to expire messages without waiting.
+    private val clock: () -> Date = { Date() }
 ) {
     private val currentState: InAppMessagingState
         get() = inAppMessagingManager.getCurrentState()
@@ -115,7 +117,7 @@ class NotificationInbox internal constructor(
     @JvmOverloads
     @Suppress("RedundantSuspendModifier") // suspend like getMessages, for API stability
     suspend fun getTotalCount(topic: String? = null): Int {
-        val now = Date()
+        val now = clock()
         return currentState.inboxMessages.count { countsTowardBadge(it, topic, now) }
     }
 
@@ -184,7 +186,7 @@ class NotificationInbox internal constructor(
     }
 
     private fun countUnopened(messages: Collection<InboxMessage>, topic: String?): Int {
-        val now = Date()
+        val now = clock()
         return messages.count { !it.opened && countsTowardBadge(it, topic, now) }
     }
 
@@ -389,7 +391,7 @@ class NotificationInbox internal constructor(
         val snapshot = currentState
         // Includes the session, so a logout and login as the same user also counts as a change.
         val identity = QueueFetchKey.from(snapshot)
-        val now = Date()
+        val now = clock()
         val unopened = snapshot.inboxMessages.filter { !it.opened && countsTowardBadge(it, topic, now) }
         for (message in unopened) {
             val state = currentState
@@ -400,7 +402,7 @@ class NotificationInbox internal constructor(
             // Checked again on the current copy, so a message that expired since it was picked
             // is left alone, as on web.
             val current = state.inboxMessages.firstOrNull { it.queueId == message.queueId } ?: message
-            if (InboxSelection.isExpired(current, Date())) continue
+            if (InboxSelection.isExpired(current, clock())) continue
             markMessageOpened(message)
         }
     }

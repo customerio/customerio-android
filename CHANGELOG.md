@@ -1,13 +1,20 @@
-## [5.3.0](https://github.com/customerio/customerio-android/compare/5.2.1...5.3.0) (2026-12-11)
+## [5.3.0](https://github.com/customerio/customerio-android/compare/5.2.0...5.3.0) (2026-12-11)
+
+5.2.1 was tagged but never reached Maven Central, so its fix ships here.
 
 ### Features
 
 * **messaginginapp:** add inbox counts, an unopened count listener and mark all as opened ([#1006](https://github.com/customerio/customerio-android/issues/1006)) ([3e7d80f](https://github.com/customerio/customerio-android/commit/3e7d80ff84f09d1add8f752d48ce7664911835b6))
 
-## [5.2.1](https://github.com/customerio/customerio-android/compare/5.2.0...5.2.1) (2026-11-27)
-
 ### Bug Fixes
 
+* **datapipelines:** when every upload fails (for example, when `cdp.customer.io` is blocked), back off instead of retrying every queued batch on every flush, and keep the backoff across app restarts. Queued events are kept and sent once uploads succeed ([#996](https://github.com/customerio/customerio-android/issues/996), [#1001](https://github.com/customerio/customerio-android/issues/1001)) ([cdf558f](https://github.com/customerio/customerio-android/commit/cdf558fe7cb335126f6cb00dab4c60e8644b4d9d), [3a5115a](https://github.com/customerio/customerio-android/commit/3a5115ab59b412841562a5c27cb477828dc10a13))
+* **datapipelines:** update Segment analytics-kotlin to 1.27.0. Apps that also use Segment directly, at any version up to 1.27.0, now build and run. If your app forces or strictly pins an older Segment version, remove that pin, or the app will crash at launch ([#1005](https://github.com/customerio/customerio-android/issues/1005)) ([e1762f7](https://github.com/customerio/customerio-android/commit/e1762f7f612f773e54c7d4d7aba2c1669e04bb0f))
+* **datapipelines:** keep queued event batches in the SDK's own folder. In apps that also run Segment's own Android SDK, the two used to upload each other's queued batches to the wrong place, and those events were lost. Batches already queued move over on the first launch after the update. If your app runs both SDKs, initialize Customer.io before Segment's SDK ([#1009](https://github.com/customerio/customerio-android/issues/1009)) ([9aabb27](https://github.com/customerio/customerio-android/commit/9aabb27f3b0a4eff6d7fe3294473cbe8530ff77d))
+* **messaginginapp:** time out an SSE connection the server never answers ([#1003](https://github.com/customerio/customerio-android/issues/1003)) ([95f22d4](https://github.com/customerio/customerio-android/commit/95f22d49c9006fdec65c58c95c4b7074888e5c13))
+* **messaginginapp:** keep messages delivered over SSE when a later poll returns 304 ([#999](https://github.com/customerio/customerio-android/issues/999)) ([3485a27](https://github.com/customerio/customerio-android/commit/3485a274fd8e8271d4e9d411e4c8a2c4f621b5cc))
+* **messaginginapp:** retry a failed inbox delete after the next fetch ([#1002](https://github.com/customerio/customerio-android/issues/1002)) ([4741973](https://github.com/customerio/customerio-android/commit/47419739e89012683b663753fa74d95ed23da523))
+* **messaginginapp:** keep a just-opened inbox message opened across a 304 poll ([#1008](https://github.com/customerio/customerio-android/issues/1008)) ([bf1d161](https://github.com/customerio/customerio-android/commit/bf1d16195a532e82144b6bac1219e6b5b8134edc))
 * **in-app:** do not launch a modal while no activity is resumed ([#989](https://github.com/customerio/customerio-android/issues/989)) ([c8d507d](https://github.com/customerio/customerio-android/commit/c8d507d12bd53e1d1b3bb9c1b44e131a583e00b8))
 
 ## [5.2.0](https://github.com/customerio/customerio-android/compare/5.1.2...5.2.0) (2026-11-26)

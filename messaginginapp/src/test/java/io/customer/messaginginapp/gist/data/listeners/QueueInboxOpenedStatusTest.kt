@@ -32,10 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import retrofit2.Response
 
-/**
- * A 304 replays the last cached queue body, so the opened status the user set locally has to be
- * applied over it from the moment the change is sent, and match the server again if the request fails.
- */
+/** Opened status a 304 replay shows while opened-status requests are in flight or fail. */
 @RunWith(RobolectricTestRunner::class)
 class QueueInboxOpenedStatusTest : IntegrationTest() {
 
@@ -82,13 +79,13 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     }
 
     // The server's view of the message, served fresh (200) or replayed from the cached body (304).
-    private fun fetch(fromCache: Boolean) {
+    private fun fetch(fromCache: Boolean, serverOpened: Boolean = false) {
         val response: Response<QueueMessagesResponse> = mockk(relaxed = true) {
             every { code() } returns 200
             every { isSuccessful() } returns true
             every { headers() } returns if (fromCache) Headers.headersOf("X-CIO-MOBILE-SDK-Cache", "true") else Headers.headersOf()
             every { body() } returns QueueMessagesResponse(
-                inboxMessages = listOf(InboxMessageResponse(queueId = "q1", deliveryId = "d1", sentAt = Date(0), opened = false))
+                inboxMessages = listOf(InboxMessageResponse(queueId = "q1", deliveryId = "d1", sentAt = Date(0), opened = serverOpened))
             )
         }
         coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns response
@@ -149,13 +146,14 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     }
 
     @Test
-    fun markMessageOpened_givenRequestFails_expectNotModifiedPollShowsServerStatus() {
+    fun markMessageUnopened_givenRequestFails_expectNotModifiedPollShowsServerStatus() {
+        fetch(fromCache = false, serverOpened = true)
         coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } throws IOException("offline")
 
-        setOpened(true)
-        fetch(fromCache = true)
+        setOpened(false)
+        fetch(fromCache = true, serverOpened = true)
 
-        assertEquals(false, currentMessage().opened)
+        assertEquals(true, currentMessage().opened)
     }
 
     @Test

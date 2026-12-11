@@ -169,8 +169,27 @@ class FCMTokenProviderTest : JUnit5Test() {
         runScheduledRetry()
 
         scheduledRetries shouldHaveSize 1
+        verify(exactly = 1) { mockTokenSource.fetchToken() }
         assertCalledNever { mockEventBus.publish(any()) }
         completions shouldBeEqualTo 1
+    }
+
+    @Test
+    fun getCurrentToken_givenTokenRegisteredBeforeFetchFails_expectNothingReported() {
+        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returns ConnectionResult.SUCCESS
+        val task = failingTask(IOException("AUTHENTICATION_FAILED"))
+        val listener = slot<OnCompleteListener<DeviceToken>>()
+        // Holds the failure until the token has registered
+        every { task.addOnCompleteListener(capture(listener)) } returns task
+        every { mockTokenSource.fetchToken() } returns task
+        var result: DeviceToken? = DeviceToken("unset", DeviceTokenType.TOKEN)
+
+        tokenProvider.getCurrentToken { result = it }
+        publishTokenRegistered()
+        listener.captured.onComplete(task)
+
+        assertCalledNever { mockEventBus.publish(any()) }
+        result shouldBeEqualTo null
     }
 
     @Test

@@ -37,7 +37,8 @@ internal class FCMTokenProviderImpl(
     private val scheduleRetry: (delayMillis: Long, retry: () -> Unit) -> Unit
 ) : DeviceTokenProvider {
 
-    // Counts token registrations from any source (e.g. onNewToken), so a fetch started earlier can tell one arrived
+    // Counts token registrations seen on the bus from any source (e.g. onNewToken), including ones replayed from
+    // earlier in this process, so a fetch can tell a token has registered since it started
     private val tokenRegistrations = AtomicInteger()
 
     init {
@@ -93,19 +94,23 @@ internal class FCMTokenProviderImpl(
     // A transient error (e.g. offline) is retried, and reported only if it outlasts every retry
     private fun onFetchFailed(detail: String, attempt: Int, registrationsAtStart: Int, onComplete: (DeviceToken?) -> Unit) {
         // A token registered meanwhile, so this failure must not retry or report no_token over it
-        if (tokenRegistrations.get() != registrationsAtStart) {
+        if (tokenRegisteredSince(registrationsAtStart)) {
             onComplete(null)
             return
         }
         val retryDelay = RETRY_DELAYS_MILLIS.getOrNull(attempt)
         if (detail in TRANSIENT_DETAILS && retryDelay != null) {
             pushLogger.logTokenFetchRetryScheduled(detail, retryDelay)
-            scheduleRetry(retryDelay) { fetchToken(attempt + 1, registrationsAtStart, onComplete) }
+            scheduleRetry(retryDelay) {
+                if (tokenRegisteredSince(registrationsAtStart)) onComplete(null) else fetchToken(attempt + 1, registrationsAtStart, onComplete)
+            }
             return
         }
         reportTokenUnavailable(detail)
         onComplete(null)
     }
+
+    private fun tokenRegisteredSince(registrationsAtStart: Int) = tokenRegistrations.get() != registrationsAtStart
 
     private fun reportTokenUnavailable(detail: String) {
         eventBus.publish(Event.PushTokenUnavailableEvent(reason = failureReason(detail), detail = detail))

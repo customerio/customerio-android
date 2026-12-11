@@ -77,6 +77,11 @@ class PushSetupCheckTests : IntegrationTest() {
         }
         every { globalPreferenceStore.getPushSetupReason() } answers { storedReason }
         every { globalPreferenceStore.getPushSetupDetail() } answers { storedDetail }
+        every { globalPreferenceStore.removePushSetupStatus() } answers {
+            storedStatus = null
+            storedReason = null
+            storedDetail = null
+        }
         every { globalPreferenceStore.savePushSetupStatus(any(), any(), any()) } answers {
             storedStatus = firstArg()
             storedReason = secondArg()
@@ -240,6 +245,32 @@ class PushSetupCheckTests : IntegrationTest() {
         publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
 
         setupFailedEvents shouldHaveSize 2
+    }
+
+    @Test
+    fun tokenUnavailable_givenNoTokenAndNewProfileAfterLogout_expectSentAgain() {
+        setupWithConfig()
+        sdkInstance.identify(String.random)
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+
+        sdkInstance.clearIdentify()
+        sdkInstance.identify(String.random)
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+
+        setupFailedEvents shouldHaveSize 2
+    }
+
+    @Test
+    fun clearIdentify_givenStoredTokenAndFailure_expectStatusKeptForNextProfile() {
+        setupWithConfig()
+        storedToken = String.random
+        sdkInstance.identify(String.random)
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+
+        sdkInstance.clearIdentify()
+        sdkInstance.identify(String.random)
+
+        deviceUpdateEvents.last().properties shouldContain ("cio_push_setup_status" to "no_token").encodeToJsonValue()
     }
 
     @Test

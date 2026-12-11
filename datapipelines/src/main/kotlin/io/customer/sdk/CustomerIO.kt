@@ -508,6 +508,11 @@ class CustomerIO private constructor(
             }
         }
 
+        // With no token there's no device to carry a failure, so the next profile can get the event again
+        synchronized(this) {
+            if (registeredDeviceToken == null) globalPreferenceStore.removePushSetupStatus()
+        }
+
         logger.debug("resetting user profile")
         // Clear the stored userId synchronously BEFORE publishing ResetEvent. Subscribers run
         // asynchronously, so a live `secureUserStore` read inside one (e.g. geofence deciding whether

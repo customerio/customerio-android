@@ -24,6 +24,7 @@ interface GlobalPreferenceStore {
     fun getPushSetupStatus(): String?
     fun getPushSetupReason(): String?
     fun getPushSetupDetail(): String?
+    fun removePushSetupStatus()
     fun clear(key: String)
     fun clearAll()
 }
@@ -83,6 +84,12 @@ internal class GlobalPreferenceStoreImpl(
 
     override fun getPushSetupDetail(): String? = prefs.read {
         getString(KEY_PUSH_SETUP_DETAIL, null)
+    }
+
+    override fun removePushSetupStatus() = prefs.edit {
+        remove(KEY_PUSH_SETUP_STATUS)
+        remove(KEY_PUSH_SETUP_REASON)
+        remove(KEY_PUSH_SETUP_DETAIL)
     }
 
     companion object {

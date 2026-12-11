@@ -107,7 +107,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     private fun holdOpenedStatusRequests(count: Int): List<CompletableDeferred<Unit>> {
         val requests = List(count) { CompletableDeferred<Unit>() }
         val pending = ArrayDeque(requests)
-        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } coAnswers { pending.removeFirst().await() }
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } coAnswers { pending.removeFirst().await() }
         return requests
     }
 
@@ -124,7 +124,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     @Test
     fun markMessageOpened_givenNotModifiedPollWhileRequestInFlight_expectMessageStaysOpened() {
         val openRequest = CompletableDeferred<Unit>()
-        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } coAnswers { openRequest.await() }
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } coAnswers { openRequest.await() }
 
         setOpened(true)
         fetch(fromCache = true)
@@ -137,7 +137,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     @Test
     fun markMessageOpened_givenFreshPollWhileRequestInFlight_expectLaterNotModifiedPollShowsOpened() {
         val openRequest = CompletableDeferred<Unit>()
-        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } coAnswers { openRequest.await() }
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } coAnswers { openRequest.await() }
 
         setOpened(true)
         fetch(fromCache = false)
@@ -150,7 +150,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
 
     @Test
     fun markMessageOpened_givenRequestFails_expectNotModifiedPollShowsServerStatus() {
-        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } throws IOException("offline")
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } throws IOException("offline")
 
         setOpened(true)
         fetch(fromCache = true)
@@ -161,7 +161,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     @Test
     fun markMessageUnopened_givenRequestFailsAfterEarlierOpen_expectNotModifiedPollKeepsItOpened() {
         setOpened(true)
-        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any()) } throws IOException("offline")
+        coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } throws IOException("offline")
 
         setOpened(false)
         fetch(fromCache = true)

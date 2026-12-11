@@ -8,7 +8,9 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.logger.PushNotificationLogger
 import io.customer.sdk.communication.Event
 import io.customer.sdk.communication.EventBus
+import io.customer.sdk.communication.subscribe
 import io.customer.sdk.data.model.DeviceTokenType
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  *  Responsible for token generation and validity
@@ -35,6 +37,13 @@ internal class FCMTokenProviderImpl(
     private val scheduleRetry: (delayMillis: Long, retry: () -> Unit) -> Unit
 ) : DeviceTokenProvider {
 
+    // Counts token registrations from any source (e.g. onNewToken), so a fetch started earlier can tell one arrived
+    private val tokenRegistrations = AtomicInteger()
+
+    init {
+        eventBus.subscribe<Event.RegisterDeviceTokenEvent> { tokenRegistrations.incrementAndGet() }
+    }
+
     private fun isValidForThisDevice(): Boolean {
         return try {
             val result = googleApiAvailabilityProvider().isGooglePlayServicesAvailable(context)
@@ -52,9 +61,10 @@ internal class FCMTokenProviderImpl(
         }
     }
 
-    override fun getCurrentToken(onComplete: (DeviceToken?) -> Unit) = fetchToken(attempt = 0, onComplete = onComplete)
+    override fun getCurrentToken(onComplete: (DeviceToken?) -> Unit) =
+        fetchToken(attempt = 0, registrationsAtStart = tokenRegistrations.get(), onComplete = onComplete)
 
-    private fun fetchToken(attempt: Int, onComplete: (DeviceToken?) -> Unit) {
+    private fun fetchToken(attempt: Int, registrationsAtStart: Int, onComplete: (DeviceToken?) -> Unit) {
         pushLogger.obtainingTokenStarted()
         try {
             if (!isValidForThisDevice()) {
@@ -71,21 +81,26 @@ internal class FCMTokenProviderImpl(
                     onComplete(existingDeviceToken)
                 } else {
                     pushLogger.obtainingTokenFailed(task.exception)
-                    onFetchFailed(failureDetail(task.exception), attempt, onComplete)
+                    onFetchFailed(failureDetail(task.exception), attempt, registrationsAtStart, onComplete)
                 }
             }
         } catch (exception: Throwable) {
             pushLogger.obtainingTokenFailed(exception)
-            onFetchFailed(failureDetail(exception), attempt, onComplete)
+            onFetchFailed(failureDetail(exception), attempt, registrationsAtStart, onComplete)
         }
     }
 
     // A transient error (e.g. offline) is retried, and reported only if it outlasts every retry
-    private fun onFetchFailed(detail: String, attempt: Int, onComplete: (DeviceToken?) -> Unit) {
+    private fun onFetchFailed(detail: String, attempt: Int, registrationsAtStart: Int, onComplete: (DeviceToken?) -> Unit) {
+        // A token registered meanwhile, so this failure must not retry or report no_token over it
+        if (tokenRegistrations.get() != registrationsAtStart) {
+            onComplete(null)
+            return
+        }
         val retryDelay = RETRY_DELAYS_MILLIS.getOrNull(attempt)
         if (detail in TRANSIENT_DETAILS && retryDelay != null) {
             pushLogger.logTokenFetchRetryScheduled(detail, retryDelay)
-            scheduleRetry(retryDelay) { fetchToken(attempt + 1, onComplete) }
+            scheduleRetry(retryDelay) { fetchToken(attempt + 1, registrationsAtStart, onComplete) }
             return
         }
         reportTokenUnavailable(detail)

@@ -15,10 +15,13 @@ import io.customer.sdk.data.model.DeviceTokenType
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import java.io.IOException
 import java.util.concurrent.ExecutionException
+import kotlinx.coroutines.runBlocking
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldHaveSize
 import org.junit.jupiter.api.Test
 
 class FCMTokenProviderTest : JUnit5Test() {
@@ -36,6 +39,12 @@ class FCMTokenProviderTest : JUnit5Test() {
         mockPushLogger,
         mockEventBus
     ) { delayMillis, retry -> scheduledRetries += delayMillis to retry }
+
+    private fun publishTokenRegistered() = runBlocking {
+        val subscriber = slot<suspend (Event.RegisterDeviceTokenEvent) -> Unit>()
+        verify { mockEventBus.subscribe(Event.RegisterDeviceTokenEvent::class, capture(subscriber)) }
+        subscriber.captured(Event.RegisterDeviceTokenEvent("new-token", DeviceTokenType.TOKEN))
+    }
 
     private fun runScheduledRetry() {
         scheduledRetries.last().second.invoke()
@@ -148,6 +157,20 @@ class FCMTokenProviderTest : JUnit5Test() {
 
         scheduledRetries.map { it.first } shouldBeEqualTo listOf(30_000L, 60_000L, 120_000L)
         assertReported(reason = "service_unavailable", detail = "internal_server_error")
+    }
+
+    @Test
+    fun getCurrentToken_givenTokenRegisteredDuringRetries_expectPendingRetryDroppedAndNothingReported() {
+        givenTokenFetchFails(IOException("SERVICE_NOT_AVAILABLE"))
+        var completions = 0
+
+        tokenProvider.getCurrentToken { completions++ }
+        publishTokenRegistered()
+        runScheduledRetry()
+
+        scheduledRetries shouldHaveSize 1
+        assertCalledNever { mockEventBus.publish(any()) }
+        completions shouldBeEqualTo 1
     }
 
     @Test

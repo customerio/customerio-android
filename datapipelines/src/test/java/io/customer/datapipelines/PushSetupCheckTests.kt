@@ -104,7 +104,7 @@ class PushSetupCheckTests : IntegrationTest() {
     }
 
     @Test
-    fun pushModuleToken_expectDeviceUpdateWithOkAndEmptyReasonAndDetail() {
+    fun pushModuleToken_givenTokenRegistered_expectDeviceUpdateWithOkAndEmptyReasonAndDetail() {
         setupWithConfig()
 
         publishPushModuleToken()
@@ -127,6 +127,38 @@ class PushSetupCheckTests : IntegrationTest() {
         keys shouldNotContain "cio_push_setup_status"
         keys shouldNotContain "cio_push_setup_reason"
         keys shouldNotContain "cio_push_setup_detail"
+    }
+
+    @Test
+    fun migratedToken_givenNoStatus_expectStatusLeftUnknown() {
+        setupWithConfig()
+
+        // The internal entry point the tracking migration uses
+        sdkInstance.registerDeviceToken(String.random, DeviceTokenType.TOKEN)
+
+        deviceUpdateEvents shouldHaveSize 1
+        deviceUpdateEvents.last().properties.keys shouldNotContain "cio_push_setup_status"
+    }
+
+    @Test
+    fun pushModuleToken_givenBlankToken_expectEarlierFailureKept() {
+        setupWithConfig()
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+
+        publishPushModuleToken(token = " ")
+
+        storedStatus shouldBeEqualTo "no_token"
+        storedReason shouldBeEqualTo "service_unavailable"
+    }
+
+    @Test
+    fun setDeviceAttributes_givenAppPassesSetupStatus_expectSdkValueWins() {
+        setupWithConfig()
+        publishPushModuleToken()
+
+        sdkInstance.setDeviceAttributes(mapOf("cio_push_setup_status" to "app_value"))
+
+        deviceUpdateEvents.last().properties shouldContain ("cio_push_setup_status" to "ok").encodeToJsonValue()
     }
 
     @Test
@@ -177,16 +209,27 @@ class PushSetupCheckTests : IntegrationTest() {
     }
 
     @Test
-    fun tokenUnavailable_givenSameReasonAlreadySaved_expectNotSentAgain() {
+    fun tokenUnavailable_givenSameFailureAlreadySaved_expectNotSentAgain() {
         setupWithConfig()
         // As saved by an earlier launch
         storedStatus = "no_token"
         storedReason = "service_unavailable"
         storedDetail = "service_not_available"
 
-        publishTokenUnavailable(reason = "service_unavailable", detail = "timeout")
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
 
         setupFailedEvents.shouldBeEmpty()
+    }
+
+    @Test
+    fun tokenUnavailable_givenDetailChanged_expectSentAgain() {
+        setupWithConfig()
+
+        publishTokenUnavailable(reason = "token_fetch_failed", detail = "phone_registration_error")
+        publishTokenUnavailable(reason = "token_fetch_failed", detail = "missing_instanceid_service")
+
+        setupFailedEvents shouldHaveSize 2
+        setupFailedEvents.last().properties shouldContain ("cio_push_setup_detail" to "missing_instanceid_service").encodeToJsonValue()
     }
 
     @Test

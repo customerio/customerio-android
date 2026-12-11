@@ -232,7 +232,7 @@ class CustomerIO private constructor(
         }
         eventBus.subscribe<Event.RegisterDeviceTokenEvent> {
             DataPipelinesLogTail.input("bus.register_token", { listOf("token" to it.token) }, logInstance) {
-                registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
+                registerPushModuleToken(deviceToken = it.token, tokenType = it.tokenType)
             }
         }
         eventBus.subscribe<Event.PushTokenUnavailableEvent> {
@@ -301,9 +301,13 @@ class CustomerIO private constructor(
     // Same lock as registration, since it reads and re-sends the stored token.
     private fun reportPushTokenUnavailable(reason: String, detail: String) {
         synchronized(this) {
-            // Saved across launches, so each distinct reason is sent once
-            val storedStatus = globalPreferenceStore.getPushSetupStatus()
-            if (storedStatus == PUSH_SETUP_NO_TOKEN && globalPreferenceStore.getPushSetupReason() == reason) return
+            // Saved across launches, so each distinct failure is sent once
+            if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
+                globalPreferenceStore.getPushSetupReason() == reason &&
+                globalPreferenceStore.getPushSetupDetail() == detail
+            ) {
+                return
+            }
             globalPreferenceStore.savePushSetupStatus(PUSH_SETUP_NO_TOKEN, reason = reason, detail = detail)
 
             val storedToken = registeredDeviceToken
@@ -564,9 +568,13 @@ class CustomerIO private constructor(
 
     /** [tokenType] is null when the kind of token is unknown, e.g. one the app registered itself. */
     internal fun registerDeviceToken(deviceToken: String, tokenType: DeviceTokenType?) = synchronized(this) {
-        // Only the push module's tokens set the check; a token the app registers itself leaves it unknown
-        if (deviceToken.isNotBlank()) globalPreferenceStore.savePushSetupStatus(PUSH_SETUP_OK, reason = null, detail = null)
         saveAndTrackDeviceToken(deviceToken, tokenType)
+    }
+
+    // Only tokens the push module fetched set the check; app-registered and migrated tokens don't
+    private fun registerPushModuleToken(deviceToken: String, tokenType: DeviceTokenType?) = synchronized(this) {
+        if (deviceToken.isNotBlank()) globalPreferenceStore.savePushSetupStatus(PUSH_SETUP_OK, reason = null, detail = null)
+        registerDeviceToken(deviceToken, tokenType)
     }
 
     private fun saveAndTrackDeviceToken(deviceToken: String, tokenType: DeviceTokenType?) {
@@ -607,7 +615,7 @@ class CustomerIO private constructor(
             customAddedAttributes
         }
         // Always applied, even with autoTrackDeviceAttributes off: the backend needs the type and setup check for every device.
-        val attributes = (pushSetupAttributes() + trackedAttributes).withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
+        val attributes = (trackedAttributes + pushSetupAttributes()).withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
 
         // Update plugin with updated device information
         contextPlugin.deviceToken = token

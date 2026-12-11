@@ -99,6 +99,7 @@ internal class FCMTokenProviderImpl(
     internal companion object {
         const val DETAIL_PLAY_SERVICES_UNAVAILABLE = "play_services_unavailable"
         const val DETAIL_FIREBASE_NOT_INITIALIZED = "firebase_not_initialized"
+        private const val DETAIL_INTERNAL_SERVER_ERROR = "internal_server_error"
 
         // FCM reports failures as code-only messages, e.g. SERVICE_NOT_AVAILABLE. Anything else is free
         // text and must not leave the device.
@@ -108,7 +109,7 @@ internal class FCMTokenProviderImpl(
         // Network or server conditions, not setup problems
         private val TRANSIENT_DETAILS = setOf(
             "service_not_available",
-            "internal_server_error",
+            DETAIL_INTERNAL_SERVER_ERROR,
             "timeout",
             "fis_unavailable",
             "fis_too_many_requests"
@@ -124,6 +125,8 @@ internal class FCMTokenProviderImpl(
                 if (cause is IllegalStateException && cause.message?.contains("FirebaseApp is not initialized") == true) {
                     return DETAIL_FIREBASE_NOT_INITIALIZED
                 }
+                // FCM's one camel-case code, which it also treats as retryable
+                if (cause.message == "InternalServerError") return DETAIL_INTERNAL_SERVER_ERROR
                 cause.message?.takeIf { FCM_ERROR_CODE.matches(it) }?.let { return it.lowercase() }
             }
             return ""

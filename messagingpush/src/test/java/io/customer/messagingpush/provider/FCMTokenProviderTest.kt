@@ -140,6 +140,17 @@ class FCMTokenProviderTest : JUnit5Test() {
     }
 
     @Test
+    fun getCurrentToken_givenCamelCaseInternalServerError_expectRetriedAsTransient() {
+        givenTokenFetchFails(IOException("InternalServerError"))
+
+        tokenProvider.getCurrentToken { }
+        repeat(3) { runScheduledRetry() }
+
+        scheduledRetries.map { it.first } shouldBeEqualTo listOf(30_000L, 60_000L, 120_000L)
+        assertReported(reason = "service_unavailable", detail = "internal_server_error")
+    }
+
+    @Test
     fun getCurrentToken_givenTransientErrorThenToken_expectTokenAndNothingReported() {
         every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returns ConnectionResult.SUCCESS
         val token = DeviceToken("fcm-token", DeviceTokenType.TOKEN)

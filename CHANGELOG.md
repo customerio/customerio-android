@@ -1,3 +1,9 @@
+## [5.3.0](https://github.com/customerio/customerio-android/compare/5.2.1...5.3.0) (2026-12-11)
+
+### Features
+
+* **messaginginapp:** add inbox counts, an unopened count listener and mark all as opened ([#1006](https://github.com/customerio/customerio-android/issues/1006)) ([3e7d80f](https://github.com/customerio/customerio-android/commit/3e7d80ff84f09d1add8f752d48ce7664911835b6))
+
 ## [5.2.1](https://github.com/customerio/customerio-android/compare/5.2.0...5.2.1) (2026-11-27)
 
 ### Bug Fixes

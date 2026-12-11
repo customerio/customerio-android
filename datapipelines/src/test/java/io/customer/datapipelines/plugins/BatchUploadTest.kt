@@ -3,6 +3,7 @@ package io.customer.datapipelines.plugins
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.HTTPClient
 import com.segment.analytics.kotlin.core.Storage
+import com.segment.analytics.kotlin.core.retry.SystemTimeProvider
 import com.segment.analytics.kotlin.core.utilities.StorageImpl
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.JUnitTest
@@ -10,6 +11,7 @@ import io.customer.datapipelines.testutils.core.testConfiguration
 import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
@@ -32,6 +34,9 @@ class BatchUploadTest : JUnitTest() {
     }
 
     override fun setup(testConfig: TestConfig) {
+        // Segment's per-batch backoff reads its own clock; keep it on the test time too
+        mockkConstructor(SystemTimeProvider::class)
+        every { anyConstructed<SystemTimeProvider>().currentTimeMillis() } answers { now }
         super.setup(
             testConfiguration {
                 diGraph {

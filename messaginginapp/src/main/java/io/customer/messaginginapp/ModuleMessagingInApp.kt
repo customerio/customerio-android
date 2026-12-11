@@ -17,15 +17,21 @@ import io.customer.messaginginapp.inbox.NotificationInbox
 import io.customer.messaginginapp.inbox.VisualInbox
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InlineMessageState
+import io.customer.messaginginapp.state.UserJwt
 import io.customer.messaginginapp.type.ColorScheme
 import io.customer.messaginginapp.type.InAppMessage
 import io.customer.messaginginapp.type.InAppMessageError
 import io.customer.messaginginapp.type.InAppMessageErrorReason
 import io.customer.messaginginapp.type.InboxEventListener
 import io.customer.messaginginapp.type.ModalPresentation
+import io.customer.messaginginapp.type.UserJwtListener
+import io.customer.messaginginapp.type.UserJwtRejectionReason
 import io.customer.sdk.communication.Event
 import io.customer.sdk.communication.subscribe
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.clock
+import io.customer.sdk.core.identity.UserJwtStore
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.module.CustomerIOModule
 import io.customer.sdk.events.Metric
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +71,41 @@ class ModuleMessagingInApp(
      */
     fun setInboxEventListener(listener: InboxEventListener) {
         runtimeInboxEventListener = listener
+    }
+
+    @Volatile
+    private var runtimeUserJwtListener: UserJwtListener? = config.userJwtListener
+
+    @Volatile
+    private var lastFetchAfterRejectionMillis: Long? = null
+
+    private fun updateUserJwt(userJwt: UserJwt?) {
+        val inAppMessagingManager = SDKComponent.inAppMessagingManager
+        val before = inAppMessagingManager.getCurrentState()
+        inAppMessagingManager.dispatch(InAppMessagingAction.SetUserJwt(userJwt))
+        val after = inAppMessagingManager.getCurrentState()
+        if (after.activeUserJwt == before.activeUserJwt) return
+        // An app that answers every rejection with a new token, wrong again, would otherwise poll Gist
+        // as fast as it can mint them. The next poll still uses the new token.
+        if (before.isPausedByUserJwtRejection) {
+            val now = SDKComponent.clock.currentTimeMillis()
+            val last = lastFetchAfterRejectionMillis
+            if (last != null && now - last < after.pollInterval) return
+            lastFetchAfterRejectionMillis = now
+        }
+        gistProvider.fetchInAppMessages()
+    }
+
+    /**
+     * Registers (or replaces) the listener told when Customer.io rejects the user JWT. Overrides the
+     * one set with [MessagingInAppModuleConfig.Builder.setUserJwtListener].
+     */
+    fun setUserJwtListener(listener: UserJwtListener) {
+        runtimeUserJwtListener = listener
+    }
+
+    internal fun notifyUserJwtRejected(userId: String, reason: UserJwtRejectionReason) {
+        runtimeUserJwtListener?.onUserJwtRejected(userId, reason)
     }
 
     /**
@@ -145,6 +186,16 @@ class ModuleMessagingInApp(
             SDKComponent.hostWindowModalPresenter
         }
         setupHooks()
+        SDKComponent.userJwtStore.replayCurrent(userJwtStoreListener)
+    }
+
+    // CustomerIO.setUserJwt writes the shared store; in-app follows it.
+    private val userJwtStoreListener: (UserJwtStore.Entry?) -> Unit = { entry ->
+        updateUserJwt(entry?.let { UserJwt(it.userId, it.token) })
+    }
+
+    init {
+        SDKComponent.userJwtStore.addListener(userJwtStoreListener)
     }
 
     private fun setupHooks() {

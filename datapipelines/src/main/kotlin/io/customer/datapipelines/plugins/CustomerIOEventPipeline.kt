@@ -6,7 +6,9 @@ import com.segment.analytics.kotlin.core.parseFilePaths
 import com.segment.analytics.kotlin.core.platform.EventPipeline
 import com.segment.analytics.kotlin.core.platform.plugins.logger.log
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
+import com.segment.analytics.kotlin.core.retry.HttpConfig
 import io.customer.datapipelines.di.uploadFailureStore
+import io.customer.datapipelines.di.userJwtUploads
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
@@ -15,27 +17,32 @@ import kotlin.random.Random
 
 /**
  * Segment's [EventPipeline], with its view of queued batch files gated by [UploadGateStorage]
- * so failing uploads back off instead of retrying every queued file on every flush.
+ * so failing uploads back off instead of retrying every queued file on every flush, and each
+ * upload file kept to one user's events, sent with that user's token
+ * ([UserJwtUploads][io.customer.datapipelines.network.UserJwtUploads]).
  */
 internal class CustomerIOEventPipeline(
     analytics: Analytics,
     logTag: String,
     apiKey: String,
     flushPolicies: List<FlushPolicy>,
-    apiHost: String
-) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost) {
+    apiHost: String,
+    httpConfig: HttpConfig?
+) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost, httpConfig) {
     // Segment 1.25+ reads storage from EventPipeline's constructor, before this class's fields are
     // set, so until then the getter returns Segment's own storage. A plain lazy override throws there.
     private val gate: Lazy<Storage>? = lazy {
         val failureStore = SDKComponent.uploadFailureStore
-        UploadGateStorage(
-            analytics.storage,
-            SDKComponent.clock,
-            savedFailures = failureStore.getFailureCount(apiKey),
-            onFailuresChanged = { failureStore.setFailureCount(apiKey, it) },
-            onBackoff = { delayMillis ->
-                analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
-            }
+        SDKComponent.userJwtUploads.wrap(
+            UploadGateStorage(
+                analytics.storage,
+                SDKComponent.clock,
+                savedFailures = failureStore.getFailureCount(apiKey),
+                onFailuresChanged = { failureStore.setFailureCount(apiKey, it) },
+                onBackoff = { delayMillis ->
+                    analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
+                }
+            )
         )
     }
 

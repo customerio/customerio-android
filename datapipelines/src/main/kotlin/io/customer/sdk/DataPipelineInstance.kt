@@ -1,8 +1,12 @@
 package io.customer.sdk
 
 import com.segment.analytics.kotlin.core.utilities.JsonAnySerializer
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.datapipelines.extensions.sanitizeForJson
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
+import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtProvider
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.data.model.CustomAttributes
 import io.customer.sdk.events.TrackMetric
 import kotlinx.serialization.SerializationStrategy
@@ -314,6 +318,49 @@ abstract class DataPipelineInstance : CustomerIOInstance {
      * Implementation of clearIdentify to be overridden by subclasses.
      */
     protected abstract fun clearIdentifyImpl()
+
+    /**
+     * Signs the user in, for workspaces that require signed SDK requests. In that mode this
+     * replaces `identify` for choosing who the user is.
+     *
+     * [jwt] is the RS256 JWT your backend signed after creating or identifying the person with a
+     * secret key: its `sub` is `cio_<cio_id>`, its `exp` is set, and its optional `uid` is the
+     * identifier your app knows them by. The SDK identifies the token's user (`uid`, or `sub` when
+     * there is none), registers the device to them, and sends the token with event uploads and
+     * in-app requests. While that user is identified, `identify` only updates their traits, and
+     * one naming anyone else is ignored.
+     *
+     * Call it again on every app start: the token is kept in memory only. Register a
+     * [UserJwtProvider] with [setUserJwtProvider] so the SDK replaces a token before it expires, or
+     * call this again with each fresh token. A blank [jwt] stops sending a token; a token whose
+     * `sub` isn't `cio_<hex>` is ignored.
+     */
+    fun setUserJwt(jwt: String) {
+        synchronized {
+            DataPipelinesLogTail.input("api.set_user_jwt") { setUserJwtImpl(jwt) }
+        }
+    }
+
+    /**
+     * Implementation of setUserJwt to be overridden by subclasses.
+     */
+    protected abstract fun setUserJwtImpl(jwt: String)
+
+    /** Stops sending a user JWT. */
+    @OptIn(InternalCustomerIOApi::class)
+    fun clearUserJwt() {
+        SDKComponent.userJwtStore.set(null)
+    }
+
+    /**
+     * Registers (or, with null, removes) the [UserJwtProvider] the SDK asks for a fresh token from
+     * your backend shortly before the one set with [setUserJwt] expires, and after Customer.io
+     * rejects it as expired. Without one, events sent with an expired token are dropped.
+     */
+    @OptIn(InternalCustomerIOApi::class)
+    fun setUserJwtProvider(provider: UserJwtProvider?) {
+        SDKComponent.userJwtStore.provider = provider
+    }
 
     /**
      * The track method helps manually record metric events for push notifications and

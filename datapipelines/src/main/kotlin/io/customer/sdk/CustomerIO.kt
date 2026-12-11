@@ -37,6 +37,9 @@ import io.customer.sdk.communication.Event
 import io.customer.sdk.communication.subscribe
 import io.customer.sdk.core.di.AndroidSDKComponent
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.identity.UserJwtClaims
+import io.customer.sdk.core.identity.UserJwtStore
+import io.customer.sdk.core.identity.userJwtStore
 import io.customer.sdk.core.module.CustomerIOModule
 import io.customer.sdk.core.pipeline.DataPipeline
 import io.customer.sdk.core.pipeline.identifyHookRegistry
@@ -354,6 +357,7 @@ class CustomerIO private constructor(
      * and running any necessary hooks.
      * All other identify methods should call this method to ensure consistency.
      */
+    @OptIn(InternalCustomerIOApi::class)
     override fun <Traits> identifyImpl(
         userId: String,
         traits: Traits,
@@ -378,6 +382,13 @@ class CustomerIO private constructor(
 
         // this is the current userId that is identified in the SDK
         val currentlyIdentifiedProfile = (lastIdentifiedUserIdThisSession ?: this.userId).takeUnless { it.isNullOrBlank() }
+
+        // While the user signed in with setUserJwt is identified, the token decides who the user is.
+        val tokenUser = SDKComponent.userJwtStore.current?.userId
+        if (tokenUser != null && tokenUser == currentlyIdentifiedProfile && userId != tokenUser) {
+            logger.error("identify ignored: the signed-in user is set by setUserJwt, and $userId isn't that user. Call setUserJwt with the new user's token instead.")
+            return
+        }
         val isChangingIdentifiedProfile = currentlyIdentifiedProfile != null && currentlyIdentifiedProfile != userId
         val isFirstTimeIdentifying = currentlyIdentifiedProfile == null
 
@@ -416,7 +427,7 @@ class CustomerIO private constructor(
             if (existingDeviceToken != null) {
                 dataPipelinesLogger.automaticTokenRegistrationForNewProfile(existingDeviceToken, userId)
                 // register device to newly identified profile
-                trackDeviceAttributes(token = existingDeviceToken, tokenType = globalPreferenceStore.getDeviceTokenType())
+                trackDeviceAttributes(token = existingDeviceToken, tokenType = globalPreferenceStore.getDeviceTokenType(), userId = userId)
             }
         }
 
@@ -429,6 +440,23 @@ class CustomerIO private constructor(
      * Common method to track an event with traits.
      * All other track methods should call this method to ensure consistency.
      */
+    @OptIn(InternalCustomerIOApi::class)
+    override fun setUserJwtImpl(jwt: String) {
+        val token = jwt.trim()
+        if (token.isEmpty()) {
+            SDKComponent.userJwtStore.set(null)
+            return
+        }
+        val user = UserJwtClaims.userOf(token)
+        if (user == null) {
+            logger.error("setUserJwt ignored: the token isn't a JWT whose sub is cio_<id>.")
+            return
+        }
+        // The store first, so identify sees the token's user as the signed-in one.
+        SDKComponent.userJwtStore.set(UserJwtStore.Entry(user, token))
+        identifyImpl(user, emptyMap<String, Any?>(), JsonAnySerializer.serializersModule.serializer())
+    }
+
     override fun <T> trackImpl(name: String, properties: T, serializationStrategy: SerializationStrategy<T>) = track(name, properties, serializationStrategy, null)
 
     /**
@@ -551,7 +579,8 @@ class CustomerIO private constructor(
     private fun trackDeviceAttributes(
         token: String?,
         tokenType: DeviceTokenType?,
-        customAddedAttributes: CustomAttributes = emptyMap()
+        customAddedAttributes: CustomAttributes = emptyMap(),
+        userId: String? = null
     ) {
         if (token.isNullOrBlank()) {
             dataPipelinesLogger.logTrackingDevicesAttributesWithoutValidToken()
@@ -580,12 +609,18 @@ class CustomerIO private constructor(
 
         logger.info("updating device attributes: $attributes")
         // Pin the token so it stays paired with this type: ContextPlugin only adds one when the event
-        // is processed, by which time a newer token may have been registered.
+        // is processed, by which time a newer token may have been registered. Pin the userId of an
+        // identify that just ran too: analytics sets it when the identify is processed, which can be
+        // after this event, and an edge that requires a signed user JWT refuses an anonymous device.
         track(
             name = EventNames.DEVICE_UPDATE,
             properties = attributes.sanitizeForJson(),
             serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
-            enrichment = { event -> event?.putInContextUnderKey("device", "token", token) }
+            enrichment = { event ->
+                event?.putInContextUnderKey("device", "token", token)
+                userId?.let { event?.userId = it }
+                event
+            }
         )
     }
 

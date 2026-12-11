@@ -329,6 +329,12 @@ class CustomerIO private constructor(
         }
     }
 
+    // With no token there's no device to carry a failure, so clear it and let the next report (the next
+    // launch's token fetch) send the event to the new profile. With a token, its device update carries it.
+    private fun resetPushSetupForNewProfile() = synchronized(this) {
+        if (registeredDeviceToken == null) globalPreferenceStore.removePushSetupStatus()
+    }
+
     private fun migrateTrackingEvents() {
         val migrationSiteId = moduleConfig.migrationSiteId
         // If migration site id is not provided, skip migration as it is only
@@ -445,6 +451,7 @@ class CustomerIO private constructor(
         // Publish for other modules. Must come after analytics.identify() so analytics.userId()
         // returns the new userId for subscribers that gate on it (e.g. location resync).
         publishUserChanged(userId)
+        if (isChangingIdentifiedProfile) resetPushSetupForNewProfile()
 
         if (isFirstTimeIdentifying || isChangingIdentifiedProfile) {
             logger.debug("first time identified or changing identified profile")
@@ -508,11 +515,6 @@ class CustomerIO private constructor(
             }
         }
 
-        // With no token there's no device to carry a failure, so the next profile can get the event again
-        synchronized(this) {
-            if (registeredDeviceToken == null) globalPreferenceStore.removePushSetupStatus()
-        }
-
         logger.debug("resetting user profile")
         // Clear the stored userId synchronously BEFORE publishing ResetEvent. Subscribers run
         // asynchronously, so a live `secureUserStore` read inside one (e.g. geofence deciding whether
@@ -521,6 +523,7 @@ class CustomerIO private constructor(
         // publish event to EventBus for other modules to consume
         eventBus.publish(Event.ResetEvent)
         segment.reset()
+        resetPushSetupForNewProfile()
 
         val newAnonymousId = segment.anonymousId()
         eventBus.publish(Event.UserChangedEvent(userId = null, anonymousId = newAnonymousId))

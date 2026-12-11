@@ -252,12 +252,30 @@ class PushSetupCheckTests : IntegrationTest() {
         setupWithConfig()
         sdkInstance.identify(String.random)
         publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+        val secondUserId = String.random
 
         sdkInstance.clearIdentify()
-        sdkInstance.identify(String.random)
+        sdkInstance.identify(secondUserId)
+        // The report from the next launch's token fetch
         publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
 
         setupFailedEvents shouldHaveSize 2
+        setupFailedEvents.last().userId shouldBeEqualTo secondUserId
+    }
+
+    @Test
+    fun tokenUnavailable_givenNoTokenAndDirectProfileSwitch_expectSentAgain() {
+        setupWithConfig()
+        sdkInstance.identify(String.random)
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+        val secondUserId = String.random
+
+        sdkInstance.identify(secondUserId)
+        // The report from the next launch's token fetch
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+
+        setupFailedEvents shouldHaveSize 2
+        setupFailedEvents.last().userId shouldBeEqualTo secondUserId
     }
 
     @Test

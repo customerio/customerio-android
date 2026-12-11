@@ -82,6 +82,9 @@ class UnitTestDelegate(
         }
         every { globalPreferenceStore.getDeviceToken() } returns null
         every { globalPreferenceStore.getDeviceTokenType() } returns null
+        every { globalPreferenceStore.getPushSetupStatus() } returns null
+        every { globalPreferenceStore.getPushSetupReason() } returns null
+        every { globalPreferenceStore.getPushSetupDetail() } returns null
         // Mock device store to avoid reading/writing to device store
         // Spy on the stub to provide custom implementation for the test
         val deviceStoreStub = DeviceStoreStub().getDeviceStore(androidSDKComponent.client)

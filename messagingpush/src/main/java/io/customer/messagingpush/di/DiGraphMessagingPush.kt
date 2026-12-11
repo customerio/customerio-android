@@ -2,6 +2,8 @@
 
 package io.customer.messagingpush.di
 
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
@@ -54,7 +56,9 @@ internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
                 firebaseInstallations = { FirebaseInstallations.getInstance() },
                 pushLogger = SDKComponent.pushLogger
             ),
-            pushLogger = SDKComponent.pushLogger
+            pushLogger = SDKComponent.pushLogger,
+            eventBus = SDKComponent.eventBus,
+            scheduleRetry = { delayMillis, retry -> Handler(Looper.getMainLooper()).postDelayed(retry, delayMillis) }
         )
     }
 

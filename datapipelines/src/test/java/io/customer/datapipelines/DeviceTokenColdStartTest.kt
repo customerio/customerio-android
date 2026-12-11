@@ -29,6 +29,9 @@ class DeviceTokenColdStartTest : JUnitTest(dispatcher = StandardTestDispatcher()
     private val mockGlobalPreferenceStore = mockk<GlobalPreferenceStore>(relaxUnitFun = true).also {
         every { it.getDeviceToken() } returns STORED_TOKEN
         every { it.getDeviceTokenType() } returns DeviceTokenType.TOKEN
+        every { it.getPushSetupStatus() } returns null
+        every { it.getPushSetupReason() } returns null
+        every { it.getPushSetupDetail() } returns null
     }
     private lateinit var outputReaderPlugin: OutputReaderPlugin
 

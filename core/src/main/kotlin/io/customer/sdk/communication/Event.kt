@@ -59,6 +59,16 @@ sealed class Event {
     ) : Event()
 
     /**
+     * Published by the push module when it could not get a push token.
+     * [reason] is a shared snake_case code; [detail] is the raw FCM or FIS code, or empty.
+     */
+    @InternalCustomerIOApi
+    data class PushTokenUnavailableEvent(
+        val reason: String,
+        val detail: String
+    ) : Event()
+
+    /**
      * Published by the location module on every fresh location fix. Other modules
      * subscribe to react to location updates without depending on its internals.
      */

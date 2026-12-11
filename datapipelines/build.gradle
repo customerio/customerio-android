@@ -35,6 +35,8 @@ dependencies {
     api project(":core")
     implementation project(":tracking-migration")
 
-    implementation(Dependencies.segment)
+    api(Dependencies.segment) {
+        because 'the SDK calls Segment constructors that change between minor versions, so it needs exactly this version'
+    }
     implementation Dependencies.androidxProcessLifecycle
 }

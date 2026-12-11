@@ -2,6 +2,9 @@ package io.customer.messaginginapp.gist.data.sse
 
 import io.customer.messaginginapp.gist.data.AnonymousMessageManager
 import io.customer.messaginginapp.gist.data.NetworkUtilities
+import io.customer.messaginginapp.gist.data.listeners.GistQueue
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
+import io.customer.messaginginapp.gist.data.listeners.QueueMessageList
 import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
@@ -43,7 +46,7 @@ import kotlinx.coroutines.sync.withLock
  * - Persists: Across connection attempts and retries - remains active throughout the manager's lifetime
  *
  * **HeartbeatTimer**:
- * - Started: In `setupSuccessfulConnection()` when connection is confirmed (ConnectionOpenEvent/CONNECTED event)
+ * - Started: In `startConnection()` for each attempt, and again in `setupSuccessfulConnection()` when the connection is confirmed (ConnectionOpenEvent/CONNECTED event)
  * - Reset: In `handleConnectionFailure()`, `cleanupForReconnect()`, `handleCompleteFailure()`, and `ConnectionClosedEvent` handler
  * - Purpose: Monitors server heartbeats and triggers timeout if no heartbeat received within the timeout period
  */
@@ -53,6 +56,7 @@ internal class SseConnectionManager(
     private val sseDataParser: SseDataParser,
     private val anonymousMessageManager: AnonymousMessageManager,
     private val inAppMessagingManager: InAppMessagingManager,
+    private val gistQueue: GistQueue,
     private val heartbeatTimer: HeartbeatTimer,
     private val retryHelper: SseRetryHelper,
     private val scope: CoroutineScope
@@ -105,6 +109,10 @@ internal class SseConnectionManager(
 
                 connectionJob?.cancel()
                 connectionState = SseConnectionState.CONNECTING
+                // A server that never answers times out like a missed heartbeat.
+                heartbeatTimer.startTimer(
+                    NetworkUtilities.DEFAULT_HEARTBEAT_TIMEOUT_MS + NetworkUtilities.HEARTBEAT_BUFFER_MS
+                )
 
                 // Ensure collectors are running (they may have been canceled by stopConnection())
                 subscribeToFlows()
@@ -167,9 +175,9 @@ internal class SseConnectionManager(
 
     private suspend fun establishConnection() {
         val currentState = inAppMessagingManager.getCurrentState()
-        val userToken = currentState.userId ?: currentState.anonymousId
+        val streamKey = QueueFetchKey.from(currentState)
 
-        if (userToken == null) {
+        if (streamKey == null) {
             sseLogger.logNoUserTokenAvailable()
             // This is a configuration issue, not a network issue - use non-retryable ServerError
             val error = SseError.ServerError(
@@ -183,10 +191,10 @@ internal class SseConnectionManager(
 
         // Prevent making connection if the coroutine has been cancelled
         currentCoroutineContext().ensureActive()
-        sseLogger.logEstablishingConnection(userToken, currentState.sessionId)
+        sseLogger.logEstablishingConnection(streamKey.userToken, currentState.sessionId)
         val eventFlow = sseService.connectSse(
             sessionId = currentState.sessionId,
-            userToken = userToken,
+            userToken = streamKey.userToken,
             siteId = currentState.siteId
         )
 
@@ -196,11 +204,11 @@ internal class SseConnectionManager(
         sseLogger.logConnectionEstablished()
 
         eventFlow.collect { event ->
-            handleSseEvent(event)
+            handleSseEvent(event, streamKey)
         }
     }
 
-    private suspend fun handleSseEvent(event: SseEvent) {
+    private suspend fun handleSseEvent(event: SseEvent, streamKey: QueueFetchKey) {
         when (event) {
             is ConnectionOpenEvent -> {
                 sseLogger.logConnectionOpened()
@@ -208,7 +216,7 @@ internal class SseConnectionManager(
             }
 
             is ServerEvent -> {
-                handleServerEvent(event)
+                handleServerEvent(event, streamKey)
             }
 
             is ConnectionFailedEvent -> {
@@ -223,7 +231,7 @@ internal class SseConnectionManager(
         }
     }
 
-    private suspend fun handleServerEvent(event: ServerEvent) {
+    private suspend fun handleServerEvent(event: ServerEvent, streamKey: QueueFetchKey) {
         when (event.eventType) {
             ServerEvent.CONNECTED -> {
                 sseLogger.logConnectionConfirmed()
@@ -256,6 +264,7 @@ internal class SseConnectionManager(
                                 isSseSnapshot = true
                             )
                         )
+                        gistQueue.cacheSseMessages(QueueMessageList.IN_APP, event.data, streamKey)
                     } else {
                         sseLogger.logReceivedEmptyMessagesEvent()
                     }
@@ -272,6 +281,7 @@ internal class SseConnectionManager(
                         inAppMessagingManager.dispatch(
                             InAppMessagingAction.ProcessInboxMessages(inboxMessages)
                         )
+                        gistQueue.cacheSseMessages(QueueMessageList.INBOX, event.data, streamKey)
                     } else {
                         sseLogger.logReceivedEmptyMessagesEvent()
                     }

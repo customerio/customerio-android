@@ -349,6 +349,7 @@ class VisualInboxControllerTest {
     fun dismissMessage_calledTwiceSameId_expectDeletedOnce() {
         val messages = listOf(message("a"))
         val visualInbox = mockk<VisualInbox>(relaxed = true)
+        every { visualInbox.getVisibility() } returns visible(emptyList())
         val controller = VisualInboxController(visualInbox)
 
         // A duplicate action event (e.g. double-tap before the store removes the row) must not
@@ -357,6 +358,19 @@ class VisualInboxControllerTest {
         controller.dismissMessage(visible(messages), "a")
 
         verify(exactly = 1) { visualInbox.markMessageDeleted(any()) }
+    }
+
+    @Test
+    fun dismissMessage_givenRestoredAfterFailedDelete_expectDeletedAgain() {
+        val messages = listOf(message("a"))
+        val visualInbox = mockk<VisualInbox>(relaxed = true)
+        val controller = VisualInboxController(visualInbox)
+
+        controller.dismissMessage(visible(messages), "a")
+        every { visualInbox.getVisibility() } returns visible(messages)
+        controller.dismissMessage(visible(messages), "a")
+
+        verify(exactly = 2) { visualInbox.markMessageDeleted(any()) }
     }
 
     @Test

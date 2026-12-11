@@ -115,7 +115,8 @@ class CustomerIO private constructor(
     }
 
     internal val analytics: Analytics = overrideAnalytics ?: run {
-        // Keep identity and unsent events when the app switches to a public key.
+        // Keep identity and unsent events when the app switches to a public key, and move queued
+        // batches out of the folder Segment's own SDK shares with ours.
         // Settings still hold the key from the last launch as they're saved in initialize().
         val newKey = moduleConfig.cdpApiKey
         val storageMigration = AnalyticsStorageMigration(androidSDKComponent.applicationContext, logger)
@@ -124,6 +125,8 @@ class CustomerIO private constructor(
             newKey = newKey
         )
         storageMigration.copyIdentity(previousKey = previousKey, newKey = newKey)
+        // Listed before analytics starts, as it can finish its open batch and open the next one
+        val leftoverBatches = storageMigration.moveBatchesToOwnFolder(previousKey = previousKey, newKey = newKey)
         createAnalytics(
             writeKey = newKey,
             context = androidSDKComponent.applicationContext,
@@ -133,8 +136,7 @@ class CustomerIO private constructor(
             )
         ).also { analytics ->
             storageMigration.moveUnfinishedEvents(
-                previousKey = previousKey,
-                newKey = newKey,
+                batches = leftoverBatches,
                 scope = analytics.analyticsScope,
                 dispatcher = analytics.fileIODispatcher,
                 storage = analytics.storage

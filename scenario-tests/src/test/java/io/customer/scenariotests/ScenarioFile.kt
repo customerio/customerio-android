@@ -108,9 +108,6 @@ object ScenarioVocabulary {
 
     /** A `then`'s list of the delegated fields that output must carry. */
     const val CARRIED = "carried"
-
-    /** The delivery metric, which may be made more than once and in any order. */
-    const val DELIVERY_METRIC = "Report Delivery Event"
 }
 
 object ScenarioFileLoader {

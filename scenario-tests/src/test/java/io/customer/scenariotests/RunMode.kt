@@ -40,6 +40,11 @@ internal class RunMode(
     private val released = mutableSetOf<UUID>()
     private val inFlight = InFlight()
 
+    // Threads that once never went idle (a hung disk, say): later steps don't wait on them again, as
+    // each wait would cost the step the full timeout and the run its scenario timeout before it writes a row
+    private var sdkHung = false
+    private var segmentHung = false
+
     /** Once per install: WorkManager, its workers on [dispatcher]. */
     fun installOs() {
         WorkManagerTestInitHelper.closeWorkDatabase()
@@ -62,7 +67,8 @@ internal class RunMode(
      * runs the scheduler until idle, idles the main looper, and lets the OS run the work WorkManager
      * holds (its constraints met, once each), until none of them has anything left in two rounds in a
      * row (work started right after a quiet round is caught by the next). False when they never
-     * settle, which the run reports.
+     * settle, which the run reports. The SDK's threads or Segment's that never went idle once aren't
+     * waited on in later steps ([sdkHung], [segmentHung]).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun timePasses(): Boolean {
@@ -70,13 +76,20 @@ internal class RunMode(
         segment.release()
         var quietRounds = 0
         repeat(MAX_ROUNDS) {
-            if (!inFlight.awaitIdle(IDLE_TIMEOUT_MS) || !segment.awaitIdle(IDLE_TIMEOUT_MS)) return unsettled()
+            if (!sdkHung && !inFlight.awaitIdle(IDLE_TIMEOUT_MS)) {
+                sdkHung = true
+                return unsettled()
+            }
+            if (!segmentHung && !segment.awaitIdle(IDLE_TIMEOUT_MS)) {
+                segmentHung = true
+                return unsettled()
+            }
             dispatcher.scheduler.advanceUntilIdle()
             // The scheduler is idle now; done unless the looper or the OS has work that may schedule more
             if (!mainLooper.isIdle) {
                 mainLooper.idle()
                 quietRounds = 0
-            } else if (!inFlight.isIdle || !segment.isIdle) {
+            } else if ((!sdkHung && !inFlight.isIdle) || (!segmentHung && !segment.isIdle)) {
                 // The SDK's threads or Segment's were given work meanwhile: wait for it on the next round
                 quietRounds = 0
             } else if (runScheduledWork()) {

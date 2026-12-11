@@ -80,26 +80,13 @@ class InputGroup(val index: Int, val at: Double, val inputs: List<FileInput>) {
 }
 
 /**
- * A `then`: the hand-off the file expects in [group]'s window. [rank] is its place in the file's
- * order among ordered hand-offs; null for a delivery metric, which may come in any order.
- */
-class ExpectedHandOff(val group: Int, val stepId: String, val record: ScenarioFileRecord, val rank: Int?) {
-    val ev: String get() = record.ev
-    val isDeliveryMetric: Boolean get() = rank == null
-
-    /** `i3 Device Deleted`, `i3 identify`; a metric with its identity, `i3 Report Delivery Event (d1 opened)`. */
-    fun describe() = "$stepId ${record.string("event") ?: ev.removePrefix(SEGMENT_PREFIX)}" +
-        if (isDeliveryMetric) " (${record.string("p.deliveryId") ?: "?"} ${record.string("p.metric") ?: "?"})" else ""
-}
-
-/**
- * A file as the runner and grader need it: the input groups in order, and the hand-offs each group
- * owns. An input this suite can't feed stays in its group, with no [FileInput.input].
+ * A file as the runner needs it: the input groups in order. An input this suite can't feed stays in
+ * its group, with no [FileInput.input]. The `then` lines are the harness grader's to read, from the
+ * file itself; loading only checks that each falls in an input group's window.
  */
 class FileScenario(
     val name: String,
     val groups: List<InputGroup>,
-    val expected: List<ExpectedHandOff>,
     val sdkConfig: SdkConfig = SdkConfig()
 ) {
     val inputs: List<FileInput> get() = groups.flatMap { it.inputs }
@@ -130,14 +117,11 @@ class FileScenario(
             }
             groups += InputGroup(groups.size, whens.last().at, current)
 
-            var rank = 0
-            val expected = file.records.filter { it.kind == ScenarioFileRecord.Kind.THEN }.map { record ->
-                val group = groups.firstOrNull { it.at == record.at }
-                    ?: throw IllegalArgumentException("${file.name}: line ${record.line} (${record.ev}) at ${record.at} matches no input's `at`")
-                val isMetric = record.string("event") == ScenarioVocabulary.DELIVERY_METRIC
-                ExpectedHandOff(group.index, group.stepId, record, if (isMetric) null else rank++)
+            // Each `then` belongs to the input group with its `at`: one with none would be graded in no window
+            file.records.filter { it.kind == ScenarioFileRecord.Kind.THEN }.firstOrNull { record -> groups.none { it.at == record.at } }?.let { record ->
+                throw IllegalArgumentException("${file.name}: line ${record.line} (${record.ev}) at ${record.at} matches no input's `at`")
             }
-            return FileScenario(file.name, groups, expected, file.sdkConfig)
+            return FileScenario(file.name, groups, file.sdkConfig)
         }
 
         /**

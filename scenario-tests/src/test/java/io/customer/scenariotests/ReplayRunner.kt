@@ -353,7 +353,7 @@ internal class ReplayRunner(private val application: Application, private val wr
     }
 
     private fun timePasses() {
-        if (!mode.timePasses()) notes += "time never settled: the scheduler, the main looper or WorkManager kept getting work"
+        if (!mode.timePasses()) notes += "time never settled: the SDK's threads, Segment's, the scheduler, the main looper or WorkManager kept working"
         // Late output: anything the SDK hands off after time passed came from work the runner didn't
         // wait for, and would be graded in the wrong step
         val settled = capture.emittedSnapshot().size

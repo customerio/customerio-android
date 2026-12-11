@@ -1,5 +1,4 @@
 import io.customer.android.Dependencies
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 // The data-pipelines scenario suite: tests only, never published. It consumes the SDK modules as
 // dependencies, the way an app does, so the compiler holds it to their public and internal API.
@@ -13,14 +12,6 @@ apply from: "${rootDir}/scripts/android-module-testing.gradle"
 
 android {
     namespace 'io.customer.scenariotests'
-}
-
-tasks.withType(KotlinCompile).all {
-    kotlinOptions {
-        freeCompilerArgs += [
-                '-opt-in=io.customer.base.internal.InternalCustomerIOApi',
-        ]
-    }
 }
 
 dependencies {

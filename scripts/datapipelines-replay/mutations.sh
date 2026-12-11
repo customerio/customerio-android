@@ -9,8 +9,9 @@
 #   --out      default: scenario-tests/build/datapipelines-replay-mutations
 # Env: REPLAY_REPS (default 1), REPLAY_PROCESSES (see run.sh).
 # Exit: 0 when every kind changed at least one scenario's grade, 1 when a kind changed none, 2 when a
-# run wasn't graded (its build failed, it has no manifest, rows are missing or the gate can't grade
-# them). A run that wasn't graded never counts as caught, and the next kind still runs.
+# run wasn't graded (its build failed, it has no manifest, rows are missing, the gate can't grade
+# them, or a rep has a dump on one side only). A run that wasn't graded never counts as caught, and
+# the next kind still runs.
 set -u
 cd "$(dirname "$0")/../.."
 
@@ -64,7 +65,9 @@ def grades(directory):
         sys.exit(2)
     by_scenario = {}
     for row in rows:
-        grade = (sorted((v["invariant"], v["detail"]) for v in row["violations"]), sorted(row["pinning"]), sorted(row["duplicates"]))
+        # A run that timed out or threw has a row and no dump, which grades as no violations
+        dumped = (pathlib.Path(row["_dir"]) / "dump" / ("%s-%s.txt" % (row["scenario"], row["rep"]))).is_file()
+        grade = (dumped, sorted((v["invariant"], v["detail"]) for v in row["violations"]), sorted(row["pinning"]), sorted(row["duplicates"]))
         by_scenario.setdefault(row["scenario"], []).append((row["rep"], grade))
     return {name: sorted(reps) for name, reps in by_scenario.items()}
 
@@ -77,8 +80,13 @@ unrun = sorted(name for name in baseline if [rep for rep, _ in baseline[name]] !
 if unrun:
     print("%s: %d scenario(s) missing rows, not graded: %s" % (kind, len(unrun), " ".join(unrun)))
     sys.exit(2)
-changed = sorted(name for name in set(baseline) | set(mutated) if baseline.get(name) != mutated.get(name))
+# A rep with a dump on one side only ended early there: its grade differs without the mutation being caught
+one_sided = sorted(name for name in baseline if [grade[0] for _, grade in baseline[name]] != [grade[0] for _, grade in mutated[name]])
+changed = sorted(name for name in set(baseline) | set(mutated) if name not in one_sided and baseline.get(name) != mutated.get(name))
 print("%s: grade changed in %d of %d scenarios: %s" % (kind, len(changed), len(baseline), " ".join(changed) or "none"))
+if one_sided:
+    print("%s: %d scenario(s) dumped a rep on one side only (a run that timed out or threw), not graded: %s" % (kind, len(one_sided), " ".join(one_sided)))
+    sys.exit(2)
 sys.exit(0 if changed else 1)
 PY
   case $? in

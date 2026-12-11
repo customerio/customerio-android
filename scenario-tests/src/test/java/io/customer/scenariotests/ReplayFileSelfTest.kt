@@ -81,8 +81,10 @@ class ReplayFileSelfTest {
 
     @Test
     fun carriedList_expectOnlyDistinctDelegatedFieldsTheLineStates() {
-        scenario(identify, """{"k":"then","at":1.0,"ev":"segment.identify","user":"A","anon":"anon0","carried":["user","anon"]}""")
-            .expected.single().record.carried shouldBeEqualTo setOf("user", "anon")
+        val carriedLine = """{"k":"then","at":1.0,"ev":"segment.identify","user":"A","anon":"anon0","carried":["user","anon"]}"""
+        ScenarioFileLoader.parse(listOf(header, start, init, identify, carriedLine).joinToString("\n"))
+            .records.single { it.kind == ScenarioFileRecord.Kind.THEN }.carried shouldBeEqualTo setOf("user", "anon")
+        scenario(identify, carriedLine)
         listOf(
             """{"k":"then","at":1.0,"ev":"segment.identify","user":"A","carried":["event"]}""",
             """{"k":"then","at":1.0,"ev":"segment.identify","user":"A","carried":["token"]}""",
@@ -130,10 +132,13 @@ class ReplayFileSelfTest {
     }
 
     @Test
-    fun inputsWithTheSameAt_expectOneGroupOwningItsThens() {
+    fun inputsWithTheSameAt_expectOneGroupEachThenFallsIn() {
         val fileScenario = scenario(identify, identified, track, tracked)
         fileScenario.groups.map { group -> group.inputs.map { it.stepId } } shouldBeEqualTo listOf(listOf("i0", "i1"), listOf("i2"), listOf("i3"))
-        fileScenario.expected.map { it.group to it.rank } shouldBeEqualTo listOf(1 to 0, 2 to 1)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            scenario(identify, """{"k":"then","at":1.5,"ev":"segment.identify","user":"A"}""")
+        }
+        error.message.orEmpty() shouldContain "matches no input's `at`"
     }
 
     @Test
@@ -165,7 +170,7 @@ class ReplayFileSelfTest {
     }
 
     @Test
-    fun inputThisSuiteCannotFeed_expectKeptUnsupportedAndItsOutputsStillExpected() {
+    fun inputThisSuiteCannotFeed_expectKeptUnsupportedInItsGroup() {
         val osToken = """{"k":"when","at":1.0,"ev":"os.push_token","token":"a1a1a1a1"}"""
         val registered = """{"k":"then","at":1.0,"ev":"segment.track","event":"Device Created or Updated","token":"a1a1a1a1"}"""
         val fileScenario = FileScenario.from(
@@ -174,8 +179,8 @@ class ReplayFileSelfTest {
         )
         fileScenario.unsupported shouldBeEqualTo listOf("os.push_token")
         fileScenario.groups[1].inputs.single().input shouldBeEqualTo null
-        // The harness grades it as missing: nothing feeds the input that makes it
-        fileScenario.expected.map { it.describe() } shouldBeEqualTo listOf("i2 Device Created or Updated")
+        // Its `then` still loads: the harness grades it as missing, since nothing feeds the input that makes it
+        fileScenario.groups[1].stepId shouldBeEqualTo "i2"
     }
 
     // Mutations

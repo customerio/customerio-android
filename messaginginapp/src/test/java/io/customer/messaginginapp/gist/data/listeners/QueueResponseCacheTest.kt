@@ -708,6 +708,6 @@ class QueueResponseCacheTest : IntegrationTest() {
 
         override suspend fun logMessageView(messageId: String, sessionId: String) = Unit
         override suspend fun logUserMessageView(queueId: String, sessionId: String) = Unit
-        override suspend fun logInboxMessageOpened(queueId: String, sessionId: String, body: Map<String, Boolean>) = Unit
+        override suspend fun logInboxMessageOpened(queueId: String, sessionId: String, body: Map<String, Boolean>, requestState: InAppMessagingState) = Unit
     }
 }

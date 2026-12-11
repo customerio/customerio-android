@@ -12,8 +12,11 @@ import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
+import io.customer.messaginginapp.gist.data.listeners.QueueMessageList
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
+import io.customer.messaginginapp.state.FailedInboxDelete
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.testutils.core.IntegrationTest
@@ -509,6 +512,8 @@ class NotificationInboxCountsTest : IntegrationTest() {
         override fun fetchUserMessages(mustBeFresh: Boolean) = Unit
         override fun logView(message: Message) = Unit
         override fun logDeleted(message: InboxMessage) = Unit
+        override fun retryDelete(failedDelete: FailedInboxDelete) = Unit
+        override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) = Unit
         override val httpClient: OkHttpClient get() = error("not used")
         override val baseUrl: String get() = error("not used")
     }

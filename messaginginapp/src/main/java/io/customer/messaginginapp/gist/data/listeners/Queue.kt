@@ -112,7 +112,7 @@ internal class Queue(
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
 
-    // Opened-status requests in flight per message; confirmed starts as the override before the first one.
+    // In-flight opened-status requests per message.
     private class OpenedStatusRequests(var confirmed: Boolean?) {
         var confirmedGeneration = 0
         var latestGeneration = 0

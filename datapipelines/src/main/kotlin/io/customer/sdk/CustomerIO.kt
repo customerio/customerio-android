@@ -50,7 +50,6 @@ import io.customer.sdk.data.model.Region
 import io.customer.sdk.data.model.Settings
 import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric
-import io.customer.sdk.events.serializedName
 import io.customer.sdk.util.EventNames
 import io.customer.tracking.migration.MigrationProcessor
 import kotlinx.coroutines.flow.conflate
@@ -229,15 +228,8 @@ class CustomerIO private constructor(
         }
         eventBus.subscribe<Event.TrackPushCarouselCardOpenedEvent> {
             DataPipelinesLogTail.input("bus.push_carousel_card_opened", { listOf("delivery" to it.deliveryId, "card" to it.cardId) }, logInstance) {
-                track(
-                    name = EventNames.METRIC_DELIVERY,
-                    properties = mapOf(
-                        "metric" to Metric.Opened.serializedName,
-                        "deliveryId" to it.deliveryId,
-                        "recipient" to it.deviceToken,
-                        "actionName" to it.cardId
-                    )
-                )
+                val opened = TrackMetric.Push(metric = Metric.Opened, deliveryId = it.deliveryId, deviceToken = it.deviceToken)
+                track(name = EventNames.METRIC_DELIVERY, properties = opened.asMap() + ("actionName" to it.cardId))
             }
         }
         eventBus.subscribe<Event.TrackInAppMetricEvent> {

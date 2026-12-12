@@ -16,6 +16,9 @@ jobs:
   android-lint:
     runs-on: ubuntu-latest
     strategy:
+      # A failed download in one module must not cancel the others: a cancelled job never saves its
+      # Gradle cache on main, and one rerun of the failed module is cheaper than rerunning all nine.
+      fail-fast: false
       matrix:
         module: [core, datapipelines, messagingpush, messaginginapp, messaginginapp-compose, messaginginbox, tracking-migration, location, geofence] # android modules
     name: Android Lint (${{ matrix.module }})

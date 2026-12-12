@@ -13,6 +13,7 @@ import android.service.notification.StatusBarNotification
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.RemoteMessage
@@ -44,6 +45,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeLessThan
+import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldNotBeEqualTo
 import org.junit.Rule
 import org.junit.Test
@@ -159,13 +161,35 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     fun next_givenNextCardImageEvictedFromTheCache_expectTheCardAfterIt() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
 
-        // The system deletes cache files under storage pressure; card 2's image is "card-1".
-        File(applicationMock.cacheDir, "cio_push_carousels").walk().filter { it.name == "card-1" }.forEach { it.delete() }
+        evictFromCache("card-1")
         expandedCarousel().tap(R.id.cio_push_carousel_next)
 
         val card = expandedCarousel()
         card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "2 / 2"
         card.imageColor() shouldBeEqualTo Color.YELLOW
+    }
+
+    @Test
+    fun next_givenOtherCardImageEvictedFromTwoCards_expectOrdinaryNotification() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        evictFromCache("card-1")
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        expandedView().shouldBeNull()
+        carousel().extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+    }
+
+    @Test
+    fun next_givenCarouselStateEvicted_expectOrdinaryNotification() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        evictFromCache("state.json")
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        expandedView().shouldBeNull()
+        carousel().contentIntent.send()
+        openNextStartedActivity().deepLink shouldBeEqualTo "app://picks"
     }
 
     @Test
@@ -304,6 +328,11 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
             .handleMessage(contextMock, true)
     }
 
+    // The system deletes cache files under storage pressure. Card 2's image is "card-1".
+    private fun evictFromCache(fileName: String) {
+        File(applicationMock.cacheDir, "cio_push_carousels").walk().filter { it.name == fileName }.forEach { it.delete() }
+    }
+
     private fun shownNotifications(): List<Notification> = shadowOf(notificationManager).activeNotifications.map { it.notification }
 
     private fun carouselNotification(): StatusBarNotification = shadowOf(notificationManager).activeNotifications
@@ -312,7 +341,9 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     private fun carousel(): Notification = carouselNotification().notification
 
     @Suppress("DEPRECATION")
-    private fun expandedCarousel(): View = carousel().bigContentView.apply(applicationMock, FrameLayout(applicationMock))
+    private fun expandedView(): RemoteViews? = carousel().bigContentView
+
+    private fun expandedCarousel(): View = expandedView()!!.apply(applicationMock, FrameLayout(applicationMock))
 
     private fun View.tap(id: Int) {
         findViewById<View>(id).performClick()

@@ -60,22 +60,17 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) {
         val files = PushCarouselFiles.of(context, notificationId)
-        val state = files.readState() ?: return@enqueue
-        val carousel = PushCarousel.parse(state.data[PushCarousel.DATA_KEY]) ?: return@enqueue
-        var moved = state.copy(current = (state.current + step).mod(state.cards.size))
-        var notification = compose(files, carousel, moved)
-        // The system can delete cached files while a carousel shows, so drop a card whose image is gone and try the next.
-        while (notification == null && moved.cards.size > PushCarousel.MIN_CARDS) {
-            val remaining = moved.cards - moved.cards[moved.current]
-            val from = if (step > 0) moved.current - 1 else moved.current
-            moved = moved.copy(cards = remaining, current = (from + step).mod(remaining.size))
-            notification = compose(files, carousel, moved)
-        }
-        notification ?: return@enqueue
+        val moved = files.readState()?.let { state -> movedCarousel(files, state, step) }
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
-        if (notificationId !in showing()) return@enqueue
+        val shown = notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId } ?: return@enqueue
+        if (moved == null) {
+            // Without its state, or with fewer than two images left, the carousel can't move, so it becomes an ordinary notification.
+            notificationManager.notify(NOTIFICATION_TAG, notificationId, ordinary(shown.notification))
+            return@enqueue
+        }
+        val (state, notification) = moved
         notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
-        files.writeState(moved)
+        files.writeState(state)
     }
 
     /** Removes the carousel, from a swipe or a tap, and stops any redraw still queued for it. */
@@ -83,6 +78,26 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         notificationManager.cancel(NOTIFICATION_TAG, notificationId)
         PushCarouselFiles.of(context, notificationId).delete()
     }
+
+    /** [state] moved by [step], with its notification. Null when fewer than two cards can still be drawn. */
+    private fun movedCarousel(files: PushCarouselFiles, state: PushCarouselFiles.State, step: Int): Pair<PushCarouselFiles.State, Notification>? {
+        val carousel = PushCarousel.parse(state.data[PushCarousel.DATA_KEY]) ?: return null
+        var moved = state.copy(current = (state.current + step).mod(state.cards.size))
+        while (true) {
+            compose(files, carousel, moved)?.let { notification -> return moved to notification }
+            // The system can delete cached files while a carousel shows, so drop a card whose image is gone and try the next.
+            if (moved.cards.size <= PushCarousel.MIN_CARDS) return null
+            val remaining = moved.cards - moved.cards[moved.current]
+            val from = if (step > 0) moved.current - 1 else moved.current
+            moved = moved.copy(cards = remaining, current = (from + step).mod(remaining.size))
+        }
+    }
+
+    private fun ordinary(carousel: Notification): Notification =
+        Notification.Builder.recoverBuilder(context, carousel)
+            .setCustomBigContentView(null)
+            .setStyle(Notification.BigTextStyle().bigText(carousel.extras.getCharSequence(Notification.EXTRA_TEXT)))
+            .build()
 
     private fun enqueue(onDone: () -> Unit, task: () -> Unit) {
         queue.trySend(

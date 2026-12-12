@@ -32,14 +32,12 @@ class PushCarouselTest : JUnitTest() {
         }
     }
 
+    // The contract fixtures cover a version or title of the wrong type.
     @Test
     fun parse_givenFieldsOfTheWrongType_expectCarouselRefused() {
         val card2 = """{"id":"p-2","image":"https://cdn.example.com/2.png"}"""
         listOf(
-            """{"v":"1","cards":[{"id":"p-1","image":"https://cdn.example.com/1.png"},$card2]}""",
-            """{"v":1.5,"cards":[{"id":"p-1","image":"https://cdn.example.com/1.png"},$card2]}""",
             """{"v":1,"cards":[{"id":1,"image":"https://cdn.example.com/1.png"},$card2]}""",
-            """{"v":1,"cards":[{"id":"p-1","image":"https://cdn.example.com/1.png","title":3},$card2]}""",
             """{"v":1,"cards":["p-1",$card2]}""",
             """{"v":1,"cards":{"p-1":$card2}}""",
             """{"v":1,"cards":[""",

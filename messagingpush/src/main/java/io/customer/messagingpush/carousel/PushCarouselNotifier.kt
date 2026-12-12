@@ -120,7 +120,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         val index = state.cards[state.current]
         // Cards are 2:1, decoded no wider than the screen.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
-        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2) ?: return null
+        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2)?.let(::eightBitColor) ?: return null
         val data = state.data
         val title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty()
         val body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
@@ -145,6 +145,12 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             .setContentIntent(openIntent(files.notificationId, payload, cardId = null))
             .setDeleteIntent(broadcast(files.notificationId, ACTION_DISMISS))
             .build()
+    }
+
+    /** [picture] at 4 bytes a pixel. A 16-bit image decodes to 8, which puts a full-width card over Android's custom view size warning. */
+    private fun eightBitColor(picture: Bitmap): Bitmap {
+        if (picture.config == Bitmap.Config.ARGB_8888) return picture
+        return picture.copy(Bitmap.Config.ARGB_8888, false)?.also { picture.recycle() } ?: picture
     }
 
     private fun cardView(

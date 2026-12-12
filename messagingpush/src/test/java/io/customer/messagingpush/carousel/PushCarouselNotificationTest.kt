@@ -122,6 +122,13 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun handleMessage_givenSixteenBitCardImage_expectCardDecodedToEightBits() {
+        receive(Card("p-1", images.image(Color.RED, Bitmap.Config.RGBA_F16)), card("p-2", Color.BLUE))
+
+        expandedCarousel().image().config shouldBeEqualTo Bitmap.Config.ARGB_8888
+    }
+
+    @Test
     fun handleMessage_givenCardImageThatDoesNotDecode_expectRichPushWithFallbackImage() {
         receive(card("p-1", Color.RED), Card("p-2", images.undecodableImage()))
 
@@ -359,10 +366,9 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
 
     private fun View.text(id: Int): CharSequence = findViewById<TextView>(id).text
 
-    private fun View.imageColor(): Int {
-        val image = (findViewById<ImageView>(R.id.cio_push_carousel_image).drawable as BitmapDrawable).bitmap
-        return image.getPixel(image.width / 2, image.height / 2)
-    }
+    private fun View.image(): Bitmap = (findViewById<ImageView>(R.id.cio_push_carousel_image).drawable as BitmapDrawable).bitmap
+
+    private fun View.imageColor(): Int = image().let { it.getPixel(it.width / 2, it.height / 2) }
 
     private fun Notification.pictureColor(): Int {
         val picture = extras.parcelable<Bitmap>(Notification.EXTRA_PICTURE)!!

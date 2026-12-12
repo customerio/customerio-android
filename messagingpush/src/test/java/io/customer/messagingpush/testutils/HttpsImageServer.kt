@@ -54,9 +54,9 @@ class HttpsImageServer : ExternalResource() {
         server.shutdown()
     }
 
-    /** An https URL for a 2:1 PNG filled with [color]. */
-    fun image(color: Int): String {
-        val png = png(color)
+    /** An https URL for a 2:1 PNG filled with [color]. [Bitmap.Config.RGBA_F16] makes it 16 bits a channel. */
+    fun image(color: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): String {
+        val png = png(color, config)
         return serve { MockResponse().setBody(Buffer().write(png)) }
     }
 
@@ -85,9 +85,9 @@ class HttpsImageServer : ExternalResource() {
 
     fun requestCount(url: String): Int = requestedPaths.count { path -> server.url(path).toString() == url }
 
-    private fun png(color: Int): ByteArray {
+    private fun png(color: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): ByteArray {
         val png = ByteArrayOutputStream()
-        Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        Bitmap.createBitmap(200, 100, config).apply { eraseColor(color) }
             .compress(Bitmap.CompressFormat.PNG, 100, png)
         return png.toByteArray()
     }

@@ -49,13 +49,19 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     fun filesForNewCarousel(deliveryId: String): PushCarouselFiles =
         PushCarouselFiles.forNewCarousel(context, notificationId = deliveryId.hashCode(), showing = showing())
 
-    /** Shows a carousel that just arrived, with the [cards] whose images downloaded. False when it can't be drawn. */
+    /** Shows a carousel that just arrived, with the [cards] whose images downloaded. False when it can't be drawn or posted. */
     fun post(files: PushCarouselFiles, carousel: PushCarousel, cards: List<Int>, data: Map<String, String>, channelId: String): Boolean {
         val state = PushCarouselFiles.State(data, channelId, postedAt = System.currentTimeMillis(), cards = cards, current = 0)
-        files.writeState(state)
-        val notification = compose(files, carousel, state) ?: return false
-        notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
-        return true
+        return try {
+            files.writeState(state)
+            val notification = compose(files, carousel, state) ?: return false
+            notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
+            true
+        } catch (e: Exception) {
+            // False rather than thrown, so the fallback push still gets its downloaded image and the files are deleted.
+            SDKComponent.pushLogger.logPushCarouselPostFailed(e)
+            false
+        }
     }
 
     fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) {

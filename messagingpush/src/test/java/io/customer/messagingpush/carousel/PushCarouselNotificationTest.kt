@@ -136,6 +136,18 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun handleMessage_givenCarouselStateCannotBeSaved_expectRichPushWithFallbackImageAndFilesDeleted() {
+        val files = File(applicationMock.cacheDir, "cio_push_carousels/${"delivery-id".hashCode()}")
+        // A folder in the state file's place makes saving it fail, as a full disk would.
+        File(files, "state.json.partial").mkdirs()
+
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        shownNotifications().single().pictureColor() shouldBeEqualTo Color.GREEN
+        files.exists() shouldBeEqualTo false
+    }
+
+    @Test
     fun handleMessage_givenCardImageStallsMidTransfer_expectFallbackShownByTheDeadline() {
         (SDKComponent.dispatchersProvider as DispatchersProviderStub).setRealDispatchers()
         val started = System.nanoTime()

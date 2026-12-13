@@ -124,9 +124,10 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State): Notification? {
         val index = state.cards[state.current]
-        // Cards are 2:1, decoded no wider than the screen.
+        // Cards are 2:1, decoded no wider than the screen and cropped from the center to fill the card, as on iOS.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
-        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2)?.let(::eightBitColor) ?: return null
+        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
+            ?.let(::eightBitColor) ?: return null
         val data = state.data
         val title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty()
         val body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()

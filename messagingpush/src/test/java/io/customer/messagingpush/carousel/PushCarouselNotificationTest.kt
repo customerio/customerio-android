@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
@@ -38,7 +39,10 @@ import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.events.Metric
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -60,6 +64,7 @@ import org.robolectric.annotation.GraphicsMode
 internal class PushCarouselNotificationTest : IntegrationTest() {
     @get:Rule val images = HttpsImageServer()
 
+    @Suppress("DEPRECATION")
     override fun setup(testConfig: TestConfig) {
         super.setup(
             testConfigurationDefault {
@@ -71,6 +76,14 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         )
         // RemoteViews look the app up by package name, and the base test reports one that isn't installed.
         every { applicationMock.packageName } answers { callOriginal() }
+        // Robolectric's region decoder returns blank pixels, so card images take the full-image decode here.
+        mockkStatic(BitmapRegionDecoder::class)
+        every { BitmapRegionDecoder.newInstance(any<String>(), any()) } throws IOException("Robolectric can't decode regions")
+    }
+
+    override fun teardown() {
+        unmockkStatic(BitmapRegionDecoder::class)
+        super.teardown()
     }
 
     private val notificationManager: NotificationManager
@@ -136,6 +149,15 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         receive(Card("p-1", images.image(Color.RED, Bitmap.Config.RGBA_F16)), card("p-2", Color.BLUE))
 
         expandedCarousel().image().config shouldBeEqualTo Bitmap.Config.ARGB_8888
+    }
+
+    @Test
+    fun handleMessage_givenSquareCardImage_expectCardCroppedToTwoByOne() {
+        receive(Card("p-1", images.image(Color.RED, width = 200, height = 200)), card("p-2", Color.BLUE))
+
+        val card = expandedCarousel()
+        card.image().width shouldBeEqualTo 2 * card.image().height
+        card.imageColor() shouldBeEqualTo Color.RED
     }
 
     @Test

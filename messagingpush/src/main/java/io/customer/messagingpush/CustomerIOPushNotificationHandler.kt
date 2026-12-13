@@ -276,7 +276,7 @@ internal class CustomerIOPushNotificationHandler(
             .setSummaryText(body)
             .bigPicture(bitmap)
         val iconSize = (MAX_LARGE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-        builder.setLargeIcon(BitmapDownloader.squareIcon(bitmap, iconSize))
+        builder.setLargeIcon(BitmapDownloader.cropCenter(bitmap, iconSize, iconSize))
         builder.setStyle(style)
     }
 }

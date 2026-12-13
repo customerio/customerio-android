@@ -64,77 +64,114 @@ internal object BitmapDownloader {
         remainingMillis(deadline)
     }
 
-    fun decodeFile(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        if (!validDimensions(bounds)) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
-        }
-        return BitmapFactory.decodeFile(file.path, options)?.let { scaleToFit(it, maxWidth, maxHeight) }
-    }
+    // The region decoder factories that replace these deprecated ones need API 31.
+    @Suppress("DEPRECATION")
+    fun decodeFile(file: File, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? = decodeImage(
+        maxWidth,
+        maxHeight,
+        centerCrop,
+        decode = { options -> BitmapFactory.decodeFile(file.path, options) },
+        regionDecoder = { BitmapRegionDecoder.newInstance(file.path, false) }
+    )
 
-    internal fun decodeSampled(bytes: ByteArray, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? {
+    @Suppress("DEPRECATION")
+    internal fun decodeSampled(bytes: ByteArray, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? = decodeImage(
+        maxWidth,
+        maxHeight,
+        centerCrop,
+        decode = { options -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) },
+        regionDecoder = { BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false) }
+    )
+
+    /**
+     * Decodes an image no larger than [maxWidth] x [maxHeight]. It fits the whole image inside, or with [centerCrop]
+     * crops the center to that shape so the image fills it, as [cropCenter] does.
+     */
+    private fun decodeImage(
+        maxWidth: Int,
+        maxHeight: Int,
+        centerCrop: Boolean,
+        decode: (BitmapFactory.Options) -> Bitmap?,
+        regionDecoder: () -> BitmapRegionDecoder
+    ): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        decode(bounds)
         if (!validDimensions(bounds)) return null
         if (centerCrop) {
-            require(maxWidth == maxHeight && maxWidth > 0)
-            decodeSquareRegion(bytes, bounds.outWidth, bounds.outHeight, maxWidth)?.let { return it }
+            decodeCenterRegion(regionDecoder, bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)?.let { return it }
         }
         val options = BitmapFactory.Options().apply {
             inSampleSize = if (centerCrop) {
-                calculateSquareSampleSize(bounds.outWidth, bounds.outHeight, maxWidth)
+                calculateCropSampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
             } else {
                 calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
             }
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        return decode(options)
             ?.let { bitmap ->
                 if (!centerCrop) return@let scaleToFit(bitmap, maxWidth, maxHeight)
-                val cropped = squareIcon(bitmap, maxWidth)
+                val cropped = cropCenter(bitmap, maxWidth, maxHeight)
                 if (cropped !== bitmap) bitmap.recycle()
                 cropped
             }
     }
 
-    /** Crops the center before scaling so a wide image fills the square large-icon slot. */
-    fun squareIcon(bitmap: Bitmap, maxSize: Int): Bitmap {
-        require(maxSize > 0)
-        val side = minOf(bitmap.width, bitmap.height)
-        val size = minOf(side, maxSize)
-        if (bitmap.width == size && bitmap.height == size) return bitmap
-        val left = (bitmap.width - side) / 2
-        val top = (bitmap.height - side) / 2
-        return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { icon ->
-            Canvas(icon).drawBitmap(
-                bitmap,
-                Rect(left, top, left + side, top + side),
-                Rect(0, 0, size, size),
-                Paint(Paint.FILTER_BITMAP_FLAG)
-            )
+    /**
+     * Crops the center to the [maxWidth]:[maxHeight] shape before scaling, so a wide logo fills the square large-icon
+     * slot and a square or tall image fills a 2:1 carousel card.
+     */
+    fun cropCenter(bitmap: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        val crop = centerRect(bitmap.width, bitmap.height, maxWidth, maxHeight)
+        val target = targetRect(crop, maxWidth, maxHeight)
+        if (bitmap.width == target.width() && bitmap.height == target.height()) return bitmap
+        return Bitmap.createBitmap(target.width(), target.height(), Bitmap.Config.ARGB_8888).also { cropped ->
+            Canvas(cropped).drawBitmap(bitmap, crop, target, Paint(Paint.FILTER_BITMAP_FLAG))
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun decodeSquareRegion(bytes: ByteArray, width: Int, height: Int, maxSize: Int): Bitmap? {
-        // Decode only the square region, avoiding a large intermediate bitmap for panoramic logos.
+    private fun decodeCenterRegion(
+        regionDecoder: () -> BitmapRegionDecoder,
+        width: Int,
+        height: Int,
+        maxWidth: Int,
+        maxHeight: Int
+    ): Bitmap? {
+        // Decode only the cropped region, avoiding a large intermediate bitmap for panoramic or tall images.
         // Formats unsupported by the region decoder retain the bounded full-image fallback.
-        val decoder = runCatching { BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false) }.getOrNull()
-            ?: return null
+        val decoder = runCatching { regionDecoder() }.getOrNull() ?: return null
         return try {
-            val side = minOf(width, height)
-            val left = (width - side) / 2
-            val top = (height - side) / 2
+            val crop = centerRect(width, height, maxWidth, maxHeight)
+            val target = targetRect(crop, maxWidth, maxHeight)
             val options = BitmapFactory.Options().apply {
-                inSampleSize = calculateInSampleSize(side, side, maxSize, maxSize)
+                inSampleSize = calculateInSampleSize(crop.width(), crop.height(), maxWidth, maxHeight)
             }
-            decoder.decodeRegion(Rect(left, top, left + side, top + side), options)
-                ?.let { scaleToFit(it, maxSize, maxSize) }
+            decoder.decodeRegion(crop, options)?.let { region ->
+                val scaled = Bitmap.createScaledBitmap(region, target.width(), target.height(), true)
+                if (scaled !== region) region.recycle()
+                scaled
+            }
         } finally {
             decoder.recycle()
         }
     }
+
+    /** The largest rectangle of the [maxWidth]:[maxHeight] shape centered in a [width] x [height] image. */
+    private fun centerRect(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Rect {
+        require(maxWidth > 0 && maxHeight > 0)
+        val wider = width.toLong() * maxHeight > height.toLong() * maxWidth
+        val cropWidth = if (wider) (height.toLong() * maxWidth / maxHeight).toInt().coerceIn(1, width) else width
+        val cropHeight = if (wider) height else (width.toLong() * maxHeight / maxWidth).toInt().coerceIn(1, height)
+        val left = (width - cropWidth) / 2
+        val top = (height - cropHeight) / 2
+        return Rect(left, top, left + cropWidth, top + cropHeight)
+    }
+
+    /**
+     * Where [crop] is drawn: the whole target when the crop covers it, since they share a shape, or else the crop's own
+     * size, so a small image isn't scaled up.
+     */
+    private fun targetRect(crop: Rect, maxWidth: Int, maxHeight: Int): Rect =
+        Rect(0, 0, minOf(crop.width(), maxWidth), minOf(crop.height(), maxHeight))
 
     internal fun calculateInSampleSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Int {
         require(maxWidth > 0 && maxHeight > 0)
@@ -148,13 +185,13 @@ internal object BitmapDownloader {
         return sampleSize
     }
 
-    internal fun calculateSquareSampleSize(width: Int, height: Int, maxSize: Int): Int {
-        val side = minOf(width, height)
-        var sampleSize = calculateInSampleSize(side, side, maxSize, maxSize)
-        // Formats without region decoding still retain short-side detail, with a 4 MiB bitmap budget.
+    internal fun calculateCropSampleSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Int {
+        val crop = centerRect(width, height, maxWidth, maxHeight)
+        var sampleSize = calculateInSampleSize(crop.width(), crop.height(), maxWidth, maxHeight)
+        // Formats without region decoding still retain the crop's detail, with a 4 MiB bitmap budget.
         while (
             ((width.toLong() + sampleSize - 1) / sampleSize) *
-            ((height.toLong() + sampleSize - 1) / sampleSize) > MAX_ICON_DECODE_PIXELS
+            ((height.toLong() + sampleSize - 1) / sampleSize) > MAX_CROP_DECODE_PIXELS
         ) {
             sampleSize *= 2
         }
@@ -208,6 +245,6 @@ internal object BitmapDownloader {
     private const val MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
     private const val MAX_SOURCE_DIMENSION_PX = 65_536
     private const val MAX_SOURCE_PIXELS = 50_000_000L
-    private const val MAX_ICON_DECODE_PIXELS = 1_048_576L
+    private const val MAX_CROP_DECODE_PIXELS = 1_048_576L
     private const val VALIDATION_SIZE_PX = 64
 }

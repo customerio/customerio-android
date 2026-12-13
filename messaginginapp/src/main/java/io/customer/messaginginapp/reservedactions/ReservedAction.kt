@@ -37,6 +37,8 @@ internal sealed class ReservedAction {
  */
 internal object ReservedActionParser {
     private const val LOAD_PAGE_PREFIX = "gist://loadPage"
+    private const val ENCODED_SCHEME_PREFIX = "${ReservedActionUrls.SCHEME}%3A"
+    private const val ENCODED_AMPERSAND = "%26"
 
     private val actionsByHost: Map<String, ReservedAction> = mapOf(
         hostOf(ReservedActionUrls.REQUEST_PUSH_PERMISSION) to ReservedAction.RequestPushPermission,
@@ -56,14 +58,21 @@ internal object ReservedActionParser {
         return uri.takeIf { ReservedActionUrls.SCHEME.equals(it.scheme, ignoreCase = true) }
     }
 
-    /** The URL inside `gist://loadPage?url=...`, or [action] itself when it is not a loadPage action. */
-    private fun unwrapLoadPage(action: String): String? {
+    /**
+     * The URL inside `gist://loadPage?url=...`, or [action] itself when it is not a loadPage action.
+     *
+     * The `url=` value is decoded once only when it is plainly escaped: fully encoded (starts with
+     * `customerio%3A`), or with the inner query's `&` escaped as `%26` and no raw `&` (the renderer's own
+     * format). Any other value is kept as it is, so a literal `%xx` in a value is never decoded twice.
+     * iOS applies the same rule.
+     */
+    internal fun unwrapLoadPage(action: String): String? {
         if (!action.startsWith(LOAD_PAGE_PREFIX)) return action
-        val raw = action.substringAfter("url=", missingDelimiterValue = "")
+        val raw = action.substringAfter("url=", missingDelimiterValue = "").trim()
         if (raw.isEmpty()) return null
-        // Decoded once, like any query value: the renderer escapes the inner URL's `&` as %26 so the
-        // inner query survives inside the loadPage URL.
-        return decode(raw).trim()
+        val fullyEncoded = raw.startsWith(ENCODED_SCHEME_PREFIX, ignoreCase = true)
+        val onlyAmpersandEscaped = !raw.contains('&') && raw.contains(ENCODED_AMPERSAND, ignoreCase = true)
+        return if (fullyEncoded || onlyAmpersandEscaped) decode(raw).trim() else raw
     }
 
     /** Percent-decodes [value] once, keeping `+` as a plus sign: the editor percent-encodes spaces. */

@@ -14,6 +14,12 @@ internal object ReservedActionUrls {
     const val REQUEST_PUSH_PERMISSION = "customerio://request-push-permission"
     const val OPEN_NOTIFICATION_SETTINGS = "customerio://open-notification-settings"
 
+    /** `customerio://track-event?name=<event>&properties=<url-encoded JSON object, optional>` */
+    const val TRACK_EVENT = "customerio://track-event"
+
+    /** `customerio://set-profile-attribute?name=<attr>&value=<url-encoded JSON literal>` */
+    const val SET_PROFILE_ATTRIBUTE = "customerio://set-profile-attribute"
+
     /** Query keys of the reserved URLs that take parameters. The parser also uses them to split a wrapped query. */
     const val PARAM_NAME = "name"
     const val PARAM_PROPERTIES = "properties"
@@ -31,6 +37,21 @@ internal sealed class ReservedAction {
     object OpenNotificationSettings : ReservedAction() {
         override fun toString(): String = "OpenNotificationSettings"
     }
+
+    /**
+     * Track an event for the current profile. Values are as decoded from the URL; [ReservedActionRouter]
+     * validates them.
+     *
+     * @param propertiesJson the `properties` parameter, a JSON object; null when absent
+     */
+    data class TrackEvent(val name: String, val propertiesJson: String?) : ReservedAction()
+
+    /**
+     * Set one attribute on the current profile.
+     *
+     * @param rawValue the `value` parameter, parsed as a JSON literal; null when absent
+     */
+    data class SetProfileAttribute(val name: String, val rawValue: String?) : ReservedAction()
 }
 
 /**
@@ -53,9 +74,24 @@ internal object ReservedActionParser {
         hostOf(ReservedActionUrls.OPEN_NOTIFICATION_SETTINGS) to ReservedAction.OpenNotificationSettings
     )
 
+    private val trackEventHost = hostOf(ReservedActionUrls.TRACK_EVENT)
+    private val setProfileAttributeHost = hostOf(ReservedActionUrls.SET_PROFILE_ATTRIBUTE)
+
     fun parse(action: String): ReservedAction? {
         val url = reservedUrl(action) ?: return null
-        return actionsByHost[url.host]
+        return when (url.host) {
+            trackEventHost -> ReservedAction.TrackEvent(
+                name = url.query[ReservedActionUrls.PARAM_NAME].orEmpty(),
+                propertiesJson = url.query[ReservedActionUrls.PARAM_PROPERTIES]
+            )
+
+            setProfileAttributeHost -> ReservedAction.SetProfileAttribute(
+                name = url.query[ReservedActionUrls.PARAM_NAME].orEmpty(),
+                rawValue = url.query[ReservedActionUrls.PARAM_VALUE]
+            )
+
+            else -> actionsByHost[url.host]
+        }
     }
 
     /** The parts of a `customerio://` URL the parser reads: [host] in lowercase, [query] values decoded once. */

@@ -235,6 +235,16 @@ class CustomerIO private constructor(
                 registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
             }
         }
+        eventBus.subscribe<Event.InAppTrackEvent> {
+            DataPipelinesLogTail.input("bus.inapp_track", { listOf("event" to it.name) }, logInstance) {
+                track(name = it.name, properties = it.properties)
+            }
+        }
+        eventBus.subscribe<Event.InAppProfileAttributesEvent> {
+            DataPipelinesLogTail.input("bus.inapp_profile_attributes", { listOf("attrs" to it.attributes.size.toString()) }, logInstance) {
+                setProfileAttributes(it.attributes)
+            }
+        }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
             // Snapshotted userId (if any) overrides current SDK identity for this one event so a
             // sign-out + sign-in between queue and flush cannot reattribute. Null snapshot → no

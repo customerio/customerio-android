@@ -128,6 +128,25 @@ sealed class Event {
 
     class DeleteDeviceTokenEvent : Event()
 
+    /**
+     * Published by the in-app module when a message button asks to track an event
+     * (`customerio://track-event`). The data pipelines module tracks it for the current profile.
+     */
+    @InternalCustomerIOApi
+    data class InAppTrackEvent(
+        val name: String,
+        val properties: Map<String, Any?>
+    ) : Event()
+
+    /**
+     * Published by the in-app module when a message button asks to set profile attributes
+     * (`customerio://set-profile-attribute`). The data pipelines module sets them on the current profile.
+     */
+    @InternalCustomerIOApi
+    data class InAppProfileAttributesEvent(
+        val attributes: Map<String, Any>
+    ) : Event()
+
     enum class GeofenceTransition {
         ENTER,
         DWELL,

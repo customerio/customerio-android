@@ -83,7 +83,7 @@ class ReservedActionTapTest : JUnitTest() {
     }
 
     @Test
-    fun tap_givenRepeatReservedTapInSameDisplay_expectOnlyFirstRunAndTracked() {
+    fun tap_givenRepeatReservedTapInSameDisplay_expectOnlyFirstRunTrackedAndDismissed() {
         val message = createInAppMessage()
         controller.setMessageAndRouteForTest(message = message, route = String.random)
 
@@ -92,7 +92,9 @@ class ReservedActionTapTest : JUnitTest() {
         controller.tap(name = "Allow", action = "customerio://request-push-permission", system = true)
 
         assertCalledOnce { router.run(any(), any(), any()) }
+        // Repeats record no click and send no second dismiss
         assertCalledOnce { inAppMessagingManager.dispatch(match { it is InAppMessagingAction.EngineAction.Tap }) }
+        assertCalledOnce { inAppMessagingManager.dispatch(match { it is InAppMessagingAction.DismissMessage }) }
     }
 
     @Test

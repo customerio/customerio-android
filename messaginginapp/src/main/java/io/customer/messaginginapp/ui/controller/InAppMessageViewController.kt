@@ -14,6 +14,7 @@ import io.customer.messaginginapp.reservedactions.RESERVED_ACTION_LOG_TAG
 import io.customer.messaginginapp.reservedactions.ReservedAction
 import io.customer.messaginginapp.reservedactions.ReservedActionParser
 import io.customer.messaginginapp.reservedactions.ReservedActionPolicy
+import io.customer.messaginginapp.reservedactions.ReservedActionUrls
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.type.InAppMessage
 import io.customer.messaginginapp.type.InAppMessageError
@@ -168,6 +169,11 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         val route = currentRoute ?: return
 
         val reservedAction = ReservedActionParser.parse(action)
+        if (action.contains(ReservedActionUrls.SCHEME, ignoreCase = true)) {
+            // The raw string as the renderer sent it, before any parsing: the renderer's link wrapping decides
+            // how the parser must decode it.
+            logger.debug("Tap with raw action: $action, parsed as: ${reservedAction ?: "no reserved action"}", RESERVED_ACTION_LOG_TAG)
+        }
         if (reservedAction != null && ReservedActionPolicy.FIRST_TAP_ONLY && reservedActionTaken.getAndSet(true)) {
             logger.debug("Ignoring repeat reserved action tap: $action on message ${message.queueId}", RESERVED_ACTION_LOG_TAG)
             return

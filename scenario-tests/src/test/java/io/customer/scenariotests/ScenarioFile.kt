@@ -92,8 +92,16 @@ object ScenarioVocabulary {
         "os.app_backgrounded" to emptySet(),
         "os.app_foregrounded" to emptySet(),
         "os.network" to setOf("connected"),
+        "os.time_passes" to setOf("seconds"),
+        "os.uploads_succeed" to emptySet(),
         "api.read_identity" to emptySet()
     )
+
+    /**
+     * The SDK decisions a `then` can state, each with the fields it may state (`why` always): the
+     * upload gate's verdict ([UPLOAD_GATE]). Not outputs: the harness grades them by a rule of their own.
+     */
+    val decisions: Map<String, Set<String>> = mapOf(UPLOAD_GATE to setOf("why", "queued", "allowed"))
 
     /** The calls the SDK makes into Segment, the HTTP requests it sends itself, and an identity read's record. */
     val outputs: Set<String> = setOf("segment.identify", "segment.track", "segment.screen", "segment.reset", "segment.alias", "http.get", "http.post", IDENTITY)
@@ -166,7 +174,12 @@ object ScenarioFileLoader {
                 val missing = expected.filter { fields[it] == null }
                 require(missing.isEmpty()) { "$where ($ev) lacks ${missing.sorted()}" }
             }
-            ScenarioFileRecord.Kind.THEN -> {
+            ScenarioFileRecord.Kind.THEN -> ScenarioVocabulary.decisions[ev]?.let { allowed ->
+                require(ScenarioVocabulary.CARRIED !in obj) { "$where ($ev) is a decision: `carried` is for outputs" }
+                val unknown = fields.keys - allowed
+                require(unknown.isEmpty()) { "$where ($ev) has unknown field(s) ${unknown.sorted()}" }
+                require(fields["why"] != null) { "$where ($ev) lacks [why]" }
+            } ?: run {
                 require(ev in ScenarioVocabulary.outputs) { "$where has unknown output '$ev'" }
                 val unknown = fields.keys.filterNot { it in ScenarioVocabulary.outputFields || it.isProperty() }
                 require(unknown.isEmpty()) { "$where ($ev) has unknown field(s) ${unknown.sorted()}" }

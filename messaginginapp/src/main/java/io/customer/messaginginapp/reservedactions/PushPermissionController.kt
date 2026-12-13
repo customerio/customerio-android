@@ -1,0 +1,129 @@
+package io.customer.messaginginapp.reservedactions
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.customer.sdk.core.util.Logger
+
+/**
+ * The Android side of the push permission actions: reads the notification permission, records that the
+ * user was asked, shows the system prompt and opens the notification settings.
+ */
+internal class PushPermissionController(
+    private val context: Context,
+    private val logger: Logger
+) {
+    /**
+     * The one fact Android does not keep: whether the user has been asked. Kept apart from the in-app
+     * preference store, which is cleared on reset, because the permission belongs to the device, not to
+     * the profile.
+     */
+    private val prefs by lazy {
+        context.getSharedPreferences("io.customer.sdk.inapp.pushPermission.${context.packageName}", Context.MODE_PRIVATE)
+    }
+
+    private val sdkHasAsked: Boolean
+        get() = prefs.getBoolean(KEY_HAS_ASKED, false)
+
+    private fun markAsked(reason: String) {
+        if (sdkHasAsked) return
+        prefs.edit().putBoolean(KEY_HAS_ASKED, true).apply()
+        logger.debug("Recorded that the user has been asked for notifications: $reason", RESERVED_ACTION_LOG_TAG)
+    }
+
+    private val permissionDeclared: Boolean by lazy {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+                .requestedPermissions?.contains(POST_NOTIFICATIONS) == true
+        }.getOrDefault(true)
+    }
+
+    /** Reads the permission now. [activity] is needed for the rationale flag; without one it is unknown. */
+    fun snapshot(activity: Activity?): PushPermissionSnapshot {
+        val sdkInt = Build.VERSION.SDK_INT
+        val liveActivity = activity?.takeUnless { it.isFinishing || it.isDestroyed }
+        val permissionGranted = sdkInt < ANDROID_13 ||
+            ContextCompat.checkSelfPermission(context, POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val shouldShowRationale = if (sdkInt >= ANDROID_13 && liveActivity != null) {
+            ActivityCompat.shouldShowRequestPermissionRationale(liveActivity, POST_NOTIFICATIONS)
+        } else {
+            null
+        }
+        // A rationale proves the user denied once, even when the host app asked rather than the SDK.
+        if (shouldShowRationale == true) markAsked("the system reports a previous denial")
+        return PushPermissionSnapshot(
+            sdkInt = sdkInt,
+            notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            permissionGranted = permissionGranted,
+            permissionDeclared = sdkInt < ANDROID_13 || permissionDeclared,
+            sdkHasAsked = sdkHasAsked,
+            shouldShowRationale = shouldShowRationale
+        )
+    }
+
+    /**
+     * Handles `customerio://request-push-permission`: shows the system prompt when the system still
+     * shows one, and opens the notification settings when it no longer does (denied before, Android 12
+     * and older, or switched off in Settings).
+     */
+    fun requestPermission(activity: Activity?) {
+        val snapshot = snapshot(activity)
+        logger.debug("Request push permission: ${snapshot.describe()}", RESERVED_ACTION_LOG_TAG)
+        when (snapshot.requestOutcome) {
+            PushPermissionRequestOutcome.NOTHING_TO_DO ->
+                logger.debug("Notifications are already on, nothing to ask", RESERVED_ACTION_LOG_TAG)
+
+            PushPermissionRequestOutcome.NOT_DECLARED ->
+                logger.error("Cannot ask for notifications: the app's manifest does not declare $POST_NOTIFICATIONS", RESERVED_ACTION_LOG_TAG)
+
+            PushPermissionRequestOutcome.OPEN_SETTINGS -> {
+                logger.debug("The system will not show the prompt, opening notification settings instead", RESERVED_ACTION_LOG_TAG)
+                openNotificationSettings(activity)
+            }
+
+            PushPermissionRequestOutcome.SHOW_SYSTEM_PROMPT -> if (activity == null) {
+                logger.error("No activity to show the notification prompt from", RESERVED_ACTION_LOG_TAG)
+            } else {
+                markAsked("the SDK showed the system prompt")
+                // The prompt is its own activity, so it stays up while the message animates out. Nobody
+                // reads the result: the permission is read again the next time it matters.
+                ActivityCompat.requestPermissions(activity, arrayOf(POST_NOTIFICATIONS), REQUEST_CODE)
+                logger.debug("Asked for notifications from ${activity.javaClass.simpleName}", RESERVED_ACTION_LOG_TAG)
+            }
+        }
+    }
+
+    /** Handles `customerio://open-notification-settings`: opens this app's notification settings screen. */
+    fun openNotificationSettings(activity: Activity?) {
+        val packageName = context.packageName
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+        if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            (activity ?: context).startActivity(intent)
+            logger.debug("Opened notification settings", RESERVED_ACTION_LOG_TAG)
+        } catch (e: ActivityNotFoundException) {
+            logger.error("No notification settings screen to open: ${e.message}", RESERVED_ACTION_LOG_TAG)
+        }
+    }
+
+    private companion object {
+        // Manifest.permission.POST_NOTIFICATIONS needs compileSdk 33, which the SDK has, but the value
+        // is spelled out so the constant reads the same on every release.
+        const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+        const val KEY_HAS_ASKED = "has_asked_push_permission"
+        const val REQUEST_CODE = 7101
+    }
+}

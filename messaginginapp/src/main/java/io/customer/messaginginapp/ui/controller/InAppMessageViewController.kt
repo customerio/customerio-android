@@ -6,9 +6,14 @@ import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
 import io.customer.messaginginapp.di.gistCustomAttributes
 import io.customer.messaginginapp.di.inAppMessagingManager
+import io.customer.messaginginapp.di.reservedActionRouter
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.engine.EngineWebConfiguration
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebViewListener
+import io.customer.messaginginapp.reservedactions.RESERVED_ACTION_LOG_TAG
+import io.customer.messaginginapp.reservedactions.ReservedAction
+import io.customer.messaginginapp.reservedactions.ReservedActionParser
+import io.customer.messaginginapp.reservedactions.ReservedActionPolicy
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.type.InAppMessage
 import io.customer.messaginginapp.type.InAppMessageError
@@ -19,6 +24,7 @@ import io.customer.messaginginapp.ui.bridge.InAppHostViewDelegate
 import io.customer.messaginginapp.ui.bridge.InAppMessageViewCallback
 import io.customer.messaginginapp.ui.bridge.InAppPlatformDelegate
 import io.customer.sdk.core.di.SDKComponent
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Base controller class for managing in-app message view behavior.
@@ -47,6 +53,9 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
     @Volatile
     @ThreadSafeProperty("Set on the UI thread in loadMessage and stopLoading, read in routeLoaded on the WebView bridge thread")
     private var isStopped: Boolean = false
+
+    /** Set by the first reserved action tapped in the current display of the message; see [ReservedActionPolicy.FIRST_TAP_ONLY]. */
+    private val reservedActionTaken = AtomicBoolean(false)
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     var engineWebViewDelegate: EngineWebViewDelegate? by threadSafe()
@@ -123,6 +132,7 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         shouldDispatchDisplayEvent?.let { this.shouldDispatchDisplayEvent = it }
         isFirstRouteOfMessage = true
         isStopped = false
+        reservedActionTaken.set(false)
         val store = inAppMessagingManager.getCurrentState()
         val uiMode = engineWebViewDelegate?.getView()?.context
             ?.resources?.configuration?.uiMode ?: 0
@@ -157,6 +167,12 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         val message = currentMessage ?: return
         val route = currentRoute ?: return
 
+        val reservedAction = ReservedActionParser.parse(action)
+        if (reservedAction != null && ReservedActionPolicy.FIRST_TAP_ONLY && reservedActionTaken.getAndSet(true)) {
+            logger.debug("Ignoring repeat reserved action tap: $action on message ${message.queueId}", RESERVED_ACTION_LOG_TAG)
+            return
+        }
+
         var shouldLogAction = true
 
         // Dispatch the tap event to track metric and send a global callback
@@ -178,6 +194,12 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
                 actionValue = action,
                 actionName = name
             )
+        }
+
+        // Before the gist:// branch: the renderer wraps an "open URL" link as gist://loadPage?url=<url>.
+        if (reservedAction != null) {
+            handleReservedAction(reservedAction, message)
+            return
         }
 
         when {
@@ -254,6 +276,20 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
 
         if (shouldLogAction) {
             logViewEvent("Action selected: $action")
+        }
+    }
+
+    /**
+     * Runs a reserved action and closes the message. The tap was already dispatched, so the click metric
+     * and the host's action callbacks fire as for any button. The action runs first: a permission prompt
+     * or the settings screen is its own activity and stays up while the message animates out. The
+     * message closes the way a system deep link closes it (no view logged on dismiss).
+     */
+    private fun handleReservedAction(reservedAction: ReservedAction, message: Message) {
+        SDKComponent.reservedActionRouter.run(reservedAction, message, viewDelegate.findActivity())
+        if (ReservedActionPolicy.DISMISS_AFTER_ACTION) {
+            logViewEvent("Dismissing after reserved action: $reservedAction")
+            inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = false))
         }
     }
 

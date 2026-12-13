@@ -279,7 +279,7 @@ internal class SseConnectionManager(
                     if (inboxMessages.isNotEmpty()) {
                         sseLogger.logReceivedMessages(inboxMessages.size, "inbox")
                         inAppMessagingManager.dispatch(
-                            InAppMessagingAction.ProcessInboxMessages(inboxMessages)
+                            InAppMessagingAction.ProcessInboxMessages(inboxMessages, isSseSnapshot = true, streamKey = streamKey)
                         )
                         gistQueue.cacheSseMessages(QueueMessageList.INBOX, event.data, streamKey)
                     } else {

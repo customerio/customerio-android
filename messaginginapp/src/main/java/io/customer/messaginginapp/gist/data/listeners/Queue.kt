@@ -181,11 +181,13 @@ internal class Queue(
         requestState: InAppMessagingState,
         sseRevisions: LongArray
     ): okhttp3.Response {
-        return when (response.code) {
+        val intercepted = when (response.code) {
             200 -> interceptSuccessfulResponse(response, originalRequest, requestState, sseRevisions, requirePreferenceStore(response))
-            304 -> interceptNotModifiedResponse(response, originalRequest, requestState, requirePreferenceStore(response))
+            304 -> interceptNotModifiedResponse(response, originalRequest, requestState, sseRevisions, requirePreferenceStore(response))
             else -> response
         }
+        if (!isQueueRequest(originalRequest) || intercepted.header(HEADER_INBOX_REVISION) != null) return intercepted
+        return intercepted.newBuilder().header(HEADER_INBOX_REVISION, requestState.sseInboxRevision.toString()).build()
     }
 
     // The DI getter recreates its store through SDKComponent.android(), which throws after teardown.
@@ -239,9 +241,11 @@ internal class Queue(
         response: okhttp3.Response,
         originalRequest: okhttp3.Request,
         requestState: InAppMessagingState,
+        sseRevisions: LongArray,
         preferenceStore: InAppPreferenceStore
     ): okhttp3.Response {
         val url = originalRequest.url.toString()
+        var replayInboxRevision: Long? = null
         // The server answers 304 per user ("nothing changed since this user was last sent their queue"),
         // so a queue body fetched for anyone else is never the answer.
         val cachedResponse = if (!isQueueRequest(originalRequest)) {
@@ -250,6 +254,10 @@ internal class Queue(
             val requestOwner = QueueFetchKey.from(requestState)?.cacheOwner
             val cacheUrl = queueCacheUrl()
             synchronized(queueCacheLock) {
+                // SSE rewrote the cached inbox after the request went out, so the replay carries today's inbox.
+                if (sseListRevisions[QueueMessageList.INBOX.ordinal] != sseRevisions[QueueMessageList.INBOX.ordinal]) {
+                    replayInboxRevision = state.sseInboxRevision
+                }
                 preferenceStore.getNetworkResponse(cacheUrl)
                     ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) == requestOwner }
             }
@@ -259,6 +267,7 @@ internal class Queue(
                 .body(it.toResponseBody(null))
                 .code(200)
                 .header(HEADER_FROM_CACHE, "true")
+                .apply { replayInboxRevision?.let { header(HEADER_INBOX_REVISION, it.toString()) } }
                 .build()
         } ?: response
     }
@@ -382,6 +391,7 @@ internal class Queue(
 
                 val code = latestMessagesResponse.code()
                 val fromCache = latestMessagesResponse.headers()[HEADER_FROM_CACHE] == "true"
+                val sseInboxRevision = latestMessagesResponse.headers()[HEADER_INBOX_REVISION]?.toLongOrNull()
                 when {
                     // The identity changed while the request was in flight (logout, or another user
                     // identified), so these messages belong to the previous one.
@@ -389,11 +399,12 @@ internal class Queue(
                         logger.debug("Discarding queue response for a previous user")
                         return@launch
                     }
-                    (code == 204 || code == 304) -> handleNoContent(code, sseRevisionAtFetchStart)
+                    (code == 204 || code == 304) -> handleNoContent(code, sseRevisionAtFetchStart, sseInboxRevision)
                     latestMessagesResponse.isSuccessful -> handleSuccessfulFetch(
                         responseBody = latestMessagesResponse.body(),
                         fromCache = fromCache,
-                        expectedSseRevision = sseRevisionAtFetchStart
+                        expectedSseRevision = sseRevisionAtFetchStart,
+                        expectedSseInboxRevision = sseInboxRevision
                     )
 
                     else -> handleFailedFetch(code)
@@ -416,7 +427,7 @@ internal class Queue(
         }
     }
 
-    private fun handleNoContent(responseCode: Int, expectedSseRevision: Long) {
+    private fun handleNoContent(responseCode: Int, expectedSseRevision: Long, expectedSseInboxRevision: Long?) {
         if (responseCode == 204) {
             logger.debug("No messages found for user with response code: $responseCode")
         } else {
@@ -425,7 +436,8 @@ internal class Queue(
         inAppMessagingManager.dispatch(
             InAppMessagingAction.ClearMessageQueue(
                 isContentEmpty = responseCode == 204,
-                expectedSseRevision = expectedSseRevision
+                expectedSseRevision = expectedSseRevision,
+                expectedSseInboxRevision = expectedSseInboxRevision
             )
         )
     }
@@ -435,7 +447,8 @@ internal class Queue(
     private fun handleSuccessfulFetch(
         responseBody: QueueMessagesResponse?,
         fromCache: Boolean,
-        expectedSseRevision: Long
+        expectedSseRevision: Long,
+        expectedSseInboxRevision: Long?
     ) {
         if (responseBody == null) {
             logger.error("Received null response body for successful fetch")
@@ -489,7 +502,13 @@ internal class Queue(
             if (inboxMessagesMapped.size < inboxMessages.size) {
                 logger.debug("Filtered out ${inboxMessages.size - inboxMessagesMapped.size} invalid inbox message(s)")
             }
-            inAppMessagingManager.dispatch(InAppMessagingAction.ProcessInboxMessages(inboxMessagesMapped, fromCache = fromCache))
+            inAppMessagingManager.dispatch(
+                InAppMessagingAction.ProcessInboxMessages(
+                    messages = inboxMessagesMapped,
+                    fromCache = fromCache,
+                    expectedSseRevision = expectedSseInboxRevision
+                )
+            )
             // Visual-inbox messages are read straight from state.inboxMessages on demand;
             // the headless store keeps the last set across a failed poll (serve-stale).
         }
@@ -691,6 +710,9 @@ internal class Queue(
     companion object {
         // Custom header to distinguish 304 responses (converted to 200) from genuine 200 responses
         private const val HEADER_FROM_CACHE = "X-CIO-MOBILE-SDK-Cache"
+
+        // Set on queue responses only, never sent: the SSE inbox revision the response applies at.
+        private const val HEADER_INBOX_REVISION = "X-CIO-MOBILE-SDK-Inbox-Revision"
 
         // Path of [GistQueueService.fetchMessagesForUser].
         private const val QUEUE_PATH = "/api/v4/users"

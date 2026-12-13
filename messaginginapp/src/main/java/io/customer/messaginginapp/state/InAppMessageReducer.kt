@@ -1,5 +1,6 @@
 package io.customer.messaginginapp.state
 
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.sdk.core.di.SDKComponent
 import java.util.UUID
 import org.reduxkotlin.Reducer
@@ -28,26 +29,26 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
         is InAppMessagingAction.SetAnonymousIdentifier ->
             state.copy(anonymousId = action.anonymousId)
 
-        is InAppMessagingAction.ClearMessageQueue ->
+        is InAppMessagingAction.ClearMessageQueue -> {
+            // A 204 empties the inbox, unless an SSE inbox snapshot arrived after it was requested.
+            val clearsInbox = action.isContentEmpty && action.expectedSseInboxRevision.let { it == null || it == state.sseInboxRevision }
+            val inboxState = if (clearsInbox) state.copy(inboxMessages = emptySet(), failedInboxDeletes = emptyMap()) else state
             if (action.expectedSseRevision != null && action.expectedSseRevision != state.sseMessageRevision) {
-                // The in-app HTTP response is older than an SSE snapshot. A 204 can still clear
-                // the independent inbox state; a 304 has no authoritative content to apply.
-                if (action.isContentEmpty) state.copy(inboxMessages = emptySet(), failedInboxDeletes = emptyMap()) else state
+                // The in-app HTTP response is older than an SSE snapshot.
+                inboxState
             } else if (action.isContentEmpty) {
                 // A no-content (HTTP 204) response is authoritative for messages that have not
                 // been displayed. Keep an actively embedded message until dismissal or view
                 // release, shown queue IDs so stale data cannot redisplay it, and inbox deletion
                 // tombstones until Reset so a stale poll cannot resurrect deleted inbox content.
-                state.copy(
+                inboxState.copy(
                     queuedInlineMessagesState = state.queuedInlineMessagesState.reconcileMessages(
                         messages = emptyList(),
                         authoritativeMessages = emptyList(),
                         shownMessageQueueIds = state.shownMessageQueueIds,
                         currentRoute = state.currentRoute
                     ),
-                    messagesInQueue = emptySet(),
-                    inboxMessages = emptySet(),
-                    failedInboxDeletes = emptyMap()
+                    messagesInQueue = emptySet()
                 )
             } else {
                 // A failed poll or an uncached 304 is not authoritative. Retain inline messages so
@@ -56,6 +57,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 // failure behavior, and inbox messages remain available as stale content.
                 state.copy(messagesInQueue = state.messagesInQueue.filter { it.isEmbedded }.toSet())
             }
+        }
 
         is InAppMessagingAction.ProcessMessageQueue ->
             state.copy(
@@ -63,7 +65,13 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 sseMessageRevision = state.sseMessageRevision + if (action.isSseSnapshot) 1 else 0
             )
 
-        is InAppMessagingAction.ProcessInboxMessages -> {
+        is InAppMessagingAction.ProcessInboxMessages -> if (
+            (action.expectedSseRevision != null && action.expectedSseRevision != state.sseInboxRevision) ||
+            (action.streamKey != null && action.streamKey != QueueFetchKey.from(state))
+        ) {
+            // A queue response requested before the latest SSE inbox snapshot, or a previous user's stream.
+            state
+        } else {
             // Drop any server-echoed message the user already dismissed locally (eventual
             // consistency / cached /queue can resurrect a just-deleted message). At the same time,
             // prune tombstones the server has caught up on: a tombstoned id that is NOT in the
@@ -85,6 +93,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 .toSet()
             state.copy(
                 inboxMessages = filteredMessages,
+                sseInboxRevision = state.sseInboxRevision + if (action.isSseSnapshot) 1 else 0,
                 deletedInboxMessageIds = retainedTombstones,
                 failedInboxDeletes = when {
                     action.fromCache -> state.failedInboxDeletes
@@ -178,6 +187,7 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             messagesInQueue = emptySet(),
             sseMessageRevision = state.sseMessageRevision + 1,
             inboxMessages = emptySet(),
+            sseInboxRevision = state.sseInboxRevision + 1,
             deletedInboxMessageIds = emptySet(),
             failedInboxDeletes = emptyMap(),
             shownMessageQueueIds = emptySet(),

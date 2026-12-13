@@ -176,10 +176,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
                 R.id.cio_push_carousel_indicator,
                 context.getString(R.string.cio_push_carousel_indicator, position, state.cards.size)
             )
-            setContentDescription(
-                R.id.cio_push_carousel_indicator,
-                context.getString(R.string.cio_push_carousel_indicator_description, position, state.cards.size)
-            )
+            setContentDescription(R.id.cio_push_carousel_indicator, cardDescription(card, payload.title, position, state.cards.size))
             setOnClickPendingIntent(
                 R.id.cio_push_carousel_card,
                 openIntent(notificationId, payload.copy(deepLink = card.link ?: payload.deepLink), card.id)
@@ -188,6 +185,14 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             setOnClickPendingIntent(R.id.cio_push_carousel_next, broadcast(notificationId, ACTION_MOVE, step = 1))
         }
     }
+
+    /** A card without text would be read only as its position, so it borrows the push's title. */
+    private fun cardDescription(card: PushCarousel.Card, pushTitle: String, position: Int, count: Int): String =
+        if (card.title == null && card.subtitle == null && pushTitle.isNotBlank()) {
+            context.getString(R.string.cio_push_carousel_indicator_description_with_push_title, pushTitle, position, count)
+        } else {
+            context.getString(R.string.cio_push_carousel_indicator_description, position, count)
+        }
 
     private fun RemoteViews.setTextOrHide(viewId: Int, text: String?) {
         setTextViewText(viewId, text)

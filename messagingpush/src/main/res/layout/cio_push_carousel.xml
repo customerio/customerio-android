@@ -19,14 +19,16 @@
             android:scaleType="centerCrop"
             tools:ignore="ContentDescription" />
 
+        <!-- The 12dp padding keeps the arrow at 24dp, and the 2dp margin keeps the circle 8dp from the edge. -->
         <ImageButton
             android:id="@+id/cio_push_carousel_previous"
             android:layout_width="@dimen/cio_push_carousel_arrow_size"
             android:layout_height="@dimen/cio_push_carousel_arrow_size"
             android:layout_gravity="start|center_vertical"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="2dp"
             android:background="@drawable/cio_push_carousel_arrow_background"
             android:contentDescription="@string/cio_push_carousel_previous"
+            android:padding="12dp"
             android:src="@drawable/cio_push_carousel_previous" />
 
         <ImageButton
@@ -34,9 +36,10 @@
             android:layout_width="@dimen/cio_push_carousel_arrow_size"
             android:layout_height="@dimen/cio_push_carousel_arrow_size"
             android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="2dp"
             android:background="@drawable/cio_push_carousel_arrow_background"
             android:contentDescription="@string/cio_push_carousel_next"
+            android:padding="12dp"
             android:src="@drawable/cio_push_carousel_next" />
 
         <TextView

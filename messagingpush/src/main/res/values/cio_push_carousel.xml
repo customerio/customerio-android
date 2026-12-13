@@ -4,6 +4,8 @@
     <string name="cio_push_carousel_next">Next card</string>
     <string name="cio_push_carousel_indicator">%1$d / %2$d</string>
     <string name="cio_push_carousel_indicator_description">Card %1$d of %2$d</string>
+    <string name="cio_push_carousel_indicator_description_with_push_title">%1$s, card %2$d of %3$d</string>
     <dimen name="cio_push_carousel_image_height">150dp</dimen>
-    <dimen name="cio_push_carousel_arrow_size">36dp</dimen>
+    <!-- Android's minimum touch target. The circle drawn inside is 36dp. -->
+    <dimen name="cio_push_carousel_arrow_size">48dp</dimen>
 </resources>

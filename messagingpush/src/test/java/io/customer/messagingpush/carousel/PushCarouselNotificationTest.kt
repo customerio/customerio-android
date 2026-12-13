@@ -97,6 +97,16 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun next_givenCardWithoutText_expectCardReadWithThePushTitle() {
+        receive(card("p-1", Color.RED, title = "Shoes"), card("p-2", Color.BLUE))
+        expandedCarousel().description(R.id.cio_push_carousel_indicator) shouldBeEqualTo "Card 1 of 2"
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        expandedCarousel().description(R.id.cio_push_carousel_indicator) shouldBeEqualTo "This week's picks, card 2 of 2"
+    }
+
+    @Test
     fun handleMessage_givenOneCardImageMissing_expectCarouselWithoutThatCard() {
         receive(card("p-1", Color.RED), Card("p-2", images.missingImage()), card("p-3", Color.YELLOW))
         expandedCarousel().text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "1 / 2"
@@ -377,6 +387,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     private fun View.text(id: Int): CharSequence = findViewById<TextView>(id).text
+
+    private fun View.description(id: Int): CharSequence? = findViewById<View>(id).contentDescription
 
     private fun View.image(): Bitmap = (findViewById<ImageView>(R.id.cio_push_carousel_image).drawable as BitmapDrawable).bitmap
 

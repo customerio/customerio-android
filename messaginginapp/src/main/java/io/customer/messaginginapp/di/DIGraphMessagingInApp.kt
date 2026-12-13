@@ -33,6 +33,7 @@ import io.customer.messaginginapp.inbox.data.InboxRepository
 import io.customer.messaginginapp.reservedactions.ModalDisplayHold
 import io.customer.messaginginapp.reservedactions.PushPermissionController
 import io.customer.messaginginapp.reservedactions.ReservedActionRouter
+import io.customer.messaginginapp.reservedactions.ResumedActivityTracker
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.PendingQueuePassOnResume
@@ -64,13 +65,24 @@ internal val SDKComponent.inAppPreferenceStore: InAppPreferenceStore
 
 internal val SDKComponent.pushPermissionController: PushPermissionController
     get() = singleton<PushPermissionController> {
-        PushPermissionController(android().applicationContext, logger) { modalDisplayHold.holdUntilHostResumes() }
+        PushPermissionController(
+            context = android().applicationContext,
+            logger = logger,
+            foregroundActivity = { resumedActivityTracker.resumedActivity },
+            onScreenOpened = { modalDisplayHold.holdUntilHostResumes() }
+        )
     }
 
 /** Holds modals while a reserved action has the user on the system prompt or the notification settings. */
 internal val SDKComponent.modalDisplayHold: ModalDisplayHold
     get() = singleton<ModalDisplayHold> {
         ModalDisplayHold(android().application, logger) { inAppMessagingManager.dispatch(InAppMessagingAction.ReprocessMessageQueue) }
+    }
+
+/** Registers on first use; [io.customer.messaginginapp.ModuleMessagingInApp] creates it at startup. */
+internal val SDKComponent.resumedActivityTracker: ResumedActivityTracker
+    get() = singleton<ResumedActivityTracker> {
+        ResumedActivityTracker().also { it.register(android().application) }
     }
 
 /** Runs the reserved `customerio://` actions a message's buttons can use. */

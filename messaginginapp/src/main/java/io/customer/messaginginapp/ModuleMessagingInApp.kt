@@ -8,6 +8,7 @@ import io.customer.messaginginapp.di.hostActivityTracker
 import io.customer.messaginginapp.di.hostWindowModalPresenter
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.notificationInbox
+import io.customer.messaginginapp.di.resumedActivityTracker
 import io.customer.messaginginapp.di.visualInbox
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.matchesRoute
@@ -144,6 +145,9 @@ class ModuleMessagingInApp(
         if (moduleConfig.modalPresentation == ModalPresentation.HOST_WINDOW) {
             SDKComponent.hostWindowModalPresenter
         }
+        // The push primer skip rule reads the rationale flag from the resumed activity, so the tracker has
+        // to see the first resume.
+        SDKComponent.resumedActivityTracker
         setupHooks()
     }
 

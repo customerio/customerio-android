@@ -6,8 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.sdk.core.util.Logger
 import io.mockk.mockk
+import java.io.ByteArrayOutputStream
+import java.util.zip.DeflaterOutputStream
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.junit.Before
@@ -54,6 +57,25 @@ class PushPermissionControllerTest {
 
     private fun prefs() = application.getSharedPreferences("io.customer.sdk.inapp.pushPermission.${application.packageName}", Context.MODE_PRIVATE)
     private fun sdkHasAsked() = prefs().getBoolean("has_asked_push_permission", false)
+
+    @Test
+    fun shouldSkip_givenPermissionGrantedAfterFirstDecision_expectSameQueuedPrimerSkipped() {
+        val out = ByteArrayOutputStream()
+        DeflaterOutputStream(out).use { it.write("""<a href="customerio://request-push-permission">Allow</a>""".toByteArray()) }
+        val primer = Message(
+            queueId = "primer",
+            properties = mapOf("gist" to mapOf("position" to "center", "encodedMessageHtml" to java.util.Base64.getEncoder().encodeToString(out.toByteArray())))
+        )
+        setNotificationsEnabled(false)
+        controller.shouldSkip(primer) shouldBeEqualTo false
+
+        // The user allows notifications from the prompt an earlier primer opened
+        shadowOf(application).grantPermissions("android.permission.POST_NOTIFICATIONS")
+        setNotificationsEnabled(true)
+
+        // The message kind is remembered per queue id, the permission is read again
+        controller.shouldSkip(primer) shouldBeEqualTo true
+    }
 
     @Test
     fun requestPermission_givenNeverAsked_expectPromptActivityAndNotYetRecordedAsAsked() {

@@ -61,11 +61,14 @@ internal object ReservedActionParser {
         if (!action.startsWith(LOAD_PAGE_PREFIX)) return action
         val raw = action.substringAfter("url=", missingDelimiterValue = "")
         if (raw.isEmpty()) return null
-        // A percent-encoded URL is decoded once. A raw URL carries its own query, which may hold
-        // percent-encoded values of its own, so it is kept as it is.
-        val decoded = if (raw.contains("://")) raw else runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-        return decoded.trim()
+        // Decoded once, like any query value: the renderer escapes the inner URL's `&` as %26 so the
+        // inner query survives inside the loadPage URL.
+        return decode(raw).trim()
     }
+
+    /** Percent-decodes [value] once, keeping `+` as a plus sign: the editor percent-encodes spaces. */
+    private fun decode(value: String): String =
+        runCatching { URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
 
     private fun hostOf(url: String): String = url.substringAfter("://").lowercase()
 }

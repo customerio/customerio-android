@@ -19,8 +19,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * The data pipelines replay log: one debug line per input crossing into the SDK (`io=in`) and one
- * per call the SDK makes into Segment (`io=out`), in geofence's machine-tail format
+ * The data pipelines replay log: one debug line per input crossing into the SDK (`io=in`), one per
+ * call the SDK makes into Segment (`io=out`) and one per decision it makes on its own
+ * (`io=decision`, [decision]), in geofence's machine-tail format
  * ` || ev=… io=… key=value…`, so a device capture of both modules reads as one scenario. Keys and
  * values are percent-encoded ([percentEncode]); an empty value prints as `key=` and a field the call
  * doesn't carry is left out, so a reader splits each pair at its first `=` and decodes both sides.
@@ -141,6 +142,18 @@ internal object DataPipelinesLogTail {
     fun reset(instance: Int?) {
         if (!isEnabled) return
         emit("handed off to Segment", "segment.reset", "out", listOf("call" to currentCall()?.toString(), "sdk" to instance?.toString()))
+    }
+
+    /**
+     * A decision the SDK makes on its own rather than a call it is asked to make (`io=decision`): to
+     * flush Segment's queue (`sdk.flush`), or which queued batch files the upload gate lets a flush
+     * see (`upload.gate`). Not a hand-off: Segment is not called with it, and no call or SDK instance
+     * is named, since the gate runs on Segment's threads for whichever instance built it. [fields] is
+     * only built while the log is on.
+     */
+    fun decision(ev: String, fields: () -> List<Pair<String, String?>>) {
+        if (!isEnabled) return
+        emit("SDK decision", ev, "decision", fields())
     }
 
     /**

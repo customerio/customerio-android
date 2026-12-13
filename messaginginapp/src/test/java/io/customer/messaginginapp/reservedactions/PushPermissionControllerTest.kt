@@ -18,9 +18,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The Android side of the push permission actions, on Android 14 and Android 12. */
+/**
+ * The Android side of the push permission actions, on Android 15 and Android 9. Both SDK levels are ones the
+ * module's other Robolectric tests already load, so the test JVM does not load extra android-all jars.
+ */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class PushPermissionControllerTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
     private lateinit var activity: Activity
@@ -98,8 +101,8 @@ class PushPermissionControllerTest {
     }
 
     @Test
-    @Config(sdk = [31])
-    fun requestPermission_givenAndroid12NotificationsOff_expectSettingsOpened() {
+    @Config(sdk = [28])
+    fun requestPermission_givenBeforeAndroid13NotificationsOff_expectSettingsOpened() {
         setNotificationsEnabled(false)
 
         controller.requestPermission(activity)

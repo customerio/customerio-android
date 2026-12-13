@@ -102,6 +102,8 @@ internal class ReplayRunner(private val application: Application, private val wr
             capture.malformedLines().forEach { notes += "unparsed hand-off line: $it" }
             // A Segment the runner doesn't control would make every timing result meaningless
             if (everInitialized && segment.instancesBuilt == 0) notes += "Segment coroutine hook never used: Segment ran on its own threads"
+            // The SDK's stored user lands on a thread time passing doesn't count: wait for it to reach disk
+            StoredUserWrites.settle()
             val storage = StorageSnapshot.of(application, writeKey)
             return RunResult(capture.emittedSnapshot(), notes.toList(), parity?.requests().orEmpty(), storage, UploadListener.modeOf(uploads))
         } finally {

@@ -185,6 +185,21 @@ class ReplayFileSelfTest {
     }
 
     @Test
+    fun storedUserWrites_expectSettledOnlyOnceTheStoresThreadIsIdle() {
+        // A thread named and run as the SDK's store runs its writes
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, StoredUserWrites.THREAD_NAME) }
+        try {
+            val release = java.util.concurrent.CountDownLatch(1)
+            executor.execute { release.await() }
+            StoredUserWrites.settle(timeoutMs = 200) shouldBeEqualTo false
+            release.countDown()
+            StoredUserWrites.settle(timeoutMs = 2_000) shouldBeEqualTo true
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun uploadGateThen_expectAWhyAndOnlyTheVerdictsFields() {
         val background = """{"k":"when","at":1.0,"ev":"os.app_backgrounded"}"""
         scenario(background, """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","queued":4,"allowed":1}""")

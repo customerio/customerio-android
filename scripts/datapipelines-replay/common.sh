@@ -64,3 +64,20 @@ print("Self-tests: %d ran, all passed." % total)
 EOF
   [ $? -eq 0 ] || return 3
 }
+
+# check_segment_pin <harness dir>
+# Stops before replaying when this checkout pins a Segment version other than the one the harness was
+# checked against (its guards/segment-pins.json): the runner and the grader rely on how Segment behaves
+# at that version, and a bump can change it without a compile error. REPLAY_SKIP_PIN_CHECK=1 replays
+# anyway, for re-checking a bump before the pin is updated. Returns 1 on a mismatch or no pin found.
+check_segment_pin() {
+  local harness="$1"
+  if [ "${REPLAY_SKIP_PIN_CHECK:-}" = 1 ]; then
+    echo "Segment pin check skipped (REPLAY_SKIP_PIN_CHECK=1): results may reflect a Segment version the harness wasn't checked against."
+    return 0
+  fi
+  if ! python3 -I "$harness/tools/segment_pin_check.py" --platform android --sdk .; then
+    echo "::error::Replay stopped: re-check what guards/segment-pins.json lists in the harness, then update the pin there, or set REPLAY_SKIP_PIN_CHECK=1 to replay anyway."
+    return 1
+  fi
+}

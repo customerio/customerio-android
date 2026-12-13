@@ -12,8 +12,9 @@
 # Runs the suite's self-tests too (scenario parsing, runner, hand-off log seam guards).
 # Env passed to the tests: REPLAY_REPS (default 1), REPLAY_SCENARIOS (comma-separated names),
 # REPLAY_MUTATION (see OutputMutation), REPLAY_UPLOADS (see UploadListener), REPLAY_PROCESSES (runs at
-# once, each in its own JVM; default the performance cores).
-# Exit: 1 when a self-test fails; otherwise the gate's: 0 green (warnings allowed), 1 unexpected
+# once, each in its own JVM; default the performance cores), REPLAY_SKIP_PIN_CHECK=1 (replay even when
+# this checkout's Segment pin isn't the one the harness was checked against; see check_segment_pin).
+# Exit: 1 when the Segment pin doesn't match the harness's or a self-test fails; otherwise the gate's: 0 green (warnings allowed), 1 unexpected
 # results, 2 nothing ran, a scenario is missing or the run wrote no manifest.
 set -u
 cd "$(dirname "$0")/../.."
@@ -38,6 +39,7 @@ REPLAY_RUN_HARNESS=$(git -C "$harness" rev-parse HEAD 2>/dev/null || echo "$harn
 [ -n "$(git -C "$harness" status --porcelain 2>/dev/null)" ] && REPLAY_RUN_HARNESS="$REPLAY_RUN_HARNESS-dirty"
 export REPLAY_RUN_HARNESS
 mkdir -p "$out" && out=$(cd "$out" && pwd)
+check_segment_pin "$harness" || exit 1
 
 # Rows from an earlier run would be graded again
 rm -rf "$out/results"

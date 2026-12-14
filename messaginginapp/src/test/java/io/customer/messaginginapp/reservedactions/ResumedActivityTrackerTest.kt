@@ -1,6 +1,8 @@
 package io.customer.messaginginapp.reservedactions
 
 import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import io.customer.messaginginapp.testutils.core.JUnitTest
 import io.mockk.every
 import io.mockk.mockk
@@ -46,6 +48,31 @@ class ResumedActivityTrackerTest : JUnitTest() {
         tracker.onActivityPaused(first)
 
         tracker.resumedActivity shouldBe second
+    }
+
+    @Test
+    fun seed_givenResumedActivityAndNoneKnown_expectRecorded() {
+        val late = activity()
+
+        tracker.seed(late)
+
+        tracker.resumedActivity shouldBe late
+    }
+
+    @Test
+    fun seed_givenActivityNotResumedOrOneAlreadyKnown_expectIgnored() {
+        val notResumed = mockk<ComponentActivity>(relaxed = true) {
+            every { isFinishing } returns false
+            every { isDestroyed } returns false
+            every { lifecycle.currentState } returns Lifecycle.State.STARTED
+        }
+        tracker.seed(notResumed)
+        tracker.resumedActivity.shouldBeNull()
+
+        val known = activity()
+        tracker.onActivityResumed(known)
+        tracker.seed(activity())
+        tracker.resumedActivity shouldBe known
     }
 
     @Test

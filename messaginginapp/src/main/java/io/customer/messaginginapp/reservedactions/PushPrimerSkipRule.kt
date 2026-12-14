@@ -79,7 +79,7 @@ internal enum class PushPromptState {
     /** Denied for good, switched off in Settings, or not declared: only Settings can turn it on. */
     WONT_PROMPT,
 
-    /** Android 13+ with no activity to read the rationale flag from: "denied once" and "denied for good" look alike. */
+    /** Asked before, on Android 13+, with no activity to read the rationale flag from: "denied once" and "denied for good" look alike. */
     UNKNOWN
 }
 
@@ -96,9 +96,10 @@ internal fun PushPermissionSnapshot.promptState(): PushPromptState = when {
     !permissionDeclared -> PushPromptState.WONT_PROMPT
     // Granted, but the app's notifications are switched off in Settings
     permissionGranted -> PushPromptState.WONT_PROMPT
+    // Never asked by the SDK: the prompt shows, whatever the rationale flag would say
+    !sdkHasAsked -> PushPromptState.CAN_PROMPT
     shouldShowRationale == null -> PushPromptState.UNKNOWN
     shouldShowRationale -> PushPromptState.CAN_PROMPT
-    !sdkHasAsked -> PushPromptState.CAN_PROMPT
     else -> PushPromptState.WONT_PROMPT
 }
 

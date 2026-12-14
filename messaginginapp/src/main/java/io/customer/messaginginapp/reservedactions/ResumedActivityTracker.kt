@@ -3,6 +3,8 @@ package io.customer.messaginginapp.reservedactions
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import java.lang.ref.WeakReference
 
 /**
@@ -21,6 +23,18 @@ internal class ResumedActivityTracker : Application.ActivityLifecycleCallbacks {
 
     fun register(application: Application) {
         application.registerActivityLifecycleCallbacks(this)
+    }
+
+    /**
+     * Records [activity] as resumed when the tracker registered after that activity resumed, as with a
+     * React Native or Flutter host that starts the SDK late. A resumed activity the tracker already knows
+     * wins. Same guard as the host activity tracker's seed. Call on the main thread.
+     */
+    fun seed(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        if (activity is LifecycleOwner && !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (resumedActivity != null) return
+        resumed = WeakReference(activity)
     }
 
     override fun onActivityResumed(activity: Activity) {

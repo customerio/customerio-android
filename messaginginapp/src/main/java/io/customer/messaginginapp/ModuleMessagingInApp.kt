@@ -96,13 +96,17 @@ class ModuleMessagingInApp(
     /**
      * Tells the SDK which activity is currently resumed. Internal API for the React Native and Flutter
      * wrappers, which initialize the SDK after their first activity has resumed. Without it a modal that
-     * arrives before the next resume waits when [ModalPresentation.HOST_WINDOW] is chosen. Does nothing
-     * for the default [ModalPresentation.ACTIVITY], and when the SDK already knows the resumed activity.
+     * arrives before the next resume waits when [ModalPresentation.HOST_WINDOW] is chosen, and the push
+     * primer skip rule cannot read the permission's rationale flag in any presentation. Does nothing for
+     * a tracker that already knows the resumed activity.
      */
     @InternalCustomerIOApi
     fun seedHostActivity(activity: Activity) {
-        if (moduleConfig.modalPresentation != ModalPresentation.HOST_WINDOW) return
-        activity.runOnUiThread { SDKComponent.hostActivityTracker.seed(activity) }
+        val seedHostTracker = moduleConfig.modalPresentation == ModalPresentation.HOST_WINDOW
+        activity.runOnUiThread {
+            SDKComponent.resumedActivityTracker.seed(activity)
+            if (seedHostTracker) SDKComponent.hostActivityTracker.seed(activity)
+        }
     }
 
     /**

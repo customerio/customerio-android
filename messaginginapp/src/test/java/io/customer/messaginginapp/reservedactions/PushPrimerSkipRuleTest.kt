@@ -115,8 +115,9 @@ class PushPrimerSkipRuleTest {
         snapshot(sdkInt = 28).promptState() shouldBeEqualTo PushPromptState.WONT_PROMPT
         snapshot(permissionGranted = true).promptState() shouldBeEqualTo PushPromptState.WONT_PROMPT
         snapshot(permissionDeclared = false).promptState() shouldBeEqualTo PushPromptState.WONT_PROMPT
-        // No activity to read the rationale flag from
-        snapshot(shouldShowRationale = null).promptState() shouldBeEqualTo PushPromptState.UNKNOWN
+        // Never asked, with no activity to read the rationale flag from: the prompt still shows
+        snapshot(shouldShowRationale = null).promptState() shouldBeEqualTo PushPromptState.CAN_PROMPT
+        // Asked before, with no activity to read the rationale flag from
         snapshot(sdkHasAsked = true, shouldShowRationale = null).promptState() shouldBeEqualTo PushPromptState.UNKNOWN
     }
 

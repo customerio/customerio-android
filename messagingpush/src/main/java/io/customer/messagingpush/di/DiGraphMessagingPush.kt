@@ -45,8 +45,9 @@ This file contains a series of extensions to the common module's Dependency inje
 The use of extensions was chosen over creating a separate graph class for each module. This simplifies the SDK code as well as automated tests code dramatically.
  */
 
+// One per graph: it subscribes to the event bus, so a new instance per init would add a subscriber each time
 internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
-    get() = newInstance<DeviceTokenProvider> {
+    get() = singleton<DeviceTokenProvider> {
         FCMTokenProviderImpl(
             context = applicationContext,
             googleApiAvailabilityProvider = { GoogleApiAvailability.getInstance() },

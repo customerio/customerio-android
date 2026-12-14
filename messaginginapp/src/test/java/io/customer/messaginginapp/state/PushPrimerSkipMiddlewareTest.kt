@@ -2,11 +2,13 @@ package io.customer.messaginginapp.state
 
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
+import io.customer.messaginginapp.gist.data.AnonymousMessageManager
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.reservedactions.PushPermissionController
 import io.customer.messaginginapp.state.MessageBuilderMock.createMessage
 import io.customer.messaginginapp.testutils.core.JUnitTest
+import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.Logger
 import io.mockk.every
 import io.mockk.mockk
@@ -109,5 +111,35 @@ class PushPrimerSkipMiddlewareTest : JUnitTest() {
 
         display(embedded) shouldBeEqualTo emptyList()
         verify(exactly = 1) { nextFn(InAppMessagingAction.DisplayMessage(embedded)) }
+    }
+
+    private val anonymousPrimer = Message(
+        messageId = "broadcast-primer",
+        queueId = "broadcast-primer",
+        properties = mapOf("gist" to mapOf("broadcast" to mapOf("frequency" to mapOf("count" to 1, "delay" to 0))))
+    )
+
+    private fun dismiss(shouldLog: Boolean, anonymousMessages: AnonymousMessageManager) {
+        SDKComponent.overrideDependency<AnonymousMessageManager>(anonymousMessages)
+        gistLoggingMessageMiddleware()(store)(nextFn)(InAppMessagingAction.DismissMessage(message = anonymousPrimer, shouldLog = shouldLog, viaCloseAction = shouldLog))
+    }
+
+    @Test
+    fun dismiss_givenAnonymousPrimerSkippedAtDisplay_expectNotRecordedAsDismissed() {
+        val anonymousMessages: AnonymousMessageManager = mockk(relaxed = true)
+
+        // The display-time skip closes without logging; the broadcast must stay eligible
+        dismiss(shouldLog = false, anonymousMessages = anonymousMessages)
+
+        verify(exactly = 0) { anonymousMessages.markAnonymousAsDismissed(any()) }
+    }
+
+    @Test
+    fun dismiss_givenAnonymousPrimerDismissedByUser_expectRecordedAsDismissed() {
+        val anonymousMessages: AnonymousMessageManager = mockk(relaxed = true)
+
+        dismiss(shouldLog = true, anonymousMessages = anonymousMessages)
+
+        verify(exactly = 1) { anonymousMessages.markAnonymousAsDismissed("broadcast-primer") }
     }
 }

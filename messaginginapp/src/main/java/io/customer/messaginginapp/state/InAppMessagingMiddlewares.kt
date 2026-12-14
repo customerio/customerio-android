@@ -67,8 +67,10 @@ internal fun gistLoggingMessageMiddleware() = middleware<InAppMessagingState> { 
 }
 
 private fun handleMessageDismissal(logger: Logger, store: Store<InAppMessagingState>, action: InAppMessagingAction.DismissMessage, next: (Any) -> Any) {
-    // Handle anonymous message dismissal
-    if (action.message.isMessageAnonymous() && action.message.queueId != null) {
+    // An anonymous message is recorded as dismissed only when the user dismissed it. A dismissal without
+    // logging (skipped at display time, or a loading message cancelled by a route change) leaves it eligible,
+    // as on iOS.
+    if (action.shouldLog && action.message.isMessageAnonymous() && action.message.queueId != null) {
         logger.debug("Anonymous message dismissed: ${action.message.queueId}")
         try {
             SDKComponent.anonymousMessageManager.markAnonymousAsDismissed(action.message.queueId)

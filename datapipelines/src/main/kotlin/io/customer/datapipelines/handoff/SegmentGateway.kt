@@ -23,7 +23,7 @@ import kotlinx.serialization.json.JsonObject
  * overload and serializer it used before.
  */
 internal interface SegmentGateway {
-    fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>)
+    fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure? = null)
 
     /** The anonymous identify: Segment fills in the user when it processes the event. */
     fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>)
@@ -61,9 +61,9 @@ internal class LoggingSegmentGateway(
     private val instance: Int? = DataPipelinesLogTail.currentInstance
 ) : SegmentGateway {
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
-        DataPipelinesLogTail.handOff(instance, "segment.identify", userId = userId, properties = { DataPipelinesLogTail.encode(serializationStrategy, traits) })
-        delegate.identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy)
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) {
+        DataPipelinesLogTail.handOff(instance, "segment.identify", userId = userId, properties = { DataPipelinesLogTail.encode(serializationStrategy, traits) }, enrichment = enrichment)
+        delegate.identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = enrichment)
     }
 
     override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) {
@@ -133,8 +133,8 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         return analytics.block()
     }
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) =
-        onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy) }
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) =
+        onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = enrichment) }
 
     override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) =
         onAnalytics(Unit) { identify(traits = traits, serializationStrategy = serializationStrategy) }

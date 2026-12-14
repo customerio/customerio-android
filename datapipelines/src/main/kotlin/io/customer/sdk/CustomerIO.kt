@@ -159,7 +159,9 @@ class CustomerIO private constructor(
     // Tracks the last userId successfully identified in this SDK session. Used to dedup
     // back-to-back identify(userId) calls with no traits, which are no-ops server-side, and read
     // before analytics.userId(), which Segment updates asynchronously and so can still hold the
-    // previous user right after identify(). Reset on clearIdentify.
+    // previous user right after identify(). Reset on clearIdentify. Volatile because
+    // [identifiedUserId] is read from other threads (e.g. an in-app tap on the WebView thread).
+    @Volatile
     private var lastIdentifiedUserIdThisSession: String? = null
 
     // Caller-thread mirror of whether a user is currently identified, backing the synchronous
@@ -235,6 +237,38 @@ class CustomerIO private constructor(
                 registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
             }
         }
+        // In-app tap actions carry the profile identified at tap time. A sign-out or a switch to another
+        // profile before delivery drops the write, and a delivered write is pinned to the tapping profile.
+        // The check and the write hold the lock identify() and clearIdentify() take, so neither can run in
+        // between and have the write switch the SDK back to the tapping profile.
+        eventBus.subscribe<Event.InAppTrackEvent> { tap ->
+            DataPipelinesLogTail.input("bus.inapp_track", { listOf("event" to tap.name) }, logInstance) {
+                synchronized(this@CustomerIO) {
+                    val enrichment = tapEnrichment(tap.userId, "in-app track event '${tap.name}'") ?: return@input
+                    track(
+                        name = tap.name,
+                        properties = tap.properties.sanitizeForJson(),
+                        serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                        enrichment = enrichment
+                    )
+                }
+            }
+        }
+        eventBus.subscribe<Event.InAppProfileAttributesEvent> { tap ->
+            DataPipelinesLogTail.input("bus.inapp_profile_attributes", { listOf("attrs" to tap.attributes.size.toString()) }, logInstance) {
+                synchronized(this@CustomerIO) {
+                    val enrichment = tapEnrichment(tap.userId, "in-app profile attributes ${tap.attributes.keys}") ?: return@input
+                    // Straight to Segment: the profile is already the identified one, so none of identify()'s
+                    // profile-switch work applies, and its log would print the values.
+                    segment.identify(
+                        userId = tap.userId,
+                        traits = tap.attributes.sanitizeForJson(),
+                        serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                        enrichment = enrichment
+                    )
+                }
+            }
+        }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
             // Snapshotted userId (if any) overrides current SDK identity for this one event so a
             // sign-out + sign-in between queue and flush cannot reattribute. Null snapshot → no
@@ -256,6 +290,25 @@ class CustomerIO private constructor(
                     serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
                     enrichment = enrichment
                 )
+            }
+        }
+    }
+
+    /**
+     * Pins a tap action's event to [userId] and to the anonymous id of now, as clearIdentify() pins its device
+     * delete: Segment stamps identity when it processes the event, which can be after a logout. Null, with the
+     * dropped [what] logged, when [userId] is no longer the identified profile. Call while holding the lock.
+     */
+    private fun tapEnrichment(userId: String, what: String): EnrichmentClosure? {
+        if (identifiedUserId != userId) {
+            logger.info("Dropping $what: the profile that tapped it is no longer identified")
+            return null
+        }
+        val pinnedAnonymousId = anonymousId
+        return { event ->
+            event?.apply {
+                this.userId = userId
+                anonymousId = pinnedAnonymousId
             }
         }
     }
@@ -435,7 +488,8 @@ class CustomerIO private constructor(
      * Private method that support enrichment of generated track events.
      */
     private fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) {
-        logger.debug("track an event with name $name and attributes $properties")
+        // Keys only: property values can be personal data
+        logger.debug("track an event with name $name and attributes ${(properties as? Map<*, *>)?.keys ?: "(not a map)"}")
         segment.track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment)
     }
 
@@ -507,6 +561,10 @@ class CustomerIO private constructor(
         // identify()/clearIdentify(); fall back to analytics for a session restored from
         // persistence, where neither was called this process. See [syncUserIdentified].
         get() = syncUserIdentified ?: !segment.userId().isNullOrEmpty()
+
+    @InternalCustomerIOApi
+    override val identifiedUserId: String?
+        get() = if (isUserIdentified) (lastIdentifiedUserIdThisSession ?: segment.userId()).takeUnless { it.isNullOrEmpty() } else null
 
     @Deprecated("Use setDeviceAttributes() function instead")
     @set:JvmName("setDeviceAttributesDeprecated")

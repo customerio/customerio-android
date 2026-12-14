@@ -397,6 +397,27 @@ class ReplayRunnerSelfTest {
             listOf("i0 process.start yes", "i1 api.initialize yes", "i2 os.push_token yes", "i3 api.screen no")
         result.emitted.filter { it.isOutput }.map { it.ev } shouldNotContain "segment.screen"
     }
+
+    @Test
+    fun identify_expectTheStoreThreadTheSnapshotWaitsFor() {
+        val fileScenario = FileScenario.from(
+            ScenarioFileLoader.parse(
+                listOf(
+                    """{"k":"scenario","v":1,"name":"self","platform":"any","module":"datapipelines","t0":"2026-01-01T00:00:00.000+00:00","source":{"kind":"authored"}}""",
+                    """{"k":"when","at":0.0,"ev":"process.start","session":1}""",
+                    """{"k":"when","at":0.0,"ev":"api.initialize"}""",
+                    """{"k":"when","at":1.0,"ev":"api.identify","user":"A"}""",
+                    """{"k":"then","at":1.0,"ev":"segment.identify","user":"A"}"""
+                ).joinToString("\n")
+            )
+        )
+        val result = ReplayRunner(RuntimeEnvironment.getApplication(), writeKey = "replay-self-test").run(fileScenario)
+
+        // The SDK's store thread is named as StoredUserWrites expects: renamed, the wait would find no
+        // thread and the snapshot would race the write
+        Thread.getAllStackTraces().keys.map { it.name } shouldContain StoredUserWrites.THREAD_NAME
+        result.storage.values.any { it.contains("""<string name="cio_secure_user_id">A</string>""") } shouldBeEqualTo true
+    }
 }
 
 /** Runs in processes of their own: one row per run, and a row for a run that ended without one. */

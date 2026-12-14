@@ -60,13 +60,19 @@ sealed class Event {
 
     /**
      * Published by the push module when it could not get a push token.
-     * [reason] is a shared snake_case code; [detail] is the raw FCM or FIS code, or empty.
+     * [reason] is a shared snake_case code; [detail] is the raw FCM, FIS or Play Services code, or empty.
      */
     @InternalCustomerIOApi
     data class PushTokenUnavailableEvent(
         val reason: String,
         val detail: String
-    ) : Event()
+    ) : Event() {
+        @InternalCustomerIOApi
+        companion object {
+            /** A network or server problem, not a setup problem. */
+            const val REASON_SERVICE_UNAVAILABLE = "service_unavailable"
+        }
+    }
 
     /**
      * Published by the location module on every fresh location fix. Other modules

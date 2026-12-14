@@ -166,7 +166,7 @@ internal class FCMTokenProviderImpl(
             DETAIL_FIREBASE_NOT_INITIALIZED -> "firebase_not_configured"
             "fis_bad_config" -> "firebase_bad_config"
             "authentication_failed" -> "fcm_auth_failed"
-            in TRANSIENT_DETAILS -> "service_unavailable"
+            in TRANSIENT_DETAILS -> Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE
             else -> REASON_TOKEN_FETCH_FAILED
         }
     }

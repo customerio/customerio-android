@@ -290,16 +290,22 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
      * Runs a reserved action and closes the message. The tap was already dispatched, so the click metric
      * and the host's action callbacks fire as for any button. The action runs first: a permission prompt
      * or the settings screen is its own activity and stays up while the message animates out. The
-     * message closes the way a system deep link closes it (no view logged on dismiss).
+     * message then closes the way its close button closes it (see [ReservedActionPolicy.dismissAfterAction]).
      */
     private fun handleReservedAction(reservedAction: ReservedAction, message: Message) {
         // Taps arrive on the WebView bridge thread. The permission prompt and the settings screen start
         // activities, so the action runs on the main thread, and the dismissal follows it in the same block.
+        // The posted block runs outside tap()'s catch-all, so it catches for itself: a failed activity start
+        // (for example an activity stripped by a manifest merge) must not crash the main thread.
         viewDelegate.post {
-            SDKComponent.reservedActionRouter.run(reservedAction, message, viewDelegate.findActivity())
-            if (ReservedActionPolicy.DISMISS_AFTER_ACTION) {
-                logViewEvent("Dismissing after reserved action: $reservedAction")
-                inAppMessagingManager.dispatch(ReservedActionPolicy.dismissAfterAction(message))
+            try {
+                SDKComponent.reservedActionRouter.run(reservedAction, message, viewDelegate.findActivity())
+                if (ReservedActionPolicy.DISMISS_AFTER_ACTION) {
+                    logViewEvent("Dismissing after reserved action: $reservedAction")
+                    inAppMessagingManager.dispatch(ReservedActionPolicy.dismissAfterAction(message))
+                }
+            } catch (ex: Exception) {
+                logViewEvent("Error running reserved action $reservedAction: ${ex.message}")
             }
         }
     }

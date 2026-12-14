@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.core.app.ActivityCompat
 import io.customer.messaginginapp.di.pushPermissionController
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.tracking.TrackableScreen
 
 /**
  * Asks for the notification permission and reads the answer. Transparent and not exported; it finishes
@@ -18,7 +19,7 @@ import io.customer.sdk.core.di.SDKComponent
  * but then it answers within a few hundred milliseconds, faster than a person can read and close a prompt.
  * How long the focus was gone is the only signal Android gives for it.
  */
-internal class PushPermissionRequestActivity : Activity() {
+internal class PushPermissionRequestActivity : Activity(), TrackableScreen {
     private var requested = false
 
     /** Uptime when the system's permission activity took the focus; 0 until it does. */
@@ -47,6 +48,10 @@ internal class PushPermissionRequestActivity : Activity() {
         }
     }
 
+    // Not a screen of the app: automatic screen tracking would send the app's label and set the in-app
+    // route to it, and this translucent activity never restarts the host to set it back.
+    override fun getScreenName(): String? = null
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_REQUESTED, requested)
@@ -66,7 +71,11 @@ internal class PushPermissionRequestActivity : Activity() {
             rationaleBefore = rationaleBefore,
             rationaleAfter = ActivityCompat.shouldShowRequestPermissionRationale(this, PushPermissionController.POST_NOTIFICATIONS)
         )
-        SDKComponent.pushPermissionController.onPromptAnswered(this, answer)
+        // After process death the system can restore this activity before a late-initializing host (React
+        // Native, Flutter, Expo) has set the SDK up, and the controller cannot be built yet.
+        runCatching { SDKComponent.pushPermissionController }
+            .onSuccess { it.onPromptAnswered(this, answer) }
+            .onFailure { SDKComponent.logger.error("Notification prompt answered before the SDK was initialized, dropping the answer: ${it.message}", RESERVED_ACTION_LOG_TAG) }
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.tracking.TrackableScreen
 import io.mockk.mockk
 import io.mockk.verify
 import org.amshove.kluent.shouldBeEqualTo
@@ -83,6 +84,26 @@ class PushPermissionRequestActivityTest {
         activity.onRequestPermissionsResult(7101, permission, intArrayOf(PackageManager.PERMISSION_DENIED))
 
         verify { controller.onPromptAnswered(activity, PushPromptAnswer.NO_ANSWER) }
+    }
+
+    @Test
+    fun getScreenName_expectExcludedFromAutomaticScreenTracking() {
+        val activity: Any = launch()
+
+        (activity is TrackableScreen) shouldBeEqualTo true
+        (activity as TrackableScreen).getScreenName().shouldBeNull()
+    }
+
+    @Test
+    fun onRequestPermissionsResult_givenSdkNotInitialized_expectFinishedWithoutCrash() {
+        val activity = launch()
+        activity.onWindowFocusChanged(true)
+        // Restored after process death, before a late-initializing host set the SDK up
+        SDKComponent.reset()
+
+        activity.onRequestPermissionsResult(7101, permission, intArrayOf(PackageManager.PERMISSION_DENIED))
+
+        activity.isFinishing shouldBeEqualTo true
     }
 
     @Test

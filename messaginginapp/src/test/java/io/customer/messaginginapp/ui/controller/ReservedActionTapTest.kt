@@ -1,6 +1,7 @@
 package io.customer.messaginginapp.ui.controller
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.extensions.assertCalledNever
@@ -73,6 +74,22 @@ class ReservedActionTapTest : JUnitTest() {
             inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = true, viaCloseAction = true))
         }
         assertCalledNever { platformDelegate.openUrl(any(), any()) }
+    }
+
+    @Test
+    fun tap_givenActionFailsOnMainThread_expectNoCrash() {
+        val message = createInAppMessage()
+        controller.setMessageAndRouteForTest(message = message, route = String.random)
+        val posted = slot<() -> Unit>()
+        every { viewDelegate.post(capture(posted)) } just Runs
+        // For example, the prompt's activity was stripped from the merged manifest
+        every { router.run(any(), any(), any()) } throws ActivityNotFoundException("No Activity found")
+
+        controller.tap(name = "Allow", action = "customerio://request-push-permission", system = true)
+        // The posted block runs outside tap()'s catch-all; it must not throw on the main thread
+        posted.captured.invoke()
+
+        assertCalledNever { inAppMessagingManager.dispatch(match { it is InAppMessagingAction.DismissMessage }) }
     }
 
     @Test

@@ -26,10 +26,11 @@ import kotlinx.serialization.json.jsonPrimitive
  * values are percent-encoded ([percentEncode]); an empty value prints as `key=` and a field the call
  * doesn't carry is left out, so a reader splits each pair at its first `=` and decodes both sides.
  *
- * Each input gets a call id that the hand-offs it causes carry, and every line carries `sdk`, the SDK
- * instance that logged it, for reading a capture by hand. A hand-off line holds only what the call
- * carries ([handOff]); nothing is read back from Segment, so a value the call leaves to Segment (the
- * user of a track, the anonymous id) is not in the line.
+ * Each input gets a call id that the hand-offs it causes carry, and every input and hand-off line
+ * carries `sdk`, the SDK instance that logged it ([decision] lines don't), for reading a capture by
+ * hand. A hand-off line holds only what the call carries ([handOff]); nothing is read back from
+ * Segment, so a value the call leaves to Segment (the user of a track, the anonymous id) is not in
+ * the line.
  *
  * Logging only: nothing here changes what the SDK does. Off unless [DataPipelinesDiagnostics] is on
  * and the SDK logs at debug level.
@@ -146,7 +147,8 @@ internal object DataPipelinesLogTail {
 
     /**
      * A decision the SDK makes on its own rather than a call it is asked to make (`io=decision`): to
-     * flush Segment's queue (`sdk.flush`), or which queued batch files the upload gate lets a flush
+     * flush Segment's queue when the app goes to the background (`sdk.flush why=app_backgrounded`; the
+     * foreground interval flush isn't recorded), or which queued batch files the upload gate lets a flush
      * see (`upload.gate`). Not a hand-off: Segment is not called with it, and no call or SDK instance
      * is named, since the gate runs on Segment's threads for whichever instance built it. [fields] is
      * only built while the log is on.

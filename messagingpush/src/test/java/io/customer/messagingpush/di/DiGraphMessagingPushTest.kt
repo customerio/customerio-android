@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 class DiGraphMessagingPushTest : JUnitTest() {
 
     @Test
-    fun fcmTokenProvider_givenRequestedOnEachInit_expectSameInstance() {
+    fun fcmTokenProvider_givenRequestedTwice_expectSameInstance() {
         val first = SDKComponent.android().fcmTokenProvider
         val second = SDKComponent.android().fcmTokenProvider
 

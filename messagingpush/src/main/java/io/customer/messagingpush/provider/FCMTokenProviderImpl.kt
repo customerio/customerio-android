@@ -37,8 +37,8 @@ internal class FCMTokenProviderImpl(
     private val scheduleRetry: (delayMillis: Long, retry: () -> Unit) -> Unit
 ) : DeviceTokenProvider {
 
-    // Counts token registrations seen on the bus from any source (e.g. onNewToken), including ones replayed from
-    // earlier in this process, so a fetch can tell a token has registered since it started
+    // Counts token registrations seen on the bus from any source (e.g. onNewToken), so a fetch can tell a token
+    // has registered since it started
     private val tokenRegistrations = AtomicInteger()
 
     init {
@@ -64,7 +64,7 @@ internal class FCMTokenProviderImpl(
         } catch (exception: Throwable) {
             pushLogger.logGooglePlayServicesAvailabilityCheckFailed(exception)
             // Availability is unknown, not missing
-            Event.PushTokenUnavailableEvent(reason = REASON_TOKEN_FETCH_FAILED, detail = "")
+            Event.PushTokenUnavailableEvent(reason = REASON_TOKEN_FETCH_FAILED, detail = DETAIL_PLAY_SERVICES_CHECK_FAILED)
         }
     }
 
@@ -126,6 +126,7 @@ internal class FCMTokenProviderImpl(
     internal companion object {
         private const val REASON_PLAY_SERVICES_UNAVAILABLE = "play_services_unavailable"
         private const val REASON_TOKEN_FETCH_FAILED = "token_fetch_failed"
+        private const val DETAIL_PLAY_SERVICES_CHECK_FAILED = "play_services_check_failed"
         const val DETAIL_FIREBASE_NOT_INITIALIZED = "firebase_not_initialized"
         private const val DETAIL_INTERNAL_SERVER_ERROR = "internal_server_error"
 

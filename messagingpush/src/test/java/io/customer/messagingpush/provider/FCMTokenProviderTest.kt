@@ -116,12 +116,12 @@ class FCMTokenProviderTest : JUnit5Test() {
     }
 
     @Test
-    fun getCurrentToken_givenPlayServicesCheckThrows_expectGenericReasonReportedAndNoFetch() {
+    fun getCurrentToken_givenPlayServicesCheckThrows_expectCheckFailedReportedAndNoFetch() {
         every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } throws SecurityException()
 
         tokenProvider.getCurrentToken { }
 
-        assertReported(reason = "token_fetch_failed", detail = "")
+        assertReported(reason = "token_fetch_failed", detail = "play_services_check_failed")
         assertCalledNever { mockTokenSource.fetchToken() }
     }
 

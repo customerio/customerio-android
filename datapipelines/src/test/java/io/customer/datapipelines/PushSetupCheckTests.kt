@@ -241,7 +241,7 @@ class PushSetupCheckTests : IntegrationTest() {
     fun tokenUnavailable_givenReasonChanged_expectSentAgain() {
         setupWithConfig()
 
-        publishTokenUnavailable(reason = "play_services_unavailable", detail = "play_services_unavailable")
+        publishTokenUnavailable(reason = "play_services_unavailable", detail = "service_missing")
         publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
 
         setupFailedEvents shouldHaveSize 2

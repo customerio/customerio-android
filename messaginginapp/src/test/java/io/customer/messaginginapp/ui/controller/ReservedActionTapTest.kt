@@ -16,8 +16,11 @@ import io.customer.messaginginapp.testutils.extension.setMessageAndRouteForTest
 import io.customer.messaginginapp.ui.bridge.InAppHostViewDelegate
 import io.customer.messaginginapp.ui.bridge.InAppMessageViewCallback
 import io.customer.messaginginapp.ui.bridge.InAppPlatformDelegate
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
 import java.net.URI
@@ -45,6 +48,8 @@ class ReservedActionTapTest : JUnitTest() {
         )
         every { platformDelegate.parseJavaURI(any()) } answers { URI(firstArg<String>()) }
         every { viewDelegate.findActivity() } returns hostActivity
+        // The main thread, run at once unless a test captures it
+        every { viewDelegate.post(any()) } answers { firstArg<() -> Unit>().invoke() }
         controller = object : InAppMessageViewController<InAppMessageViewCallback>(
             type = "Test",
             platformDelegate = platformDelegate,
@@ -65,9 +70,30 @@ class ReservedActionTapTest : JUnitTest() {
                 InAppMessagingAction.EngineAction.Tap(message = message, route = route, name = "Allow", action = "customerio://request-push-permission")
             )
             router.run(ReservedAction.RequestPushPermission, message, hostActivity)
-            inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = false))
+            inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = true, viaCloseAction = true))
         }
         assertCalledNever { platformDelegate.openUrl(any(), any()) }
+    }
+
+    @Test
+    fun tap_givenReservedAction_expectActionAndDismissRunOnMainThreadInOrder() {
+        val message = createInAppMessage()
+        controller.setMessageAndRouteForTest(message = message, route = String.random)
+        val mainThread = slot<() -> Unit>()
+        every { viewDelegate.post(capture(mainThread)) } just Runs
+
+        controller.tap(name = "Allow", action = "customerio://request-push-permission", system = true)
+
+        // Nothing runs on the bridge thread beyond the tap metric
+        assertCalledNever { router.run(any(), any(), any()) }
+        assertCalledNever { inAppMessagingManager.dispatch(match { it is InAppMessagingAction.DismissMessage }) }
+
+        mainThread.captured.invoke()
+
+        verifyOrder {
+            router.run(ReservedAction.RequestPushPermission, message, hostActivity)
+            inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = true, viaCloseAction = true))
+        }
     }
 
     @Test
@@ -79,7 +105,7 @@ class ReservedActionTapTest : JUnitTest() {
 
         assertCalledOnce { router.run(ReservedAction.OpenNotificationSettings, message, hostActivity) }
         assertCalledNever { platformDelegate.openUrl(any(), any()) }
-        assertCalledOnce { inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = false)) }
+        assertCalledOnce { inAppMessagingManager.dispatch(InAppMessagingAction.DismissMessage(message = message, shouldLog = true, viaCloseAction = true)) }
     }
 
     @Test

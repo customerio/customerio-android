@@ -2,6 +2,7 @@ package io.customer.messaginginapp.reservedactions
 
 import android.app.Activity
 import io.customer.messaginginapp.gist.data.model.Message
+import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.sdk.core.util.Logger
 
 /**
@@ -9,11 +10,24 @@ import io.customer.sdk.core.util.Logger
  * each is strict by default.
  */
 internal object ReservedActionPolicy {
-    /** Close the message after its reserved action runs, the way a system deep link closes it today. */
+    /** Close the message after its reserved action runs. */
     const val DISMISS_AFTER_ACTION = true
+
+    /**
+     * Close it the way a close button does: a persistent message is recorded as shown and an anonymous
+     * one as dismissed, so neither comes back on the next fetch. iOS does the same.
+     */
+    const val DISMISS_WITH_CLOSE_SEMANTICS = true
 
     /** Run only the first reserved action tapped in one display of a message; later taps are logged and ignored. */
     const val FIRST_TAP_ONLY = true
+
+    /** The dismissal that follows a reserved action, built from [DISMISS_WITH_CLOSE_SEMANTICS]. */
+    fun dismissAfterAction(message: Message): InAppMessagingAction.DismissMessage = InAppMessagingAction.DismissMessage(
+        message = message,
+        shouldLog = DISMISS_WITH_CLOSE_SEMANTICS,
+        viaCloseAction = DISMISS_WITH_CLOSE_SEMANTICS
+    )
 }
 
 /**

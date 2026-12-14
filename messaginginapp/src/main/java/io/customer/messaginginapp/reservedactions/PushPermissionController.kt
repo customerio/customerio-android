@@ -19,7 +19,9 @@ import io.customer.sdk.core.util.Logger
  */
 internal class PushPermissionController(
     private val context: Context,
-    private val logger: Logger
+    private val logger: Logger,
+    /** Called after the prompt or the settings screen is opened, which takes the user out of the app's own screens. */
+    private val onScreenOpened: () -> Unit = {}
 ) {
     /**
      * The one fact Android does not keep: whether the user has been asked. Kept apart from the in-app
@@ -97,6 +99,7 @@ internal class PushPermissionController(
                 val intent = Intent(context, PushPermissionRequestActivity::class.java)
                 if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 (activity ?: context).startActivity(intent)
+                onScreenOpened()
                 logger.debug("Asking for notifications", RESERVED_ACTION_LOG_TAG)
             }
         }
@@ -130,6 +133,7 @@ internal class PushPermissionController(
         if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             (activity ?: context).startActivity(intent)
+            onScreenOpened()
             logger.debug("Opened notification settings", RESERVED_ACTION_LOG_TAG)
         } catch (e: ActivityNotFoundException) {
             logger.error("No notification settings screen to open: ${e.message}", RESERVED_ACTION_LOG_TAG)

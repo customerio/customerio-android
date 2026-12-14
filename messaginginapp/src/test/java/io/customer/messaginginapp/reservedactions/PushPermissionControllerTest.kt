@@ -28,6 +28,7 @@ class PushPermissionControllerTest {
     private val application: Application = ApplicationProvider.getApplicationContext()
     private lateinit var activity: Activity
     private lateinit var controller: PushPermissionController
+    private var screensOpened = 0
 
     @Before
     fun setup() {
@@ -35,7 +36,8 @@ class PushPermissionControllerTest {
             .edit().clear().commit()
         declarePostNotifications(true)
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        controller = PushPermissionController(application, mockk<Logger>(relaxed = true))
+        screensOpened = 0
+        controller = PushPermissionController(application, mockk<Logger>(relaxed = true)) { screensOpened++ }
     }
 
     private fun declarePostNotifications(declared: Boolean) {
@@ -101,6 +103,27 @@ class PushPermissionControllerTest {
 
         sdkHasAsked() shouldBeEqualTo false
         shadowOf(activity).nextStartedActivity.shouldBeNull()
+    }
+
+    @Test
+    fun onScreenOpened_givenPromptOrSettingsOpened_expectCalledEachTime() {
+        setNotificationsEnabled(false)
+
+        controller.requestPermission(activity)
+        screensOpened shouldBeEqualTo 1
+
+        controller.openNotificationSettings(activity)
+        screensOpened shouldBeEqualTo 2
+    }
+
+    @Test
+    fun onScreenOpened_givenNothingToAsk_expectNotCalled() {
+        setNotificationsEnabled(true)
+        shadowOf(application).grantPermissions("android.permission.POST_NOTIFICATIONS")
+
+        controller.requestPermission(activity)
+
+        screensOpened shouldBeEqualTo 0
     }
 
     @Test

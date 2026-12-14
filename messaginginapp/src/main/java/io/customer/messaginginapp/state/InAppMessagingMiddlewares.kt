@@ -8,6 +8,7 @@ import io.customer.messaginginapp.di.hostWindowModalPresenter
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppModuleConfig
 import io.customer.messaginginapp.di.inAppSseLogger
+import io.customer.messaginginapp.di.modalDisplayHold
 import io.customer.messaginginapp.di.pendingQueuePassOnResume
 import io.customer.messaginginapp.di.pollingLifecycleManager
 import io.customer.messaginginapp.di.processLifecycleOwner
@@ -155,6 +156,12 @@ private fun isStaleModalDisplay(state: ModalMessageState, message: Message): Boo
 }
 
 private fun handleModalMessageDisplay(logger: Logger, store: Store<InAppMessagingState>, action: InAppMessagingAction.LoadMessage, next: (Any) -> Any) {
+    // A reserved action sent the user to the system prompt or the notification settings. The message stays
+    // queued, with the state unchanged, and the hold passes the queue again once the user is back in the app.
+    if (SDKComponent.modalDisplayHold.isHeld) {
+        logger.debug("Not showing message: ${action.message.queueId}, the user is on a screen a reserved action opened. It stays queued until the app is back in the foreground")
+        return
+    }
     // A modal needs a visible app. A process that was started without UI (for example by a push, a
     // worker, or an accessibility or keyboard service) must not launch an activity from the background:
     // the OS may block it, which would leave the modal state stuck in Loading, or allow it and show a

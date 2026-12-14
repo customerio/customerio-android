@@ -12,6 +12,7 @@ import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.gist.data.model.Message
+import io.customer.messaginginapp.reservedactions.ModalDisplayHold
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.messaginginapp.testutils.core.processLifecycleOwnerIn
 import io.customer.sdk.core.di.SDKComponent
@@ -95,6 +96,26 @@ class ModalDisplayBackgroundTest : IntegrationTest() {
         val activity = mockk<Activity>(relaxed = true)
         SDKComponent.activityLifecycleCallbacks.onActivityResumed(activity)
         SDKComponent.activityLifecycleCallbacks.onActivityPaused(activity)
+        every { store.state } returns InAppMessagingState()
+        val message = Message(messageId = "message-id", queueId = "queue-id")
+
+        displayModalMessageMiddleware()(store)(nextFn)(InAppMessagingAction.LoadMessage(message))
+
+        verify(exactly = 0) { applicationMock.startActivity(any<Intent>()) }
+        verify(exactly = 0) { nextFn(any()) }
+    }
+
+    /**
+     * A reserved action sent the user to the system prompt or the notification settings. The message that
+     * closed processed the queue, and the next modal must not open over that screen even though an activity
+     * is still resumed. It stays queued, with the modal state untouched, until the hold is released.
+     */
+    @Test
+    fun loadMessage_givenReservedActionScreenOpen_expectNoActivityLaunch() {
+        SDKComponent.overrideDependency<LifecycleOwner>(processLifecycleOwnerIn(Lifecycle.State.STARTED))
+        setProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+        SDKComponent.activityLifecycleCallbacks.onActivityResumed(mockk<Activity>(relaxed = true))
+        SDKComponent.overrideDependency<ModalDisplayHold>(mockk<ModalDisplayHold> { every { isHeld } returns true })
         every { store.state } returns InAppMessagingState()
         val message = Message(messageId = "message-id", queueId = "queue-id")
 

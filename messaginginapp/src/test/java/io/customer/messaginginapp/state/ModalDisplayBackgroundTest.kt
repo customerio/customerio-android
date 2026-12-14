@@ -44,8 +44,19 @@ import org.robolectric.Shadows.shadowOf
  */
 @RunWith(RobolectricTestRunner::class)
 class ModalDisplayBackgroundTest : IntegrationTest() {
+    /**
+     * The middleware's `next`, as an interface of this test instead of a mocked `(Any) -> Any`. MockK inside a
+     * Robolectric sandbox counts proxy names from zero but defines proxies of `kotlin.*` types in the shared app
+     * class loader, so a mocked function type can take a name that a plain JUnit test in the same JVM also uses
+     * (LinkageError: duplicate class definition for `kotlin.jvm.functions.Function1$SubclassN`).
+     */
+    fun interface Next {
+        fun dispatch(action: Any): Any
+    }
+
     private val store: Store<InAppMessagingState> = mockk(relaxed = true)
-    private val nextFn: (Any) -> Any = mockk(relaxed = true)
+    private val next: Next = mockk(relaxed = true)
+    private val nextFn: (Any) -> Any = { next.dispatch(it) }
 
     override fun setup(testConfig: TestConfig) {
         super.setup(testConfig)
@@ -102,7 +113,7 @@ class ModalDisplayBackgroundTest : IntegrationTest() {
         displayModalMessageMiddleware()(store)(nextFn)(InAppMessagingAction.LoadMessage(message))
 
         verify(exactly = 0) { applicationMock.startActivity(any<Intent>()) }
-        verify(exactly = 0) { nextFn(any()) }
+        verify(exactly = 0) { next.dispatch(any()) }
     }
 
     /**
@@ -122,7 +133,7 @@ class ModalDisplayBackgroundTest : IntegrationTest() {
         displayModalMessageMiddleware()(store)(nextFn)(InAppMessagingAction.LoadMessage(message))
 
         verify(exactly = 0) { applicationMock.startActivity(any<Intent>()) }
-        verify(exactly = 0) { nextFn(any()) }
+        verify(exactly = 0) { next.dispatch(any()) }
     }
 
     /** Counterpart of the window: while an activity is resumed the modal launches. */
@@ -331,7 +342,7 @@ class ModalDisplayBackgroundTest : IntegrationTest() {
         val pass = dispatched.single() as InAppMessagingAction.ProcessMessageQueue
         pass.messages shouldBeEqualTo listOf(message)
         pass.shouldReconcileInlineMessages shouldBeEqualTo false
-        verify(exactly = 0) { nextFn(any()) }
+        verify(exactly = 0) { next.dispatch(any()) }
 
         every { store.state } returns InAppMessagingState()
         dispatched.clear()

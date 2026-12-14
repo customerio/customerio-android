@@ -103,6 +103,9 @@ object ScenarioVocabulary {
      */
     val decisions: Map<String, Set<String>> = mapOf(UPLOAD_GATE to setOf("why", "queued", "allowed"))
 
+    /** The verdicts the SDK's upload gate gives (`CustomerIOEventPipeline`): a file stating another has a typo. */
+    val gateWhys: Set<String> = setOf("healthy", "backoff", "retry", "empty")
+
     /** The calls the SDK makes into Segment, the HTTP requests it sends itself, and an identity read's record. */
     val outputs: Set<String> = setOf("segment.identify", "segment.track", "segment.screen", "segment.reset", "segment.alias", "http.get", "http.post", IDENTITY)
 
@@ -179,6 +182,14 @@ object ScenarioFileLoader {
                 val unknown = fields.keys - allowed
                 require(unknown.isEmpty()) { "$where ($ev) has unknown field(s) ${unknown.sorted()}" }
                 require(fields["why"] != null) { "$where ($ev) lacks [why]" }
+                if (ev == UPLOAD_GATE) {
+                    // A typo here would grade as the SDK's verdict changing, on every run
+                    require(fields["why"] in ScenarioVocabulary.gateWhys) {
+                        "$where ($ev) has why '${fields["why"]}', expected one of ${ScenarioVocabulary.gateWhys.sorted()}"
+                    }
+                    val notCounts = listOf("queued", "allowed").filter { key -> fields[key]?.let { (it.toIntOrNull() ?: -1) < 0 } == true }
+                    require(notCounts.isEmpty()) { "$where ($ev) $notCounts must be file counts (whole numbers, 0 or more)" }
+                }
             } ?: run {
                 require(ev in ScenarioVocabulary.outputs) { "$where has unknown output '$ev'" }
                 val unknown = fields.keys.filterNot { it in ScenarioVocabulary.outputFields || it.isProperty() }

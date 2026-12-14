@@ -193,6 +193,10 @@ class ReplayFileSelfTest {
             """{"k":"then","at":1.0,"ev":"upload.gate","allowed":1}""",
             """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","event":"e1"}""",
             """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","carried":[]}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"backof"}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","allowed":1.0}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","queued":"one"}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","allowed":-1}""",
             """{"k":"then","at":1.0,"ev":"sdk.flush","why":"app_backgrounded"}"""
         ).forEach { line -> assertThrows(IllegalArgumentException::class.java) { scenario(background, line) } }
     }

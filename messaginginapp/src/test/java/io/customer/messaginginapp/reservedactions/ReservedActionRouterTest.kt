@@ -79,6 +79,15 @@ class ReservedActionRouterTest {
     }
 
     @Test
+    fun run_givenNamesWithSurroundingSpaces_expectTrimmedNamesPublished() {
+        run("customerio://track-event?name=%20opened_offer%20")
+        run("customerio://set-profile-attribute?name=%20tier%20&value=gold")
+
+        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(userId = "user-1", name = "opened_offer", properties = emptyMap())) }
+        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent("user-1", mapOf("tier" to "gold"))) }
+    }
+
+    @Test
     fun run_givenGuardedAttributeNames_expectIgnored() {
         listOf("email", "Email", "id", "cio_id", "cio_subscription_preferences", "_internal", "").forEach { name ->
             run("customerio://set-profile-attribute?name=$name&value=%22blocked%40example.com%22")

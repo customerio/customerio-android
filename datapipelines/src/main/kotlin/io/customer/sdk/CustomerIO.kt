@@ -239,22 +239,34 @@ class CustomerIO private constructor(
         }
         // In-app tap actions carry the profile identified at tap time. A sign-out or a switch to another
         // profile before delivery drops the write, and a delivered write is pinned to the tapping profile.
+        // The check and the write hold the lock identify() and clearIdentify() take, so neither can run in
+        // between and have the write switch the SDK back to the tapping profile.
         eventBus.subscribe<Event.InAppTrackEvent> { tap ->
             DataPipelinesLogTail.input("bus.inapp_track", { listOf("event" to tap.name) }, logInstance) {
-                if (!isStillIdentified(tap.userId, "in-app track event '${tap.name}'")) return@input
-                val enrichment: EnrichmentClosure = { event -> event?.apply { userId = tap.userId } }
-                track(
-                    name = tap.name,
-                    properties = tap.properties.sanitizeForJson(),
-                    serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
-                    enrichment = enrichment
-                )
+                synchronized(this@CustomerIO) {
+                    val enrichment = tapEnrichment(tap.userId, "in-app track event '${tap.name}'") ?: return@input
+                    track(
+                        name = tap.name,
+                        properties = tap.properties.sanitizeForJson(),
+                        serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                        enrichment = enrichment
+                    )
+                }
             }
         }
         eventBus.subscribe<Event.InAppProfileAttributesEvent> { tap ->
             DataPipelinesLogTail.input("bus.inapp_profile_attributes", { listOf("attrs" to tap.attributes.size.toString()) }, logInstance) {
-                if (!isStillIdentified(tap.userId, "in-app profile attributes ${tap.attributes.keys}")) return@input
-                identify(userId = tap.userId, traits = tap.attributes)
+                synchronized(this@CustomerIO) {
+                    val enrichment = tapEnrichment(tap.userId, "in-app profile attributes ${tap.attributes.keys}") ?: return@input
+                    // Straight to Segment: the profile is already the identified one, so none of identify()'s
+                    // profile-switch work applies, and its log would print the values.
+                    segment.identify(
+                        userId = tap.userId,
+                        traits = tap.attributes.sanitizeForJson(),
+                        serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                        enrichment = enrichment
+                    )
+                }
             }
         }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
@@ -282,11 +294,23 @@ class CustomerIO private constructor(
         }
     }
 
-    /** Whether [userId] is the profile identified now; logs the dropped [what] when it isn't. */
-    private fun isStillIdentified(userId: String, what: String): Boolean {
-        if (identifiedUserId == userId) return true
-        logger.info("Dropping $what: the profile that tapped it is no longer identified")
-        return false
+    /**
+     * Pins a tap action's event to [userId] and to the anonymous id of now, as clearIdentify() pins its device
+     * delete: Segment stamps identity when it processes the event, which can be after a logout. Null, with the
+     * dropped [what] logged, when [userId] is no longer the identified profile. Call while holding the lock.
+     */
+    private fun tapEnrichment(userId: String, what: String): EnrichmentClosure? {
+        if (identifiedUserId != userId) {
+            logger.info("Dropping $what: the profile that tapped it is no longer identified")
+            return null
+        }
+        val pinnedAnonymousId = anonymousId
+        return { event ->
+            event?.apply {
+                this.userId = userId
+                anonymousId = pinnedAnonymousId
+            }
+        }
     }
 
     // Resume over foreground: the notification permission prompt pauses the activity without stopping it.
@@ -464,7 +488,8 @@ class CustomerIO private constructor(
      * Private method that support enrichment of generated track events.
      */
     private fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) {
-        logger.debug("track an event with name $name and attributes $properties")
+        // Keys only: property values can be personal data
+        logger.debug("track an event with name $name and attributes ${(properties as? Map<*, *>)?.keys ?: "(not a map)"}")
         segment.track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment)
     }
 

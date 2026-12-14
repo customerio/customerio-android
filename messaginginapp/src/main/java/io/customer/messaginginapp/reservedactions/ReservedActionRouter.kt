@@ -93,8 +93,10 @@ internal class ReservedActionRouter(
             null, "" -> emptyMap()
             else -> ReservedActionJson.parseObject(json) ?: return ignore(action, "properties is not a JSON object")
         }
-        eventBus.publish(Event.InAppTrackEvent(userId = userId, name = action.name, properties = properties))
-        logger.debug("Tracked event '${action.name}' from an in-app message", RESERVED_ACTION_LOG_TAG)
+        // The guard checked the trimmed name, so that is the name sent
+        val name = action.name.trim()
+        eventBus.publish(Event.InAppTrackEvent(userId = userId, name = name, properties = properties))
+        logger.debug("Tracked event '$name' from an in-app message", RESERVED_ACTION_LOG_TAG)
     }
 
     private fun setProfileAttribute(action: ReservedAction.SetProfileAttribute) {
@@ -102,7 +104,8 @@ internal class ReservedActionRouter(
         if (!ReservedActionPolicy.isAttributeNameAllowed(action.name)) return ignore(action, "the attribute name is not allowed")
         val raw = action.rawValue ?: return ignore(action, "it has no value")
         val value = ReservedActionJson.parseLiteralOrString(raw) ?: return ignore(action, "the value is null")
-        eventBus.publish(Event.InAppProfileAttributesEvent(userId = userId, attributes = mapOf(action.name to value)))
-        logger.debug("Set profile attribute '${action.name}' from an in-app message", RESERVED_ACTION_LOG_TAG)
+        val name = action.name.trim()
+        eventBus.publish(Event.InAppProfileAttributesEvent(userId = userId, attributes = mapOf(name to value)))
+        logger.debug("Set profile attribute '$name' from an in-app message", RESERVED_ACTION_LOG_TAG)
     }
 }

@@ -15,8 +15,8 @@ import io.customer.sdk.CustomerIO
 import io.customer.sdk.CustomerIOConfigBuilder
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.setupAndroidComponent
-import io.customer.sdk.core.util.Clock
 import io.customer.sdk.core.util.CioLogLevel
+import io.customer.sdk.core.util.Clock
 import io.customer.sdk.core.util.Logger
 import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric as SdkTrackMetric

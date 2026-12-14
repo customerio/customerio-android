@@ -12,6 +12,7 @@ import io.customer.messaginginapp.di.modalDisplayHold
 import io.customer.messaginginapp.di.pendingQueuePassOnResume
 import io.customer.messaginginapp.di.pollingLifecycleManager
 import io.customer.messaginginapp.di.processLifecycleOwner
+import io.customer.messaginginapp.di.pushPermissionController
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
@@ -66,8 +67,10 @@ internal fun gistLoggingMessageMiddleware() = middleware<InAppMessagingState> { 
 }
 
 private fun handleMessageDismissal(logger: Logger, store: Store<InAppMessagingState>, action: InAppMessagingAction.DismissMessage, next: (Any) -> Any) {
-    // Handle anonymous message dismissal
-    if (action.message.isMessageAnonymous() && action.message.queueId != null) {
+    // An anonymous message is recorded as dismissed only when the user dismissed it. A dismissal without
+    // logging (skipped at display time, or a loading message cancelled by a route change) leaves it eligible,
+    // as on iOS.
+    if (action.shouldLog && action.message.isMessageAnonymous() && action.message.queueId != null) {
         logger.debug("Anonymous message dismissed: ${action.message.queueId}")
         try {
             SDKComponent.anonymousMessageManager.markAnonymousAsDismissed(action.message.queueId)
@@ -136,9 +139,21 @@ internal fun displayModalMessageMiddleware() = middleware { store, next, action 
             // for it, and block every later modal until the app restarts.
             logger.debug("Ignoring display of ${action.message.queueId}: modal state is ${store.state.modalMessageState}")
         }
+        action is InAppMessagingAction.DisplayMessage && shouldSkipPushPrimerAtDisplay(action.message) -> {
+            // The queue pass already applied the skip rule, but the permission can change while the message
+            // loads, for example when the user answers the system prompt that an earlier primer opened. The
+            // display is not reported, so no view is logged, and the message is closed without a metric. It
+            // stays queued, like a message the queue pass skips.
+            logger.debug("Not displaying ${action.message.queueId}: the push primer skip rule applies at display time")
+            store.dispatch(InAppMessagingAction.DismissMessage(message = action.message, shouldLog = false))
+        }
         else -> next(action)
     }
 }
+
+/** The skip rule again, right before a modal shows. Embedded messages are never skipped, as in the queue pass. */
+private fun shouldSkipPushPrimerAtDisplay(message: Message): Boolean =
+    !message.isEmbedded && SDKComponent.pushPermissionController.shouldSkip(message)
 
 /**
  * A modal's display is stale when the store no longer shows that message: it was dismissed, or another
@@ -295,6 +310,9 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
             .sortedWith(compareBy(nullsLast()) { it.priority })
 
         val modalMessages = notShownMessages.filter { it.gistProperties.elementId == null }
+            // A push permission message the user no longer needs stays queued, unlogged, and is decided
+            // again on the next pass (for example after a change in Settings).
+            .filterNot { SDKComponent.pushPermissionController.shouldSkip(it) }
         val inlineMessages = notShownMessages.filter { it.gistProperties.elementId != null }
 
         val isCurrentMessageDisplaying = store.state.modalMessageState is ModalMessageState.Displayed

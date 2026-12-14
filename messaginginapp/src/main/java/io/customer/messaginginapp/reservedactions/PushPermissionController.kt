@@ -8,10 +8,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.sdk.core.util.Logger
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The Android side of the push permission actions: reads the notification permission, records that the
@@ -20,6 +23,10 @@ import io.customer.sdk.core.util.Logger
 internal class PushPermissionController(
     private val context: Context,
     private val logger: Logger,
+    /** The resumed activity, the SDK's modal included, used to read the rationale flag when no message view is at hand. */
+    private val foregroundActivity: () -> Activity? = { null },
+    /** Called when a message is held because the state can't be read without an activity, to decide it again later. */
+    private val onUndecided: () -> Unit = {},
     /** Called after the prompt or the settings screen is opened, which takes the user out of the app's own screens. */
     private val onScreenOpened: () -> Unit = {}
 ) {
@@ -70,6 +77,43 @@ internal class PushPermissionController(
             sdkHasAsked = sdkHasAsked,
             shouldShowRationale = shouldShowRationale
         )
+    }
+
+    /** Primer classification and the last skip decision per queue id, so each is computed and logged once. */
+    private val primerKindByQueueId = ConcurrentHashMap<String, PushPrimerKindResult>()
+    private val lastSkipDecisionByQueueId = ConcurrentHashMap<String, Boolean>()
+
+    /** Wraps a nullable kind so a "not a primer" answer is cached too. */
+    private data class PushPrimerKindResult(val kind: PushPrimerKind?)
+
+    /**
+     * The skip rule for a queued message ([shouldSkipPushPrimer]). Messages that are not push permission
+     * messages return false without reading the permission.
+     */
+    fun shouldSkip(message: Message): Boolean = runCatching { decideSkip(message) }.getOrElse {
+        // Never let the rule break the queue: a message that can't be decided is shown.
+        logger.error("Could not apply the push primer skip rule to ${message.queueId}: ${it.message}", RESERVED_ACTION_LOG_TAG)
+        false
+    }
+
+    private fun decideSkip(message: Message): Boolean {
+        val queueId = message.queueId ?: return false
+        val kind = primerKindByQueueId.getOrPut(queueId) { PushPrimerKindResult(classify(message)) }.kind ?: return false
+        var snapshot: PushPermissionSnapshot? = null
+        val skip = shouldSkipPushPrimer(kind) { snapshot(foregroundActivity()).also { snapshot = it }.promptState() }
+        // Held only until an activity can tell "denied once" from "denied for good"
+        if (skip && snapshot?.promptState() == PushPromptState.UNKNOWN) onUndecided()
+        if (lastSkipDecisionByQueueId.put(queueId, skip) != skip) {
+            val decision = if (skip) "Skipping" else "Showing"
+            logger.debug("$decision ${kind.name.lowercase()} message $queueId: state=${snapshot?.promptState()}, ${snapshot?.describe()}", RESERVED_ACTION_LOG_TAG)
+        }
+        return skip
+    }
+
+    private fun classify(message: Message): PushPrimerKind? {
+        val kind = PushPrimerDetector.isPrimer(message) { Base64.decode(it, Base64.DEFAULT) }
+        if (kind != null) logger.debug("Message ${message.queueId} is a push permission ${kind.name.lowercase()}", RESERVED_ACTION_LOG_TAG)
+        return kind
     }
 
     /**

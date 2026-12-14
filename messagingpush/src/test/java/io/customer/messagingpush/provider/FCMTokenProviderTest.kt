@@ -107,6 +107,15 @@ class FCMTokenProviderTest : JUnit5Test() {
     }
 
     @Test
+    fun getCurrentToken_givenPlayServicesUpdating_expectServiceUnavailableReported() {
+        givenPlayServicesUnavailable(ConnectionResult.SERVICE_UPDATING, "SERVICE_UPDATING")
+
+        tokenProvider.getCurrentToken { }
+
+        assertReported(reason = "service_unavailable", detail = "service_updating")
+    }
+
+    @Test
     fun getCurrentToken_givenPlayServicesCodeNotACodeName_expectUnavailableReportedWithEmptyDetail() {
         givenPlayServicesUnavailable(99, "UNKNOWN_ERROR_CODE(99)")
 
@@ -179,6 +188,17 @@ class FCMTokenProviderTest : JUnit5Test() {
         scheduledRetries.map { it.first } shouldBeEqualTo listOf(30_000L, 60_000L, 120_000L)
         assertReported(reason = "service_unavailable", detail = "service_not_available")
         result shouldBeEqualTo null
+    }
+
+    @Test
+    fun getCurrentToken_givenFcmServerErrorWrappedByRegister_expectRetriedAsTransient() {
+        // How FirebaseMessaging.blockingRegister wraps a GmsRpc server error, in token and FID mode
+        givenTokenFetchFails(IOException("FCM Registration failed!", ExecutionException(IOException("INTERNAL_SERVER_ERROR"))))
+
+        tokenProvider.getCurrentToken { }
+
+        scheduledRetries shouldHaveSize 1
+        assertCalledNever { mockEventBus.publish(any()) }
     }
 
     @Test

@@ -224,6 +224,28 @@ class PushSetupCheckTests : IntegrationTest() {
     }
 
     @Test
+    fun tokenUnavailable_givenStoredTokenAndPlayServicesUpdating_expectNothingSent() {
+        setupWithConfig()
+        storedToken = String.random
+        sdkInstance.identify(String.random)
+        val eventsBefore = outputReaderPlugin.trackEvents.size
+
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_updating")
+
+        outputReaderPlugin.trackEvents shouldHaveSize eventsBefore
+    }
+
+    @Test
+    fun tokenUnavailable_givenNoStoredTokenAndPlayServicesUpdating_expectSetupFailedEvent() {
+        setupWithConfig()
+
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_updating")
+
+        setupFailedEvents shouldHaveSize 1
+        setupFailedEvents.last().properties shouldContain ("cio_push_setup_detail" to "service_updating").encodeToJsonValue()
+    }
+
+    @Test
     fun tokenUnavailable_givenNoStoredTokenAndServiceUnavailable_expectSetupFailedEvent() {
         setupWithConfig()
 

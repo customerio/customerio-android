@@ -59,7 +59,13 @@ internal class FCMTokenProviderImpl(
                 // The ConnectionResult code, e.g. service_missing or service_version_update_required
                 val detail = runCatching { googleApiAvailability.getErrorString(result) }.getOrNull()
                     ?.takeIf { FCM_ERROR_CODE.matches(it) }?.lowercase().orEmpty()
-                Event.PushTokenUnavailableEvent(reason = REASON_PLAY_SERVICES_UNAVAILABLE, detail = detail)
+                // Play Services is mid-update, so it's temporary
+                val reason = if (result == ConnectionResult.SERVICE_UPDATING) {
+                    Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE
+                } else {
+                    REASON_PLAY_SERVICES_UNAVAILABLE
+                }
+                Event.PushTokenUnavailableEvent(reason = reason, detail = detail)
             }
         } catch (exception: Throwable) {
             pushLogger.logGooglePlayServicesAvailabilityCheckFailed(exception)

@@ -50,23 +50,25 @@ class PushPermissionControllerTest {
     private fun lastRequestedPermissions(): List<String>? =
         shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList()
 
+    private fun prefs() = application.getSharedPreferences("io.customer.sdk.inapp.pushPermission.${application.packageName}", Context.MODE_PRIVATE)
+    private fun sdkHasAsked() = prefs().getBoolean("has_asked_push_permission", false)
+
     @Test
-    fun requestPermission_givenNeverAsked_expectSystemPromptAndNoSettings() {
+    fun requestPermission_givenNeverAsked_expectPromptActivityAndNotYetRecordedAsAsked() {
         setNotificationsEnabled(false)
 
         controller.requestPermission(activity)
 
-        lastRequestedPermissions() shouldBeEqualTo listOf("android.permission.POST_NOTIFICATIONS")
-        // Robolectric records the prompt itself as a started activity; no settings screen follows it.
-        shadowOf(activity).nextStartedActivity.action shouldBeEqualTo "android.content.pm.action.REQUEST_PERMISSIONS"
+        shadowOf(activity).nextStartedActivity.component?.className shouldBeEqualTo PushPermissionRequestActivity::class.java.name
         shadowOf(activity).nextStartedActivity.shouldBeNull()
+        // Only a real answer records it
+        sdkHasAsked() shouldBeEqualTo false
     }
 
     @Test
     fun requestPermission_givenAskedBeforeAndNoRationale_expectNotificationSettingsOpened() {
         setNotificationsEnabled(false)
-        controller.requestPermission(activity)
-        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        prefs().edit().putBoolean("has_asked_push_permission", true).commit()
 
         // The system answered without a rationale, so the user denied twice and it will not ask again.
         controller.requestPermission(activity)
@@ -75,6 +77,30 @@ class PushPermissionControllerTest {
         val intent = shadowOf(activity).nextStartedActivity
         intent.action shouldBeEqualTo Settings.ACTION_APP_NOTIFICATION_SETTINGS
         intent.getStringExtra(Settings.EXTRA_APP_PACKAGE) shouldBeEqualTo application.packageName
+    }
+
+    @Test
+    fun onPromptAnswered_givenRealAnswer_expectRecordedAsAskedAndNothingOpened() {
+        controller.onPromptAnswered(activity, PushPromptAnswer.DENIED)
+
+        sdkHasAsked() shouldBeEqualTo true
+        shadowOf(activity).nextStartedActivity.shouldBeNull()
+    }
+
+    @Test
+    fun onPromptAnswered_givenDeniedWithoutPrompt_expectSettingsOpenedAndRecordedAsAsked() {
+        controller.onPromptAnswered(activity, PushPromptAnswer.DENIED_WITHOUT_PROMPT)
+
+        shadowOf(activity).nextStartedActivity.action shouldBeEqualTo Settings.ACTION_APP_NOTIFICATION_SETTINGS
+        sdkHasAsked() shouldBeEqualTo true
+    }
+
+    @Test
+    fun onPromptAnswered_givenNoAnswer_expectNotRecordedAsAsked() {
+        controller.onPromptAnswered(activity, PushPromptAnswer.NO_ANSWER)
+
+        sdkHasAsked() shouldBeEqualTo false
+        shadowOf(activity).nextStartedActivity.shouldBeNull()
     }
 
     @Test
@@ -89,7 +115,7 @@ class PushPermissionControllerTest {
     }
 
     @Test
-    fun requestPermission_givenPermissionNotDeclared_expectNothing() {
+    fun requestPermission_givenPermissionNotDeclared_expectSettingsOpenedInstead() {
         declarePostNotifications(false)
         controller = PushPermissionController(application, mockk<Logger>(relaxed = true))
         setNotificationsEnabled(false)
@@ -97,7 +123,7 @@ class PushPermissionControllerTest {
         controller.requestPermission(activity)
 
         lastRequestedPermissions().shouldBeNull()
-        shadowOf(activity).nextStartedActivity.shouldBeNull()
+        shadowOf(activity).nextStartedActivity.action shouldBeEqualTo Settings.ACTION_APP_NOTIFICATION_SETTINGS
     }
 
     @Test

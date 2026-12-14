@@ -91,3 +91,41 @@ internal data class PushPermissionSnapshot(
             "permissionGranted=$permissionGranted, permissionDeclared=$permissionDeclared, sdkHasAsked=$sdkHasAsked, " +
             "shouldShowRationale=$shouldShowRationale)"
 }
+
+/** How the system prompt ended, as read by [PushPermissionRequestActivity]. */
+internal enum class PushPromptAnswer {
+    /** The user allowed notifications. */
+    ALLOWED,
+
+    /** The user denied, once or for good. */
+    DENIED,
+
+    /** The system denied without showing a prompt: the user had denied for good before. */
+    DENIED_WITHOUT_PROMPT,
+
+    /** The prompt closed without an answer (swiped away, Back, or interrupted); not a denial. */
+    NO_ANSWER
+}
+
+/**
+ * Reads the prompt's outcome. Android reports only granted or denied, so a denial is told apart by the
+ * rationale flag (true after one denial, false again after a second) and by whether a prompt showed.
+ */
+internal fun pushPromptAnswer(
+    hasResult: Boolean,
+    granted: Boolean,
+    promptShown: Boolean,
+    rationaleBefore: Boolean,
+    rationaleAfter: Boolean
+): PushPromptAnswer = when {
+    // An interrupted request reports no result at all
+    !hasResult -> PushPromptAnswer.NO_ANSWER
+    granted -> PushPromptAnswer.ALLOWED
+    !promptShown -> PushPromptAnswer.DENIED_WITHOUT_PROMPT
+    // The first denial turns the rationale flag on
+    rationaleAfter -> PushPromptAnswer.DENIED
+    // A second denial turns it off again: denied for good
+    rationaleBefore -> PushPromptAnswer.DENIED
+    // Shown, never denied before, and still no rationale: closed without an answer
+    else -> PushPromptAnswer.NO_ANSWER
+}

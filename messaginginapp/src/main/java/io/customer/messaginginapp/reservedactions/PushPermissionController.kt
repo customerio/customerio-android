@@ -82,23 +82,40 @@ internal class PushPermissionController(
             PushPermissionRequestOutcome.NOTHING_TO_DO ->
                 logger.debug("Notifications are already on, nothing to ask", RESERVED_ACTION_LOG_TAG)
 
-            PushPermissionRequestOutcome.NOT_DECLARED ->
-                logger.error("Cannot ask for notifications: the app's manifest does not declare $POST_NOTIFICATIONS", RESERVED_ACTION_LOG_TAG)
+            PushPermissionRequestOutcome.NOT_DECLARED -> {
+                logger.error("Cannot ask for notifications: the app's manifest does not declare $POST_NOTIFICATIONS. Opening notification settings instead", RESERVED_ACTION_LOG_TAG)
+                openNotificationSettings(activity)
+            }
 
             PushPermissionRequestOutcome.OPEN_SETTINGS -> {
                 logger.debug("The system will not show the prompt, opening notification settings instead", RESERVED_ACTION_LOG_TAG)
                 openNotificationSettings(activity)
             }
 
-            PushPermissionRequestOutcome.SHOW_SYSTEM_PROMPT -> if (activity == null) {
-                logger.error("No activity to show the notification prompt from", RESERVED_ACTION_LOG_TAG)
-            } else {
-                markAsked("the SDK showed the system prompt")
-                // The prompt is its own activity, so it stays up while the message animates out. Nobody
-                // reads the result: the permission is read again the next time it matters.
-                ActivityCompat.requestPermissions(activity, arrayOf(POST_NOTIFICATIONS), REQUEST_CODE)
-                logger.debug("Asked for notifications from ${activity.javaClass.simpleName}", RESERVED_ACTION_LOG_TAG)
+            PushPermissionRequestOutcome.SHOW_SYSTEM_PROMPT -> {
+                // The prompt is asked from an activity of its own, which reads the answer; see onPromptAnswered.
+                val intent = Intent(context, PushPermissionRequestActivity::class.java)
+                if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                (activity ?: context).startActivity(intent)
+                logger.debug("Asking for notifications", RESERVED_ACTION_LOG_TAG)
             }
+        }
+    }
+
+    /**
+     * The system prompt's answer. Only a real answer records that the user was asked, so a prompt that
+     * was swiped away can still show next time. A denial without a prompt means the user denied for good
+     * before (for example in the host app's own prompt), so the settings screen opens instead.
+     */
+    fun onPromptAnswered(activity: Activity?, answer: PushPromptAnswer) {
+        logger.debug("Notification prompt answered: $answer", RESERVED_ACTION_LOG_TAG)
+        when (answer) {
+            PushPromptAnswer.ALLOWED, PushPromptAnswer.DENIED -> markAsked("the user answered the system prompt")
+            PushPromptAnswer.DENIED_WITHOUT_PROMPT -> {
+                markAsked("the system denied without a prompt")
+                openNotificationSettings(activity)
+            }
+            PushPromptAnswer.NO_ANSWER -> Unit
         }
     }
 
@@ -119,11 +136,10 @@ internal class PushPermissionController(
         }
     }
 
-    private companion object {
+    companion object {
         // Manifest.permission.POST_NOTIFICATIONS needs compileSdk 33, which the SDK has, but the value
         // is spelled out so the constant reads the same on every release.
         const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
-        const val KEY_HAS_ASKED = "has_asked_push_permission"
-        const val REQUEST_CODE = 7101
+        private const val KEY_HAS_ASKED = "has_asked_push_permission"
     }
 }

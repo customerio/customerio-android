@@ -58,14 +58,35 @@ class PushPermissionControllerTest {
     private fun prefs() = application.getSharedPreferences("io.customer.sdk.inapp.pushPermission.${application.packageName}", Context.MODE_PRIVATE)
     private fun sdkHasAsked() = prefs().getBoolean("has_asked_push_permission", false)
 
-    @Test
-    fun shouldSkip_givenPermissionGrantedAfterFirstDecision_expectSameQueuedPrimerSkipped() {
+    private fun primerMessage(): Message {
         val out = ByteArrayOutputStream()
         DeflaterOutputStream(out).use { it.write("""<a href="customerio://request-push-permission">Allow</a>""".toByteArray()) }
-        val primer = Message(
+        return Message(
             queueId = "primer",
             properties = mapOf("gist" to mapOf("position" to "center", "encodedMessageHtml" to java.util.Base64.getEncoder().encodeToString(out.toByteArray())))
         )
+    }
+
+    @Test
+    fun shouldSkip_givenUnknownState_expectPrimerHeldAndDecidedAgainLater() {
+        var undecided = 0
+        val controller = PushPermissionController(
+            context = application,
+            logger = mockk(relaxed = true),
+            foregroundActivity = { null },
+            onUndecided = { undecided++ }
+        )
+        setNotificationsEnabled(false)
+        // Asked before, on Android 13+, and no activity to read the rationale flag from
+        prefs().edit().putBoolean("has_asked_push_permission", true).commit()
+
+        controller.shouldSkip(primerMessage()) shouldBeEqualTo true
+        undecided shouldBeEqualTo 1
+    }
+
+    @Test
+    fun shouldSkip_givenPermissionGrantedAfterFirstDecision_expectSameQueuedPrimerSkipped() {
+        val primer = primerMessage()
         setNotificationsEnabled(false)
         controller.shouldSkip(primer) shouldBeEqualTo false
 

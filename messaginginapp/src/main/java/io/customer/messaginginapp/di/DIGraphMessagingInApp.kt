@@ -69,6 +69,7 @@ internal val SDKComponent.pushPermissionController: PushPermissionController
             context = android().applicationContext,
             logger = logger,
             foregroundActivity = { resumedActivityTracker.resumedActivity },
+            onUndecided = { reprocessQueueOnNextResume() },
             onScreenOpened = { modalDisplayHold.holdUntilHostResumes() }
         )
     }
@@ -78,6 +79,11 @@ internal val SDKComponent.modalDisplayHold: ModalDisplayHold
     get() = singleton<ModalDisplayHold> {
         ModalDisplayHold(android().application, logger) { inAppMessagingManager.dispatch(InAppMessagingAction.ReprocessMessageQueue) }
     }
+
+/** Passes the queue again when the next activity resumes, for push permission messages held as undecided. */
+internal fun SDKComponent.reprocessQueueOnNextResume() {
+    resumedActivityTracker.runOnNextResume { inAppMessagingManager.dispatch(InAppMessagingAction.ReprocessMessageQueue) }
+}
 
 /** Registers on first use; [io.customer.messaginginapp.ModuleMessagingInApp] creates it at startup. */
 internal val SDKComponent.resumedActivityTracker: ResumedActivityTracker

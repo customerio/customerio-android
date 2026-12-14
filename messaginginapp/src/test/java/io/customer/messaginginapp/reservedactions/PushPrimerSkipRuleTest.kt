@@ -87,8 +87,8 @@ class PushPrimerSkipRuleTest {
     }
 
     @Test
-    fun shouldSkipPushPrimer_givenUnknownState_expectNothingSkipped() {
-        skips(PushPromptState.UNKNOWN) shouldBeEqualTo (false to false)
+    fun shouldSkipPushPrimer_givenUnknownState_expectBothHeld() {
+        skips(PushPromptState.UNKNOWN) shouldBeEqualTo (true to true)
     }
 
     private fun snapshot(

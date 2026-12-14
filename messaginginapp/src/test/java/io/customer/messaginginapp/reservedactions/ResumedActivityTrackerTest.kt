@@ -3,10 +3,16 @@ package io.customer.messaginginapp.reservedactions
 import android.app.Activity
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
+import io.customer.messaginginapp.di.reprocessQueueOnNextResume
+import io.customer.messaginginapp.state.InAppMessagingAction
+import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.testutils.core.JUnitTest
+import io.customer.sdk.core.di.SDKComponent
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.amshove.kluent.shouldBe
+import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.junit.jupiter.api.Test
 
@@ -83,5 +89,36 @@ class ResumedActivityTrackerTest : JUnitTest() {
         tracker.onActivityResumed(finishing)
 
         tracker.resumedActivity.shouldBeNull()
+    }
+
+    @Test
+    fun runOnNextResume_givenActivityAlreadyResumed_expectRunOnceOnTheNextResumeOnly() {
+        val host = activity()
+        tracker.onActivityResumed(host)
+        var runs = 0
+
+        tracker.runOnNextResume { runs++ }
+        runs shouldBeEqualTo 0
+
+        tracker.onActivityPaused(host)
+        tracker.onActivityResumed(host)
+        tracker.onActivityPaused(host)
+        tracker.onActivityResumed(host)
+
+        runs shouldBeEqualTo 1
+    }
+
+    @Test
+    fun reprocessQueueOnNextResume_givenNextResume_expectQueuePassedAgainOnce() {
+        val manager: InAppMessagingManager = mockk(relaxed = true)
+        SDKComponent.overrideDependency(tracker)
+        SDKComponent.overrideDependency(manager)
+
+        SDKComponent.reprocessQueueOnNextResume()
+        verify(exactly = 0) { manager.dispatch(any()) }
+
+        tracker.onActivityResumed(activity())
+
+        verify(exactly = 1) { manager.dispatch(InAppMessagingAction.ReprocessMessageQueue) }
     }
 }

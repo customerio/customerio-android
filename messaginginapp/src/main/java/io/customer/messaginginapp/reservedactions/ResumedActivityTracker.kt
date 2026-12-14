@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The app's resumed activity, the SDK's own modal activity included. The push primer skip rule needs one
@@ -37,8 +38,20 @@ internal class ResumedActivityTracker : Application.ActivityLifecycleCallbacks {
         resumed = WeakReference(activity)
     }
 
+    /** A one-shot block for the next resume, see [runOnNextResume]. */
+    private val nextResume = AtomicReference<(() -> Unit)?>(null)
+
+    /**
+     * Runs [block] once, on the main thread, when the next activity resumes. Only the latest block waits: one
+     * queue pass covers every message held back. It never runs at once, even when an activity is resumed now.
+     */
+    fun runOnNextResume(block: () -> Unit) {
+        nextResume.set(block)
+    }
+
     override fun onActivityResumed(activity: Activity) {
         resumed = WeakReference(activity)
+        nextResume.getAndSet(null)?.invoke()
     }
 
     override fun onActivityPaused(activity: Activity) {

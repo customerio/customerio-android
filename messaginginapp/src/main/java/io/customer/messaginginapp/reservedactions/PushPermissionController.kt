@@ -25,6 +25,8 @@ internal class PushPermissionController(
     private val logger: Logger,
     /** The resumed activity, the SDK's modal included, used to read the rationale flag when no message view is at hand. */
     private val foregroundActivity: () -> Activity? = { null },
+    /** Called when a message is held because the state can't be read without an activity, to decide it again later. */
+    private val onUndecided: () -> Unit = {},
     /** Called after the prompt or the settings screen is opened, which takes the user out of the app's own screens. */
     private val onScreenOpened: () -> Unit = {}
 ) {
@@ -99,6 +101,8 @@ internal class PushPermissionController(
         val kind = primerKindByQueueId.getOrPut(queueId) { PushPrimerKindResult(classify(message)) }.kind ?: return false
         var snapshot: PushPermissionSnapshot? = null
         val skip = shouldSkipPushPrimer(kind) { snapshot(foregroundActivity()).also { snapshot = it }.promptState() }
+        // Held only until an activity can tell "denied once" from "denied for good"
+        if (skip && snapshot?.promptState() == PushPromptState.UNKNOWN) onUndecided()
         if (lastSkipDecisionByQueueId.put(queueId, skip) != skip) {
             val decision = if (skip) "Skipping" else "Showing"
             logger.debug("$decision ${kind.name.lowercase()} message $queueId: state=${snapshot?.promptState()}, ${snapshot?.describe()}", RESERVED_ACTION_LOG_TAG)

@@ -111,20 +111,20 @@ internal fun PushPermissionSnapshot.promptState(): PushPromptState = when {
  * | GRANTED     | skip   | skip     |
  * | CAN_PROMPT  | show   | skip     |
  * | WONT_PROMPT | skip   | show     |
- * | UNKNOWN     | show   | show     |
+ * | UNKNOWN     | skip   | skip     |
  *
- * UNKNOWN skips nothing: the check runs again right before a modal shows, when an activity is resumed.
- * A skipped message stays queued and is decided again on the next queue pass, for example after the user
- * changes Settings. iOS applies the same table.
+ * UNKNOWN holds both until the state can be read: the queue is passed again on the next activity resume
+ * (see [PushPermissionController.shouldSkip]). A skipped message stays queued and is decided again on the
+ * next queue pass, for example after the user changes Settings. iOS applies the same table.
  */
 internal fun shouldSkipPushPrimer(kind: PushPrimerKind?, state: () -> PushPromptState): Boolean = when (kind) {
     null -> false
     PushPrimerKind.PRIMER -> when (state()) {
-        PushPromptState.GRANTED, PushPromptState.WONT_PROMPT -> true
-        PushPromptState.CAN_PROMPT, PushPromptState.UNKNOWN -> false
+        PushPromptState.GRANTED, PushPromptState.WONT_PROMPT, PushPromptState.UNKNOWN -> true
+        PushPromptState.CAN_PROMPT -> false
     }
     PushPrimerKind.WIN_BACK -> when (state()) {
-        PushPromptState.GRANTED, PushPromptState.CAN_PROMPT -> true
-        PushPromptState.WONT_PROMPT, PushPromptState.UNKNOWN -> false
+        PushPromptState.GRANTED, PushPromptState.CAN_PROMPT, PushPromptState.UNKNOWN -> true
+        PushPromptState.WONT_PROMPT -> false
     }
 }

@@ -184,10 +184,13 @@ object ScenarioFileLoader {
                 require(fields["why"] != null) { "$where ($ev) lacks [why]" }
                 if (ev == UPLOAD_GATE) {
                     // A typo here would grade as the SDK's verdict changing, on every run
-                    require(fields["why"] in ScenarioVocabulary.gateWhys) {
+                    require((fields["why"] as? String) in ScenarioVocabulary.gateWhys) {
                         "$where ($ev) has why '${fields["why"]}', expected one of ${ScenarioVocabulary.gateWhys.sorted()}"
                     }
-                    val notCounts = listOf("queued", "allowed").filter { key -> fields[key]?.let { (it.toIntOrNull() ?: -1) < 0 } == true }
+                    // A whole number as JSON gives it (a Long), or its digits as text; 1.0 never equals what the runner records
+                    val notCounts = listOf("queued", "allowed").filter { key ->
+                        fields[key]?.let { ((it as? Long) ?: (it as? String)?.toLongOrNull() ?: -1L) < 0L } == true
+                    }
                     require(notCounts.isEmpty()) { "$where ($ev) $notCounts must be file counts (whole numbers, 0 or more)" }
                 }
             } ?: run {

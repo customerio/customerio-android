@@ -72,7 +72,7 @@ sealed class Event {
             /** A temporary network, server or Play Services update problem, not a setup problem. */
             const val REASON_SERVICE_UNAVAILABLE = "service_unavailable"
 
-            /** The app's Firebase config is missing. */
+            /** The app's Firebase config is missing or Firebase failed to initialize. */
             const val REASON_FIREBASE_NOT_CONFIGURED = "firebase_not_configured"
 
             /** Firebase rejected the app's config, e.g. a bad API key. */

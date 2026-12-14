@@ -117,6 +117,23 @@ class FCMTokenProviderTest : JUnit5Test() {
     }
 
     @Test
+    fun getCurrentToken_givenPlayServicesUpdatedBeforeRetry_expectTokenFetchedAndNothingReported() {
+        val token = DeviceToken("fcm-token", DeviceTokenType.TOKEN)
+        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returnsMany listOf(
+            ConnectionResult.SERVICE_UPDATING,
+            ConnectionResult.SUCCESS
+        )
+        every { mockTokenSource.fetchToken() } returns successfulTask(token)
+        var result: DeviceToken? = null
+
+        tokenProvider.getCurrentToken { result = it }
+        runScheduledRetry()
+
+        result shouldBeEqualTo token
+        assertCalledNever { mockEventBus.publish(any()) }
+    }
+
+    @Test
     fun getCurrentToken_givenPlayServicesUpdatingOutlastsRetries_expectServiceUnavailableReportedOnce() {
         givenPlayServicesUnavailable(ConnectionResult.SERVICE_UPDATING, "SERVICE_UPDATING")
 

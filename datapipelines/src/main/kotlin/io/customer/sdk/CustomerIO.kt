@@ -301,6 +301,8 @@ class CustomerIO private constructor(
     // Same lock as registration, since it reads and re-sends the stored token.
     private fun reportPushTokenUnavailable(reason: String, detail: String) {
         synchronized(this) {
+            // A stored token keeps working through an outage, e.g. an offline launch that must refresh a stale FCM cache
+            if (reason == PUSH_SETUP_REASON_SERVICE_UNAVAILABLE && registeredDeviceToken != null) return
             // Saved across launches, so each distinct failure is sent once
             if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
                 globalPreferenceStore.getPushSetupReason() == reason &&
@@ -694,6 +696,7 @@ class CustomerIO private constructor(
         private const val PLATFORM_ANDROID = "android"
         private const val PUSH_SETUP_OK = "ok"
         private const val PUSH_SETUP_NO_TOKEN = "no_token"
+        private const val PUSH_SETUP_REASON_SERVICE_UNAVAILABLE = "service_unavailable"
 
         /**
          * Singleton instance of CustomerIO SDK that is created and set using the provided implementation.

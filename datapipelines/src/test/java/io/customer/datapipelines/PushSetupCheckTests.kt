@@ -188,14 +188,49 @@ class PushSetupCheckTests : IntegrationTest() {
         storedToken = givenToken
         sdkInstance.identify(String.random)
 
-        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
 
         setupFailedEvents.shouldBeEmpty()
         val update = deviceUpdateEvents.last()
         update.context.deviceToken shouldBeEqualTo givenToken
         update.properties shouldContain ("cio_push_setup_status" to "no_token").encodeToJsonValue()
-        update.properties shouldContain ("cio_push_setup_reason" to "service_unavailable").encodeToJsonValue()
-        update.properties shouldContain ("cio_push_setup_detail" to "service_not_available").encodeToJsonValue()
+        update.properties shouldContain ("cio_push_setup_reason" to "firebase_not_configured").encodeToJsonValue()
+        update.properties shouldContain ("cio_push_setup_detail" to "firebase_not_initialized").encodeToJsonValue()
+    }
+
+    @Test
+    fun tokenUnavailable_givenStoredTokenAndPlayServicesMissing_expectDeviceUpdateWithFailure() {
+        setupWithConfig()
+        storedToken = String.random
+        sdkInstance.identify(String.random)
+
+        publishTokenUnavailable(reason = "play_services_unavailable", detail = "service_missing")
+
+        deviceUpdateEvents.last().properties shouldContain ("cio_push_setup_reason" to "play_services_unavailable").encodeToJsonValue()
+    }
+
+    @Test
+    fun tokenUnavailable_givenStoredTokenAndServiceUnavailable_expectNothingSentAndStatusKept() {
+        setupWithConfig()
+        storedToken = String.random
+        sdkInstance.identify(String.random)
+        storedStatus = "ok"
+        val eventsBefore = outputReaderPlugin.trackEvents.size
+
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+
+        outputReaderPlugin.trackEvents shouldHaveSize eventsBefore
+        storedStatus shouldBeEqualTo "ok"
+    }
+
+    @Test
+    fun tokenUnavailable_givenNoStoredTokenAndServiceUnavailable_expectSetupFailedEvent() {
+        setupWithConfig()
+
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+
+        setupFailedEvents shouldHaveSize 1
+        setupFailedEvents.last().properties shouldContain ("cio_push_setup_reason" to "service_unavailable").encodeToJsonValue()
     }
 
     @Test
@@ -203,14 +238,14 @@ class PushSetupCheckTests : IntegrationTest() {
         setupWithConfig()
         storedToken = String.random
 
-        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+        publishTokenUnavailable(reason = "firebase_bad_config", detail = "fis_bad_config")
 
         outputReaderPlugin.trackEvents.shouldBeEmpty()
 
         sdkInstance.identify(String.random)
 
         deviceUpdateEvents shouldHaveSize 1
-        deviceUpdateEvents.last().properties shouldContain ("cio_push_setup_reason" to "service_unavailable").encodeToJsonValue()
+        deviceUpdateEvents.last().properties shouldContain ("cio_push_setup_reason" to "firebase_bad_config").encodeToJsonValue()
     }
 
     @Test
@@ -283,7 +318,7 @@ class PushSetupCheckTests : IntegrationTest() {
         setupWithConfig()
         storedToken = String.random
         sdkInstance.identify(String.random)
-        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+        publishTokenUnavailable(reason = "firebase_bad_config", detail = "fis_bad_config")
 
         sdkInstance.clearIdentify()
         sdkInstance.identify(String.random)

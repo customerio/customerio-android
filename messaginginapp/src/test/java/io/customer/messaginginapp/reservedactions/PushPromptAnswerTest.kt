@@ -35,6 +35,13 @@ class PushPromptAnswerTest {
     }
 
     @Test
+    fun pushPromptAnswer_givenRealDenialAnsweredQuickly_expectDenied() {
+        // A quick tap on Don't allow still moves the rationale flag, so it is never read as a denial without a prompt
+        answer(promptShown = false, rationaleAfter = true) shouldBeEqualTo PushPromptAnswer.DENIED
+        answer(promptShown = false, rationaleBefore = true) shouldBeEqualTo PushPromptAnswer.DENIED
+    }
+
+    @Test
     fun pushPromptAnswer_givenPromptClosedWithoutAnswer_expectNoAnswer() {
         // Swiped away or Back: no rationale before or after, so it is not a denial
         answer() shouldBeEqualTo PushPromptAnswer.NO_ANSWER

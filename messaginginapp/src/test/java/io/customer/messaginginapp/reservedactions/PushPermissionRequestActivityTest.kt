@@ -1,6 +1,7 @@
 package io.customer.messaginginapp.reservedactions
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import io.customer.sdk.core.di.SDKComponent
 import io.mockk.mockk
@@ -48,6 +49,19 @@ class PushPermissionRequestActivityTest {
     }
 
     @Test
+    fun onRequestPermissionsResult_givenFocusLostBrieflyThenDenied_expectDeniedWithoutPrompt() {
+        val activity = launch()
+        activity.onWindowFocusChanged(true)
+        // The system's permission activity takes the focus even when it refuses to show a prompt
+        activity.onWindowFocusChanged(false)
+        SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 250)
+
+        activity.onRequestPermissionsResult(7101, permission, intArrayOf(PackageManager.PERMISSION_DENIED))
+
+        verify { controller.onPromptAnswered(activity, PushPromptAnswer.DENIED_WITHOUT_PROMPT) }
+    }
+
+    @Test
     fun onRequestPermissionsResult_givenDenialWithoutFocusLoss_expectDeniedWithoutPrompt() {
         val activity = launch()
         activity.onWindowFocusChanged(true)
@@ -62,8 +76,9 @@ class PushPermissionRequestActivityTest {
     fun onRequestPermissionsResult_givenPromptShownAndClosedWithoutAnswer_expectNoAnswer() {
         val activity = launch()
         activity.onWindowFocusChanged(true)
-        // The system prompt takes the focus
+        // The system prompt takes the focus, and the person closes it a while later
         activity.onWindowFocusChanged(false)
+        SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 2_000)
 
         activity.onRequestPermissionsResult(7101, permission, intArrayOf(PackageManager.PERMISSION_DENIED))
 

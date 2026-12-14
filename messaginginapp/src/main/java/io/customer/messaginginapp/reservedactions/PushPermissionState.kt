@@ -121,11 +121,11 @@ internal fun pushPromptAnswer(
     // An interrupted request reports no result at all
     !hasResult -> PushPromptAnswer.NO_ANSWER
     granted -> PushPromptAnswer.ALLOWED
-    !promptShown -> PushPromptAnswer.DENIED_WITHOUT_PROMPT
     // The first denial turns the rationale flag on
     rationaleAfter -> PushPromptAnswer.DENIED
-    // A second denial turns it off again: denied for good
+    // A second denial turns it off again: denied for good. With the flag on, the system always shows a prompt.
     rationaleBefore -> PushPromptAnswer.DENIED
-    // Shown, never denied before, and still no rationale: closed without an answer
+    // No rationale before or after: either the system answered at once, or a prompt was closed without an answer
+    !promptShown -> PushPromptAnswer.DENIED_WITHOUT_PROMPT
     else -> PushPromptAnswer.NO_ANSWER
 }

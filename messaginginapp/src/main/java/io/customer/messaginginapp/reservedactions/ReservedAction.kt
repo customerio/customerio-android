@@ -1,6 +1,5 @@
 package io.customer.messaginginapp.reservedactions
 
-import java.net.URI
 import java.net.URLDecoder
 
 /** The one logcat tag every reserved action decision is logged with. */
@@ -14,6 +13,11 @@ internal object ReservedActionUrls {
     const val SCHEME = "customerio"
     const val REQUEST_PUSH_PERMISSION = "customerio://request-push-permission"
     const val OPEN_NOTIFICATION_SETTINGS = "customerio://open-notification-settings"
+
+    /** Query keys of the reserved URLs that take parameters. The parser also uses them to split a wrapped query. */
+    const val PARAM_NAME = "name"
+    const val PARAM_PROPERTIES = "properties"
+    const val PARAM_VALUE = "value"
 }
 
 /** An action the SDK runs itself when a message's button links to one of [ReservedActionUrls]. */
@@ -34,11 +38,15 @@ internal sealed class ReservedAction {
  * URL (deep link or custom action) or wrapped as `gist://loadPage?url=<url>` (open URL), so both are
  * recognized. Anything else, including a `customerio://` URL this SDK does not know, returns null and
  * keeps today's tap behavior.
+ *
+ * The URL is split by hand: java.net.URI rejects values it would have to keep, such as JSON that arrives
+ * already decoded, and a rejected URL would lose the action.
  */
 internal object ReservedActionParser {
     private const val LOAD_PAGE_PREFIX = "gist://loadPage"
     private const val ENCODED_SCHEME_PREFIX = "${ReservedActionUrls.SCHEME}%3A"
     private const val ENCODED_AMPERSAND = "%26"
+    private val queryKeys = listOf(ReservedActionUrls.PARAM_NAME, ReservedActionUrls.PARAM_PROPERTIES, ReservedActionUrls.PARAM_VALUE)
 
     private val actionsByHost: Map<String, ReservedAction> = mapOf(
         hostOf(ReservedActionUrls.REQUEST_PUSH_PERMISSION) to ReservedAction.RequestPushPermission,
@@ -46,33 +54,86 @@ internal object ReservedActionParser {
     )
 
     fun parse(action: String): ReservedAction? {
-        val uri = reservedUri(action) ?: return null
-        val host = (uri.host ?: uri.authority)?.lowercase() ?: return null
-        return actionsByHost[host]
+        val url = reservedUrl(action) ?: return null
+        return actionsByHost[url.host]
     }
 
-    /** The `customerio://` URI inside [action], or null when [action] is not one. */
-    private fun reservedUri(action: String): URI? {
-        val target = unwrapLoadPage(action.trim()) ?: return null
-        val uri = runCatching { URI(target) }.getOrNull() ?: return null
-        return uri.takeIf { ReservedActionUrls.SCHEME.equals(it.scheme, ignoreCase = true) }
+    /** The parts of a `customerio://` URL the parser reads: [host] in lowercase, [query] values decoded once. */
+    internal class ReservedUrl(val host: String, val query: Map<String, String>)
+
+    /** The `customerio://` URL in [action], raw or wrapped in `gist://loadPage?url=...`; null when there is none. */
+    internal fun reservedUrl(action: String): ReservedUrl? {
+        val trimmed = action.trim()
+        if (!trimmed.startsWith(LOAD_PAGE_PREFIX)) return split(trimmed, wrapped = false)
+        val inner = trimmed.substringAfter("url=", missingDelimiterValue = "").trim()
+        if (inner.isEmpty()) return null
+        // Fully encoded once: one decode gives the raw URL, whose values are still encoded once.
+        if (inner.startsWith(ENCODED_SCHEME_PREFIX, ignoreCase = true)) return split(decode(inner).trim(), wrapped = false)
+        return split(inner, wrapped = true)
     }
 
     /**
-     * The URL inside `gist://loadPage?url=...`, or [action] itself when it is not a loadPage action.
-     *
-     * The `url=` value is decoded once only when it is plainly escaped: fully encoded (starts with
-     * `customerio%3A`), or with the inner query's `&` escaped as `%26` and no raw `&` (the renderer's own
-     * format). Any other value is kept as it is, so a literal `%xx` in a value is never decoded twice.
-     * iOS applies the same rule.
+     * Splits [target] into host and query before anything is decoded, so an encoded `&`, `#`, `%` or `=`
+     * inside a value stays part of that value. A raw `#` starts the fragment and is dropped; an encoded
+     * `%23` is never treated as one.
      */
-    internal fun unwrapLoadPage(action: String): String? {
-        if (!action.startsWith(LOAD_PAGE_PREFIX)) return action
-        val raw = action.substringAfter("url=", missingDelimiterValue = "").trim()
-        if (raw.isEmpty()) return null
-        val fullyEncoded = raw.startsWith(ENCODED_SCHEME_PREFIX, ignoreCase = true)
-        val onlyAmpersandEscaped = !raw.contains('&') && raw.contains(ENCODED_AMPERSAND, ignoreCase = true)
-        return if (fullyEncoded || onlyAmpersandEscaped) decode(raw).trim() else raw
+    private fun split(target: String, wrapped: Boolean): ReservedUrl? {
+        val separator = target.indexOf("://")
+        if (separator <= 0 || !target.substring(0, separator).equals(ReservedActionUrls.SCHEME, ignoreCase = true)) return null
+        val rest = target.substring(separator + 3).substringBefore('#')
+        val host = rest.takeWhile { it != '/' && it != '?' }.lowercase()
+        if (host.isEmpty()) return null
+        val rawQuery = if (rest.contains('?')) rest.substringAfter('?') else ""
+        return ReservedUrl(host = host, query = queryOf(rawQuery, wrapped))
+    }
+
+    /** The query's values, each decoded exactly once; the first value wins for a repeated key. */
+    private fun queryOf(rawQuery: String, wrapped: Boolean): Map<String, String> {
+        val query = linkedMapOf<String, String>()
+        pairsOf(rawQuery, wrapped).forEach { pair ->
+            if (pair.isEmpty()) return@forEach
+            val key = decode(pair.substringBefore('='))
+            val value = decode(pair.substringAfter('=', missingDelimiterValue = ""))
+            query.putIfAbsent(key, value)
+        }
+        return query
+    }
+
+    /**
+     * A raw `&` always separates two parameters. In the wrapped form the renderer escapes the inner
+     * URL's `&` as `%26`, so a `%26` followed by a known key (`name=`, `properties=`, `value=`) separates
+     * too. Any other `%26` is an `&` inside a value. iOS splits the same way.
+     */
+    private fun pairsOf(rawQuery: String, wrapped: Boolean): List<String> {
+        if (!wrapped) return rawQuery.split('&')
+        val pairs = mutableListOf<String>()
+        var start = 0
+        var index = 0
+        while (index < rawQuery.length) {
+            when {
+                rawQuery[index] == '&' -> {
+                    pairs += rawQuery.substring(start, index)
+                    index += 1
+                    start = index
+                }
+
+                isEscapedSeparator(rawQuery, index) -> {
+                    pairs += rawQuery.substring(start, index)
+                    index += ENCODED_AMPERSAND.length
+                    start = index
+                }
+
+                else -> index += 1
+            }
+        }
+        pairs += rawQuery.substring(start)
+        return pairs
+    }
+
+    private fun isEscapedSeparator(rawQuery: String, index: Int): Boolean {
+        if (!rawQuery.startsWith(ENCODED_AMPERSAND, index, ignoreCase = true)) return false
+        val next = index + ENCODED_AMPERSAND.length
+        return queryKeys.any { rawQuery.startsWith("$it=", next, ignoreCase = true) }
     }
 
     /** Percent-decodes [value] once, keeping `+` as a plus sign: the editor percent-encodes spaces. */

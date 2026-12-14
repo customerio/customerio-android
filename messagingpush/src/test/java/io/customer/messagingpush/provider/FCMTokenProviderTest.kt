@@ -83,13 +83,46 @@ class FCMTokenProviderTest : JUnit5Test() {
         assertCalledOnce { mockEventBus.publish(Event.PushTokenUnavailableEvent(reason = reason, detail = detail)) }
     }
 
+    private fun givenPlayServicesUnavailable(code: Int, errorString: String) {
+        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returns code
+        every { mockGoogleApiAvailability.getErrorString(code) } returns errorString
+    }
+
     @Test
-    fun getCurrentToken_givenPlayServicesUnavailable_expectPlayServicesUnavailableReported() {
-        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returns ConnectionResult.SERVICE_MISSING
+    fun getCurrentToken_givenPlayServicesMissing_expectUnavailableReportedWithCode() {
+        givenPlayServicesUnavailable(ConnectionResult.SERVICE_MISSING, "SERVICE_MISSING")
 
         tokenProvider.getCurrentToken { }
 
-        assertReported(reason = "play_services_unavailable", detail = "play_services_unavailable")
+        assertReported(reason = "play_services_unavailable", detail = "service_missing")
+    }
+
+    @Test
+    fun getCurrentToken_givenPlayServicesNeedsUpdate_expectUnavailableReportedWithCode() {
+        givenPlayServicesUnavailable(ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED, "SERVICE_VERSION_UPDATE_REQUIRED")
+
+        tokenProvider.getCurrentToken { }
+
+        assertReported(reason = "play_services_unavailable", detail = "service_version_update_required")
+    }
+
+    @Test
+    fun getCurrentToken_givenPlayServicesCodeNotACodeName_expectUnavailableReportedWithEmptyDetail() {
+        givenPlayServicesUnavailable(99, "UNKNOWN_ERROR_CODE(99)")
+
+        tokenProvider.getCurrentToken { }
+
+        assertReported(reason = "play_services_unavailable", detail = "")
+    }
+
+    @Test
+    fun getCurrentToken_givenPlayServicesCheckThrows_expectGenericReasonReportedAndNoFetch() {
+        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } throws SecurityException()
+
+        tokenProvider.getCurrentToken { }
+
+        assertReported(reason = "token_fetch_failed", detail = "")
+        assertCalledNever { mockTokenSource.fetchToken() }
     }
 
     @Test
@@ -172,6 +205,28 @@ class FCMTokenProviderTest : JUnit5Test() {
         verify(exactly = 1) { mockTokenSource.fetchToken() }
         assertCalledNever { mockEventBus.publish(any()) }
         completions shouldBeEqualTo 1
+    }
+
+    @Test
+    fun getCurrentToken_givenRepeatedInitAndSecondFetchRegisters_expectFirstFetchRetryDroppedAndNothingReported() {
+        every { mockGoogleApiAvailability.isGooglePlayServicesAvailable(contextMock) } returns ConnectionResult.SUCCESS
+        val token = DeviceToken("fcm-token", DeviceTokenType.TOKEN)
+        every { mockTokenSource.fetchToken() } returnsMany listOf(
+            failingTask(IOException("SERVICE_NOT_AVAILABLE")),
+            successfulTask(token)
+        )
+        var secondResult: DeviceToken? = null
+
+        tokenProvider.getCurrentToken { }
+        tokenProvider.getCurrentToken { secondResult = it }
+        // The module registers the second fetch's token
+        publishTokenRegistered()
+        runScheduledRetry()
+
+        secondResult shouldBeEqualTo token
+        scheduledRetries shouldHaveSize 1
+        verify(exactly = 2) { mockTokenSource.fetchToken() }
+        assertCalledNever { mockEventBus.publish(any()) }
     }
 
     @Test

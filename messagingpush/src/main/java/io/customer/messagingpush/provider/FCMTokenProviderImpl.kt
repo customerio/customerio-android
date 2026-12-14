@@ -45,20 +45,26 @@ internal class FCMTokenProviderImpl(
         eventBus.subscribe<Event.RegisterDeviceTokenEvent> { tokenRegistrations.incrementAndGet() }
     }
 
-    private fun isValidForThisDevice(): Boolean {
+    /** Null when Play Services is available, otherwise the failure to report. */
+    private fun playServicesFailure(): Event.PushTokenUnavailableEvent? {
         return try {
-            val result = googleApiAvailabilityProvider().isGooglePlayServicesAvailable(context)
+            val googleApiAvailability = googleApiAvailabilityProvider()
+            val result = googleApiAvailability.isGooglePlayServicesAvailable(context)
 
             if (result == ConnectionResult.SUCCESS) {
                 pushLogger.logGooglePlayServicesAvailable()
-                true
+                null
             } else {
                 pushLogger.logGooglePlayServicesUnavailable(result)
-                false
+                // The ConnectionResult code, e.g. service_missing or service_version_update_required
+                val detail = runCatching { googleApiAvailability.getErrorString(result) }.getOrNull()
+                    ?.takeIf { FCM_ERROR_CODE.matches(it) }?.lowercase().orEmpty()
+                Event.PushTokenUnavailableEvent(reason = REASON_PLAY_SERVICES_UNAVAILABLE, detail = detail)
             }
         } catch (exception: Throwable) {
             pushLogger.logGooglePlayServicesAvailabilityCheckFailed(exception)
-            false
+            // Availability is unknown, not missing
+            Event.PushTokenUnavailableEvent(reason = REASON_TOKEN_FETCH_FAILED, detail = "")
         }
     }
 
@@ -68,8 +74,9 @@ internal class FCMTokenProviderImpl(
     private fun fetchToken(attempt: Int, registrationsAtStart: Int, onComplete: (DeviceToken?) -> Unit) {
         pushLogger.obtainingTokenStarted()
         try {
-            if (!isValidForThisDevice()) {
-                reportTokenUnavailable(DETAIL_PLAY_SERVICES_UNAVAILABLE)
+            val playServicesFailure = playServicesFailure()
+            if (playServicesFailure != null) {
+                eventBus.publish(playServicesFailure)
                 onComplete(null)
                 return
             }
@@ -117,7 +124,8 @@ internal class FCMTokenProviderImpl(
     }
 
     internal companion object {
-        const val DETAIL_PLAY_SERVICES_UNAVAILABLE = "play_services_unavailable"
+        private const val REASON_PLAY_SERVICES_UNAVAILABLE = "play_services_unavailable"
+        private const val REASON_TOKEN_FETCH_FAILED = "token_fetch_failed"
         const val DETAIL_FIREBASE_NOT_INITIALIZED = "firebase_not_initialized"
         private const val DETAIL_INTERNAL_SERVER_ERROR = "internal_server_error"
 
@@ -157,9 +165,8 @@ internal class FCMTokenProviderImpl(
             DETAIL_FIREBASE_NOT_INITIALIZED -> "firebase_not_configured"
             "fis_bad_config" -> "firebase_bad_config"
             "authentication_failed" -> "fcm_auth_failed"
-            DETAIL_PLAY_SERVICES_UNAVAILABLE -> "play_services_unavailable"
             in TRANSIENT_DETAILS -> "service_unavailable"
-            else -> "token_fetch_failed"
+            else -> REASON_TOKEN_FETCH_FAILED
         }
     }
 }

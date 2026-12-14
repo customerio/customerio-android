@@ -7,8 +7,11 @@ import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.sdk.communication.Event
 import io.customer.sdk.communication.EventBus
 import io.customer.sdk.core.util.Logger
+import io.mockk.every
 import io.mockk.mockk
 import org.amshove.kluent.shouldBe
+import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldContain
 import org.junit.jupiter.api.Test
 
 /** What each reserved action does, and the strict defaults that block tap actions. */
@@ -17,8 +20,8 @@ class ReservedActionRouterTest {
     private val eventBus: EventBus = mockk(relaxed = true)
     private val activity: Activity = mockk(relaxed = true)
     private val message = Message(messageId = "message-id", queueId = "queue-id")
-    private var identified = true
-    private val router = ReservedActionRouter(pushPermission, eventBus, mockk<Logger>(relaxed = true)) { identified }
+    private var identifiedUserId: String? = "user-1"
+    private val router = ReservedActionRouter(pushPermission, eventBus, mockk<Logger>(relaxed = true)) { identifiedUserId }
 
     private fun run(action: String) = router.run(requireNotNull(ReservedActionParser.parse(action)), message, activity)
 
@@ -35,14 +38,14 @@ class ReservedActionRouterTest {
     fun run_givenTrackEventWithProperties_expectEventPublished() {
         run("customerio://track-event?name=wishlist_added&properties=%7B%22category%22%3A%22sneakers%22%7D")
 
-        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(name = "wishlist_added", properties = mapOf("category" to "sneakers"))) }
+        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(userId = "user-1", name = "wishlist_added", properties = mapOf("category" to "sneakers"))) }
     }
 
     @Test
     fun run_givenTrackEventWithoutProperties_expectEventPublishedWithNone() {
         run("customerio://track-event?name=opened_offer")
 
-        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(name = "opened_offer", properties = emptyMap())) }
+        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(userId = "user-1", name = "opened_offer", properties = emptyMap())) }
     }
 
     @Test
@@ -69,10 +72,10 @@ class ReservedActionRouterTest {
         run("customerio://set-profile-attribute?name=tier&value=gold")
         run("customerio://set-profile-attribute?name=nickname&value=%22Momo%22")
 
-        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent(mapOf("interest_sneakers" to true))) }
-        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent(mapOf("shoe_size" to 42L))) }
-        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent(mapOf("tier" to "gold"))) }
-        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent(mapOf("nickname" to "Momo"))) }
+        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent("user-1", mapOf("interest_sneakers" to true))) }
+        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent("user-1", mapOf("shoe_size" to 42L))) }
+        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent("user-1", mapOf("tier" to "gold"))) }
+        assertCalledOnce { eventBus.publish(Event.InAppProfileAttributesEvent("user-1", mapOf("nickname" to "Momo"))) }
     }
 
     @Test
@@ -94,7 +97,7 @@ class ReservedActionRouterTest {
 
     @Test
     fun run_givenAnonymousProfile_expectTapActionsIgnored() {
-        identified = false
+        identifiedUserId = null
 
         run("customerio://track-event?name=wishlist_added")
         run("customerio://set-profile-attribute?name=interest_sneakers&value=true")
@@ -103,8 +106,43 @@ class ReservedActionRouterTest {
     }
 
     @Test
+    fun run_givenProfileSwitchedBetweenTaps_expectEachEventCarriesTheTappingProfile() {
+        run("customerio://track-event?name=opened_offer")
+        identifiedUserId = "user-2"
+        run("customerio://track-event?name=opened_offer")
+
+        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(userId = "user-1", name = "opened_offer", properties = emptyMap())) }
+        assertCalledOnce { eventBus.publish(Event.InAppTrackEvent(userId = "user-2", name = "opened_offer", properties = emptyMap())) }
+    }
+
+    @Test
+    fun toString_givenTapActions_expectNoValues() {
+        val track = ReservedActionParser.parse("customerio://track-event?name=wishlist_added&properties=%7B%22email%22%3A%22a%40example.com%22%7D")
+        val attribute = ReservedActionParser.parse("customerio://set-profile-attribute?name=nickname&value=%22secret-value%22")
+
+        track.toString() shouldBeEqualTo "TrackEvent(name=wishlist_added)"
+        attribute.toString() shouldBeEqualTo "SetProfileAttribute(name=nickname)"
+    }
+
+    @Test
+    fun run_givenIgnoredAction_expectLogWithoutValues() {
+        val logger: Logger = mockk(relaxed = true)
+        val messages = mutableListOf<String>()
+        every { logger.info(capture(messages), any()) } returns Unit
+        val loggingRouter = ReservedActionRouter(pushPermission, eventBus, logger) { null }
+
+        loggingRouter.run(requireNotNull(ReservedActionParser.parse("customerio://set-profile-attribute?name=nickname&value=%22secret-value%22")), message, activity)
+        loggingRouter.run(requireNotNull(ReservedActionParser.parse("customerio://track-event?name=wishlist_added&properties=%7B%22k%22%3A%22secret-value%22%7D")), message, activity)
+
+        messages.size shouldBeEqualTo 2
+        messages.none { it.contains("secret-value") } shouldBe true
+        messages[0] shouldContain "nickname"
+        messages[1] shouldContain "wishlist_added"
+    }
+
+    @Test
     fun run_givenAnonymousProfile_expectPushActionsStillRun() {
-        identified = false
+        identifiedUserId = null
 
         run(ReservedActionUrls.REQUEST_PUSH_PERMISSION)
 

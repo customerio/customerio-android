@@ -1,5 +1,8 @@
 package io.customer.datapipelines
 
+import com.segment.analytics.kotlin.core.Analytics
+import com.segment.analytics.kotlin.core.BaseEvent
+import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.JUnitTest
 import io.customer.datapipelines.testutils.core.testConfiguration
@@ -41,24 +44,109 @@ class InAppTapActionSubscriptionTest : JUnitTest() {
         analytics.add(outputReaderPlugin)
     }
 
-    @Test
-    fun inAppTrackEvent_expectTrackedWithProperties() = runTest {
-        trackHandler.captured.invoke(Event.InAppTrackEvent(name = "wishlist_added", properties = mapOf("category" to "sneakers", "count" to 2L)))
+    private fun trackTap(userId: String) = Event.InAppTrackEvent(userId = userId, name = "wishlist_added", properties = mapOf("category" to "sneakers", "count" to 2L))
+    private fun attributesTap(userId: String) = Event.InAppProfileAttributesEvent(userId = userId, attributes = mapOf("interest_sneakers" to true))
+    private val tappedTracks get() = outputReaderPlugin.trackEvents.filter { it.event == "wishlist_added" }
+    private val tappedTraits get() = outputReaderPlugin.identifyEvents.filter { it.traits.containsKey("interest_sneakers") }
 
-        outputReaderPlugin.trackEvents.size shouldBeEqualTo 1
-        val tracked = outputReaderPlugin.trackEvents.last()
-        tracked.event shouldBeEqualTo "wishlist_added"
+    @Test
+    fun inAppTrackEvent_givenTappingProfileStillIdentified_expectTrackedForThatProfile() = runTest {
+        sdkInstance.identify("user-1")
+
+        trackHandler.captured.invoke(trackTap("user-1"))
+
+        tappedTracks.size shouldBeEqualTo 1
+        val tracked = tappedTracks.last()
+        tracked.userId shouldBeEqualTo "user-1"
         tracked.properties shouldContain ("category" to "sneakers").encodeToJsonValue()
         tracked.properties shouldContain ("count" to 2L).encodeToJsonValue()
     }
 
     @Test
-    fun inAppProfileAttributesEvent_givenIdentifiedProfile_expectTraitsSent() = runTest {
+    fun inAppTrackEvent_givenIdentityChangedWhileProcessing_expectPinnedToTappingProfile() = runTest {
+        sdkInstance.identify("user-1")
+        // Stands in for Segment applying a newer identity while the event is being processed
+        analytics.add(
+            object : Plugin {
+                override val type: Plugin.Type = Plugin.Type.Enrichment
+                override lateinit var analytics: Analytics
+                override fun execute(event: BaseEvent): BaseEvent = event.apply { userId = "user-2" }
+            }
+        )
+
+        trackHandler.captured.invoke(trackTap("user-1"))
+
+        tappedTracks.single().userId shouldBeEqualTo "user-1"
+    }
+
+    @Test
+    fun inAppTrackEvent_givenProfileSwitchedBeforeDelivery_expectDropped() = runTest {
+        sdkInstance.identify("user-1")
+        val tap = trackTap("user-1")
+        sdkInstance.identify("user-2")
+
+        trackHandler.captured.invoke(tap)
+
+        tappedTracks.size shouldBeEqualTo 0
+    }
+
+    @Test
+    fun inAppTrackEvent_givenLoggedOutBeforeDelivery_expectDropped() = runTest {
+        sdkInstance.identify("user-1")
+        val tap = trackTap("user-1")
+        sdkInstance.clearIdentify()
+
+        trackHandler.captured.invoke(tap)
+
+        tappedTracks.size shouldBeEqualTo 0
+    }
+
+    @Test
+    fun inAppProfileAttributesEvent_givenTappingProfileStillIdentified_expectTraitsSentForThatProfile() = runTest {
         sdkInstance.identify("user-1")
 
-        attributesHandler.captured.invoke(Event.InAppProfileAttributesEvent(attributes = mapOf("interest_sneakers" to true)))
+        attributesHandler.captured.invoke(attributesTap("user-1"))
 
-        val identify = outputReaderPlugin.identifyEvents.last()
-        identify.traits shouldContain ("interest_sneakers" to true).encodeToJsonValue()
+        tappedTraits.size shouldBeEqualTo 1
+        tappedTraits.last().userId shouldBeEqualTo "user-1"
+        tappedTraits.last().traits shouldContain ("interest_sneakers" to true).encodeToJsonValue()
+    }
+
+    @Test
+    fun inAppProfileAttributesEvent_givenProfileSwitchedBeforeDelivery_expectDroppedAndProfileKept() = runTest {
+        sdkInstance.identify("user-1")
+        val tap = attributesTap("user-1")
+        sdkInstance.identify("user-2")
+
+        attributesHandler.captured.invoke(tap)
+
+        tappedTraits.size shouldBeEqualTo 0
+        sdkInstance.userId shouldBeEqualTo "user-2"
+    }
+
+    @Test
+    fun inAppProfileAttributesEvent_givenLoggedOutBeforeDelivery_expectDroppedAndStillLoggedOut() = runTest {
+        sdkInstance.identify("user-1")
+        val tap = attributesTap("user-1")
+        sdkInstance.clearIdentify()
+
+        attributesHandler.captured.invoke(tap)
+
+        tappedTraits.size shouldBeEqualTo 0
+        sdkInstance.isUserIdentified shouldBeEqualTo false
+    }
+
+    @Test
+    fun identifiedUserId_givenIdentifyAndLogout_expectFollowsIdentitySynchronously() {
+        sdkInstance.identifiedUserId shouldBeEqualTo null
+
+        sdkInstance.identify("user-1")
+        sdkInstance.identifiedUserId shouldBeEqualTo "user-1"
+
+        sdkInstance.identify("user-2")
+        sdkInstance.identifiedUserId shouldBeEqualTo "user-2"
+
+        sdkInstance.clearIdentify()
+        sdkInstance.identifiedUserId shouldBeEqualTo null
     }
 }

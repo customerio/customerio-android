@@ -40,6 +40,7 @@ import io.customer.messaginginapp.store.InAppPreferenceStore
 import io.customer.messaginginapp.store.InAppPreferenceStoreImpl
 import io.customer.sdk.CustomerIOInstance
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.pipeline.DataPipeline
 import io.customer.sdk.core.util.HandlerMainThreadPoster
 import java.util.concurrent.ConcurrentHashMap
 
@@ -76,7 +77,8 @@ internal val SDKComponent.modalDisplayHold: ModalDisplayHold
 /** Runs the reserved `customerio://` actions a message's buttons can use. */
 internal val SDKComponent.reservedActionRouter: ReservedActionRouter
     get() = singleton<ReservedActionRouter> {
-        ReservedActionRouter(pushPermissionController, eventBus, logger) { inAppMessagingManager.getCurrentState().isUserIdentified }
+        // DataPipeline's identity is updated synchronously by identify()/clearIdentify(), unlike the in-app state
+        ReservedActionRouter(pushPermissionController, eventBus, logger) { getOrNull<DataPipeline>()?.identifiedUserId }
     }
 
 internal val SDKComponent.inAppMessagingManager: InAppMessagingManager

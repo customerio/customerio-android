@@ -44,14 +44,20 @@ internal sealed class ReservedAction {
      *
      * @param propertiesJson the `properties` parameter, a JSON object; null when absent
      */
-    data class TrackEvent(val name: String, val propertiesJson: String?) : ReservedAction()
+    data class TrackEvent(val name: String, val propertiesJson: String?) : ReservedAction() {
+        // Properties can hold personal data, so logs show the event name only
+        override fun toString(): String = "TrackEvent(name=$name)"
+    }
 
     /**
      * Set one attribute on the current profile.
      *
      * @param rawValue the `value` parameter, parsed as a JSON literal; null when absent
      */
-    data class SetProfileAttribute(val name: String, val rawValue: String?) : ReservedAction()
+    data class SetProfileAttribute(val name: String, val rawValue: String?) : ReservedAction() {
+        // The value can be personal data, so logs show the attribute name only
+        override fun toString(): String = "SetProfileAttribute(name=$name)"
+    }
 }
 
 /**

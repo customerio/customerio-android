@@ -31,9 +31,6 @@ internal object ReservedActionPolicy {
         viaCloseAction = DISMISS_WITH_CLOSE_SEMANTICS
     )
 
-    /** Ignore (and log) tap actions that track or set attributes while the profile is anonymous. */
-    const val IGNORE_TAP_ACTIONS_WHEN_ANONYMOUS = true
-
     private val blockedAttributeNames = setOf("id", "email", "cio_id")
     private val blockedAttributePrefixes = listOf("cio_", "_")
 
@@ -57,8 +54,11 @@ internal class ReservedActionRouter(
     private val pushPermission: PushPermissionController,
     private val eventBus: EventBus,
     private val logger: Logger,
-    /** Whether a profile is identified now; tap actions are ignored for an anonymous one. */
-    private val isUserIdentified: () -> Boolean
+    /**
+     * The id of the profile identified now, or null when it is anonymous. Read at tap time and carried
+     * in the event, so the data pipelines module writes to the profile that tapped or drops the write.
+     */
+    private val identifiedUserId: () -> String?
 ) {
     /**
      * @param activity the activity showing the message, needed to ask for a permission; null when the
@@ -78,30 +78,31 @@ internal class ReservedActionRouter(
         logger.info("Ignoring $action: $reason", RESERVED_ACTION_LOG_TAG)
     }
 
-    private fun isBlockedForAnonymous(action: ReservedAction): Boolean {
-        if (!ReservedActionPolicy.IGNORE_TAP_ACTIONS_WHEN_ANONYMOUS || isUserIdentified()) return false
-        ignore(action, "the profile is not identified")
-        return true
+    /** The tapping profile's id; null (and logged) when it is anonymous, since tap actions only write to an identified profile. */
+    private fun tappingUserId(action: ReservedAction): String? {
+        val userId = identifiedUserId()
+        if (userId == null) ignore(action, "the profile is not identified")
+        return userId
     }
 
     /** Tracking goes through the event bus, which the data pipelines module subscribes to. */
     private fun trackEvent(action: ReservedAction.TrackEvent) {
-        if (isBlockedForAnonymous(action)) return
+        val userId = tappingUserId(action) ?: return
         if (!ReservedActionPolicy.isEventNameAllowed(action.name)) return ignore(action, "the event name is empty")
         val properties = when (val json = action.propertiesJson) {
             null, "" -> emptyMap()
             else -> ReservedActionJson.parseObject(json) ?: return ignore(action, "properties is not a JSON object")
         }
-        eventBus.publish(Event.InAppTrackEvent(name = action.name, properties = properties))
+        eventBus.publish(Event.InAppTrackEvent(userId = userId, name = action.name, properties = properties))
         logger.debug("Tracked event '${action.name}' from an in-app message", RESERVED_ACTION_LOG_TAG)
     }
 
     private fun setProfileAttribute(action: ReservedAction.SetProfileAttribute) {
-        if (isBlockedForAnonymous(action)) return
+        val userId = tappingUserId(action) ?: return
         if (!ReservedActionPolicy.isAttributeNameAllowed(action.name)) return ignore(action, "the attribute name is not allowed")
         val raw = action.rawValue ?: return ignore(action, "it has no value")
         val value = ReservedActionJson.parseLiteralOrString(raw) ?: return ignore(action, "the value is null")
-        eventBus.publish(Event.InAppProfileAttributesEvent(attributes = mapOf(action.name to value)))
+        eventBus.publish(Event.InAppProfileAttributesEvent(userId = userId, attributes = mapOf(action.name to value)))
         logger.debug("Set profile attribute '${action.name}' from an in-app message", RESERVED_ACTION_LOG_TAG)
     }
 }

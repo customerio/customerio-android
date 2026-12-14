@@ -159,7 +159,9 @@ class CustomerIO private constructor(
     // Tracks the last userId successfully identified in this SDK session. Used to dedup
     // back-to-back identify(userId) calls with no traits, which are no-ops server-side, and read
     // before analytics.userId(), which Segment updates asynchronously and so can still hold the
-    // previous user right after identify(). Reset on clearIdentify.
+    // previous user right after identify(). Reset on clearIdentify. Volatile because
+    // [identifiedUserId] is read from other threads (e.g. an in-app tap on the WebView thread).
+    @Volatile
     private var lastIdentifiedUserIdThisSession: String? = null
 
     // Caller-thread mirror of whether a user is currently identified, backing the synchronous
@@ -235,14 +237,24 @@ class CustomerIO private constructor(
                 registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
             }
         }
-        eventBus.subscribe<Event.InAppTrackEvent> {
-            DataPipelinesLogTail.input("bus.inapp_track", { listOf("event" to it.name) }, logInstance) {
-                track(name = it.name, properties = it.properties)
+        // In-app tap actions carry the profile identified at tap time. A sign-out or a switch to another
+        // profile before delivery drops the write, and a delivered write is pinned to the tapping profile.
+        eventBus.subscribe<Event.InAppTrackEvent> { tap ->
+            DataPipelinesLogTail.input("bus.inapp_track", { listOf("event" to tap.name) }, logInstance) {
+                if (!isStillIdentified(tap.userId, "in-app track event '${tap.name}'")) return@input
+                val enrichment: EnrichmentClosure = { event -> event?.apply { userId = tap.userId } }
+                track(
+                    name = tap.name,
+                    properties = tap.properties.sanitizeForJson(),
+                    serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
+                    enrichment = enrichment
+                )
             }
         }
-        eventBus.subscribe<Event.InAppProfileAttributesEvent> {
-            DataPipelinesLogTail.input("bus.inapp_profile_attributes", { listOf("attrs" to it.attributes.size.toString()) }, logInstance) {
-                setProfileAttributes(it.attributes)
+        eventBus.subscribe<Event.InAppProfileAttributesEvent> { tap ->
+            DataPipelinesLogTail.input("bus.inapp_profile_attributes", { listOf("attrs" to tap.attributes.size.toString()) }, logInstance) {
+                if (!isStillIdentified(tap.userId, "in-app profile attributes ${tap.attributes.keys}")) return@input
+                identify(userId = tap.userId, traits = tap.attributes)
             }
         }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
@@ -268,6 +280,13 @@ class CustomerIO private constructor(
                 )
             }
         }
+    }
+
+    /** Whether [userId] is the profile identified now; logs the dropped [what] when it isn't. */
+    private fun isStillIdentified(userId: String, what: String): Boolean {
+        if (identifiedUserId == userId) return true
+        logger.info("Dropping $what: the profile that tapped it is no longer identified")
+        return false
     }
 
     // Resume over foreground: the notification permission prompt pauses the activity without stopping it.
@@ -517,6 +536,10 @@ class CustomerIO private constructor(
         // identify()/clearIdentify(); fall back to analytics for a session restored from
         // persistence, where neither was called this process. See [syncUserIdentified].
         get() = syncUserIdentified ?: !segment.userId().isNullOrEmpty()
+
+    @InternalCustomerIOApi
+    override val identifiedUserId: String?
+        get() = if (isUserIdentified) (lastIdentifiedUserIdThisSession ?: segment.userId()).takeUnless { it.isNullOrEmpty() } else null
 
     @Deprecated("Use setDeviceAttributes() function instead")
     @set:JvmName("setDeviceAttributesDeprecated")

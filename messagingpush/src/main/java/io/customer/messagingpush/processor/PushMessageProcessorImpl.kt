@@ -6,7 +6,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.app.TaskStackBuilder
 import io.customer.messagingpush.MessagingPushModuleConfig
 import io.customer.messagingpush.activity.NotificationClickReceiverActivity
-import io.customer.messagingpush.carousel.PushCarouselNotifier
+import io.customer.messagingpush.carousel.PushCarousel
 import io.customer.messagingpush.config.PushClickBehavior
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
@@ -127,7 +127,7 @@ internal class PushMessageProcessorImpl(
             if (payload == null) {
                 pushLogger.logFailedToHandlePushClick(IllegalArgumentException("Payload is null, cannot handle notification intent"))
             } else {
-                handleNotificationClickIntent(activityContext, payload, intent.getStringExtra(PushCarouselNotifier.EXTRA_CARD_ID))
+                handleNotificationClickIntent(activityContext, payload)
             }
         }.onFailure { ex ->
             pushLogger.logFailedToHandlePushClick(ex)
@@ -136,14 +136,13 @@ internal class PushMessageProcessorImpl(
 
     private fun handleNotificationClickIntent(
         activityContext: Context,
-        payload: CustomerIOParsedPushPayload,
-        carouselCardId: String?
+        payload: CustomerIOParsedPushPayload
     ) {
-        trackNotificationClickMetrics(payload, carouselCardId)
+        trackNotificationClickMetrics(payload)
         handleNotificationDeepLink(activityContext, payload)
     }
 
-    private fun trackNotificationClickMetrics(payload: CustomerIOParsedPushPayload, carouselCardId: String?) {
+    private fun trackNotificationClickMetrics(payload: CustomerIOParsedPushPayload) {
         if (!moduleConfig.autoTrackPushEvents) {
             pushLogger.logPushMetricsAutoTrackingDisabled()
             return
@@ -156,8 +155,9 @@ internal class PushMessageProcessorImpl(
             return
         }
         pushLogger.logTrackingPushMessageOpened(payload)
+        val carouselCard = PushCarousel.selection(payload)
         eventBus.publish(
-            if (carouselCardId == null) {
+            if (carouselCard == null) {
                 Event.TrackPushMetricEvent(
                     event = Metric.Opened,
                     deliveryId = payload.cioDeliveryId,
@@ -167,7 +167,7 @@ internal class PushMessageProcessorImpl(
                 Event.TrackPushCarouselCardOpenedEvent(
                     deliveryId = payload.cioDeliveryId,
                     deviceToken = payload.cioDeliveryToken,
-                    cardId = carouselCardId
+                    cardId = carouselCard.cardId
                 )
             }
         )

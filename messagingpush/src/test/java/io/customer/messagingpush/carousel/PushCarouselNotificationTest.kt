@@ -32,6 +32,7 @@ import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.testutils.HttpsImageServer
 import io.customer.messagingpush.testutils.core.IntegrationTest
+import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.customer.sdk.communication.Event
 import io.customer.sdk.core.di.SDKComponent
@@ -287,8 +288,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
 
         opened.deepLink shouldBeEqualTo "app://picks"
         shownNotifications() shouldBeEqualTo emptyList()
-        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
-            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-2")
+        pushOpens() shouldBeEqualTo
+            listOf(Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-2"))
     }
 
     @Test
@@ -309,8 +310,68 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
 
         opened.deepLink shouldBeEqualTo "app://picks"
         shownNotifications() shouldBeEqualTo emptyList()
-        SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
-            Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token")
+        pushOpens() shouldBeEqualTo
+            listOf(Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token"))
+    }
+
+    @Test
+    fun tapCard_givenAppTracksOpensItself_expectAppReadsTheCardAndReportsTheOnlyOpen() {
+        val clicked = mutableListOf<CustomerIOParsedPushPayload>()
+        val module = appTrackingOpensItself(clicked)
+        receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
+
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+        openNextStartedActivity()
+        val payload = clicked.single()
+
+        module.pushCarouselSelection(payload) shouldBeEqualTo PushCarouselSelection(cardId = "p-1", deepLink = "app://shoes")
+        pushOpens() shouldBeEqualTo emptyList()
+        module.trackCarouselCardOpened(payload.cioDeliveryId, payload.cioDeliveryToken, "p-1")
+        pushOpens() shouldBeEqualTo
+            listOf(Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-1"))
+    }
+
+    @Test
+    fun tapCard_givenAppTracksOpensItself_expectOpenedActivityPayloadNamesTheCard() {
+        val module = ModuleMessagingPushFCM(MessagingPushModuleConfig.Builder().setAutoTrackPushEvents(false).build()).attachToSDKComponent()
+        SDKComponent.overrideDependency<DeepLinkUtil>(
+            mockk {
+                every { createDeepLinkHostAppIntent(any(), any()) } returns Intent("open-picks")
+                every { createDefaultHostAppIntent(any()) } returns null
+            }
+        )
+        receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+        openNextStartedActivity()
+        val payload = shadowOf(applicationMock).nextStartedActivity.extras!!
+            .parcelable<CustomerIOParsedPushPayload>(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)!!
+
+        module.pushCarouselSelection(payload) shouldBeEqualTo PushCarouselSelection(cardId = "p-2", deepLink = "app://picks")
+    }
+
+    @Test
+    fun tapNotification_givenAppTracksOpensItself_expectNoCard() {
+        val clicked = mutableListOf<CustomerIOParsedPushPayload>()
+        val module = appTrackingOpensItself(clicked)
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        carousel().contentIntent.send()
+        openNextStartedActivity()
+
+        module.pushCarouselSelection(clicked.single()).shouldBeNull()
+    }
+
+    @Test
+    fun tapNotification_givenPushDataNamingACard_expectPlainOpenTracked() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), data = mapOf(PushCarousel.TAPPED_CARD_KEY to "p-1"))
+
+        carousel().contentIntent.send()
+        openNextStartedActivity()
+
+        pushOpens() shouldBeEqualTo
+            listOf(Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token"))
     }
 
     @Test
@@ -339,12 +400,29 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         ).attachToSDKComponent()
     }
 
+    /** The push module of an app that turns off automatic push tracking and handles taps in its click callback. */
+    private fun appTrackingOpensItself(clicked: MutableList<CustomerIOParsedPushPayload>): ModuleMessagingPushFCM = ModuleMessagingPushFCM(
+        MessagingPushModuleConfig.Builder()
+            .setAutoTrackPushEvents(false)
+            .setNotificationCallback(
+                object : CustomerIOPushNotificationCallback {
+                    override fun onNotificationClicked(payload: CustomerIOParsedPushPayload, context: Context) {
+                        clicked += payload
+                    }
+                }
+            ).build()
+    ).attachToSDKComponent()
+
+    private fun pushOpens(): List<Event> = SDKComponent.eventBus.flow.replayCache.filter { event ->
+        event is Event.TrackPushCarouselCardOpenedEvent || (event is Event.TrackPushMetricEvent && event.event == Metric.Opened)
+    }
+
     private class Card(val id: String, val image: String, val title: String? = null, val subtitle: String? = null, val link: String? = null)
 
     private fun card(id: String, color: Int, title: String? = null, subtitle: String? = null, link: String? = null) =
         Card(id, images.image(color), title, subtitle, link)
 
-    private fun receive(vararg cards: Card, fallbackImage: String = images.image(Color.GREEN)) {
+    private fun receive(vararg cards: Card, fallbackImage: String = images.image(Color.GREEN), data: Map<String, String> = emptyMap()) {
         val carousel = buildJsonObject {
             put("v", 1)
             put(
@@ -373,7 +451,7 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
                 "image" to fallbackImage,
                 "link" to "app://picks",
                 PushCarousel.DATA_KEY to carousel.toString()
-            )
+            ) + data
         ).build()
         CustomerIOPushNotificationHandler(lazyOf(mockk(relaxed = true)), message, NotificationChannelCreator())
             .handleMessage(contextMock, true)

@@ -178,10 +178,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
                 context.getString(R.string.cio_push_carousel_indicator, position, state.cards.size)
             )
             setContentDescription(R.id.cio_push_carousel_indicator, cardDescription(card, payload.title, position, state.cards.size))
-            setOnClickPendingIntent(
-                R.id.cio_push_carousel_card,
-                openIntent(notificationId, payload.copy(deepLink = card.link ?: payload.deepLink), card.id)
-            )
+            setOnClickPendingIntent(R.id.cio_push_carousel_card, openIntent(notificationId, PushCarousel.tapped(payload, card), card.id))
             setOnClickPendingIntent(R.id.cio_push_carousel_previous, broadcast(notificationId, ACTION_MOVE, step = -1))
             setOnClickPendingIntent(R.id.cio_push_carousel_next, broadcast(notificationId, ACTION_MOVE, step = 1))
         }
@@ -206,7 +203,6 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             .setData("$URI_SCHEME://$notificationId/open/${cardId.orEmpty()}".toUri())
             .putExtra(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA, payload)
             .putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            .putExtra(EXTRA_CARD_ID, cardId)
         return PendingIntent.getActivity(context, notificationId, intent, PENDING_INTENT_FLAGS)
     }
 
@@ -224,7 +220,6 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         const val ACTION_MOVE = "io.customer.messagingpush.carousel.MOVE"
         const val ACTION_DISMISS = "io.customer.messagingpush.carousel.DISMISS"
         const val EXTRA_NOTIFICATION_ID = "io.customer.messagingpush.carousel.NOTIFICATION_ID"
-        const val EXTRA_CARD_ID = "io.customer.messagingpush.carousel.CARD_ID"
         const val EXTRA_STEP = "io.customer.messagingpush.carousel.STEP"
 
         private const val URI_SCHEME = "cio-push-carousel"

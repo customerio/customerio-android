@@ -1,5 +1,8 @@
 package io.customer.messagingpush.carousel
 
+import android.os.Bundle
+import androidx.core.os.bundleOf
+import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import java.net.URL
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +27,11 @@ internal data class PushCarousel(val cards: List<Card>) {
 
     companion object {
         const val DATA_KEY = "cio_carousel"
+
+        // Names the card in the payload of a card's tap, which the SDK and an app that tracks opens itself both read.
+        // It holds a Bundle, which push data (only strings) can't, so a push can never pass for a card tap.
+        const val TAPPED_CARD_KEY = "io.customer.messagingpush.carousel.TAPPED_CARD"
+        private const val TAPPED_CARD_ID = "id"
         const val MIN_CARDS = 2
 
         // Services sends 2 to 5 cards. Accepting up to 10 lets it raise that without an app update.
@@ -31,6 +39,18 @@ internal data class PushCarousel(val cards: List<Card>) {
 
         // The id travels back as the opened event's action name, which the backend checks with this rule.
         private val CARD_ID = Regex("[a-z0-9_-]{1,32}")
+
+        /** The payload a tap on [card] opens with: [payload] naming the card, and the card's link when it has one. */
+        fun tapped(payload: CustomerIOParsedPushPayload, card: Card): CustomerIOParsedPushPayload = payload.copy(
+            extras = Bundle(payload.extras).apply { putBundle(TAPPED_CARD_KEY, bundleOf(TAPPED_CARD_ID to card.id)) },
+            deepLink = card.link ?: payload.deepLink
+        )
+
+        /** The card a tap opened [payload] with, and the link that tap opens. */
+        fun selection(payload: CustomerIOParsedPushPayload): PushCarouselSelection? {
+            val cardId = payload.extras.getBundle(TAPPED_CARD_KEY)?.getString(TAPPED_CARD_ID) ?: return null
+            return PushCarouselSelection(cardId = cardId, deepLink = payload.deepLink)
+        }
 
         /** The carousel in [json], or null when it breaks any v1 rule. A carousel is refused whole, never card by card. */
         fun parse(json: String?): PushCarousel? {

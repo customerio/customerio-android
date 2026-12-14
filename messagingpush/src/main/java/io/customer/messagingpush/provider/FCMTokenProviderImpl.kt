@@ -56,16 +56,14 @@ internal class FCMTokenProviderImpl(
                 null
             } else {
                 pushLogger.logGooglePlayServicesUnavailable(result)
+                // Play Services is mid-update, so it's temporary
+                if (result == ConnectionResult.SERVICE_UPDATING) {
+                    return Event.PushTokenUnavailableEvent(reason = failureReason(DETAIL_SERVICE_UPDATING), detail = DETAIL_SERVICE_UPDATING)
+                }
                 // The ConnectionResult code, e.g. service_missing or service_version_update_required
                 val detail = runCatching { googleApiAvailability.getErrorString(result) }.getOrNull()
                     ?.takeIf { FCM_ERROR_CODE.matches(it) }?.lowercase().orEmpty()
-                // Play Services is mid-update, so it's temporary
-                val reason = if (result == ConnectionResult.SERVICE_UPDATING) {
-                    Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE
-                } else {
-                    REASON_PLAY_SERVICES_UNAVAILABLE
-                }
-                Event.PushTokenUnavailableEvent(reason = reason, detail = detail)
+                Event.PushTokenUnavailableEvent(reason = REASON_PLAY_SERVICES_UNAVAILABLE, detail = detail)
             }
         } catch (exception: Throwable) {
             pushLogger.logGooglePlayServicesAvailabilityCheckFailed(exception)
@@ -82,8 +80,12 @@ internal class FCMTokenProviderImpl(
         try {
             val playServicesFailure = playServicesFailure()
             if (playServicesFailure != null) {
-                eventBus.publish(playServicesFailure)
-                onComplete(null)
+                if (playServicesFailure.detail in TRANSIENT_DETAILS) {
+                    onFetchFailed(playServicesFailure.detail, attempt, registrationsAtStart, onComplete)
+                } else {
+                    eventBus.publish(playServicesFailure)
+                    onComplete(null)
+                }
                 return
             }
 
@@ -135,19 +137,21 @@ internal class FCMTokenProviderImpl(
         private const val DETAIL_PLAY_SERVICES_CHECK_FAILED = "play_services_check_failed"
         const val DETAIL_FIREBASE_NOT_INITIALIZED = "firebase_not_initialized"
         private const val DETAIL_INTERNAL_SERVER_ERROR = "internal_server_error"
+        private const val DETAIL_SERVICE_UPDATING = "service_updating"
 
         // FCM reports failures as code-only messages, e.g. SERVICE_NOT_AVAILABLE. Anything else is free
         // text and must not leave the device.
         private val FCM_ERROR_CODE = Regex("[A-Z][A-Z_]{2,63}")
         private const val MAX_CAUSE_DEPTH = 8
 
-        // Network or server conditions, not setup problems
+        // Network, server or Play Services update conditions, not setup problems
         private val TRANSIENT_DETAILS = setOf(
             "service_not_available",
             DETAIL_INTERNAL_SERVER_ERROR,
             "timeout",
             "fis_unavailable",
-            "fis_too_many_requests"
+            "fis_too_many_requests",
+            DETAIL_SERVICE_UPDATING
         )
         private val RETRY_DELAYS_MILLIS = listOf(30_000L, 60_000L, 120_000L)
 
@@ -169,8 +173,8 @@ internal class FCMTokenProviderImpl(
 
         /** Maps a raw failure code to the reason code shared with the iOS SDK. */
         fun failureReason(detail: String): String = when (detail) {
-            DETAIL_FIREBASE_NOT_INITIALIZED -> "firebase_not_configured"
-            "fis_bad_config" -> "firebase_bad_config"
+            DETAIL_FIREBASE_NOT_INITIALIZED -> Event.PushTokenUnavailableEvent.REASON_FIREBASE_NOT_CONFIGURED
+            "fis_bad_config" -> Event.PushTokenUnavailableEvent.REASON_FIREBASE_BAD_CONFIG
             "authentication_failed" -> "fcm_auth_failed"
             in TRANSIENT_DETAILS -> Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE
             else -> REASON_TOKEN_FETCH_FAILED

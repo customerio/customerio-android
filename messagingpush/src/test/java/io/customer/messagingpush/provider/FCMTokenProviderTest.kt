@@ -107,12 +107,25 @@ class FCMTokenProviderTest : JUnit5Test() {
     }
 
     @Test
-    fun getCurrentToken_givenPlayServicesUpdating_expectServiceUnavailableReported() {
+    fun getCurrentToken_givenPlayServicesUpdating_expectRetryScheduledAndNothingReported() {
         givenPlayServicesUnavailable(ConnectionResult.SERVICE_UPDATING, "SERVICE_UPDATING")
 
         tokenProvider.getCurrentToken { }
 
+        scheduledRetries shouldHaveSize 1
+        assertCalledNever { mockEventBus.publish(any()) }
+    }
+
+    @Test
+    fun getCurrentToken_givenPlayServicesUpdatingOutlastsRetries_expectServiceUnavailableReportedOnce() {
+        givenPlayServicesUnavailable(ConnectionResult.SERVICE_UPDATING, "SERVICE_UPDATING")
+
+        tokenProvider.getCurrentToken { }
+        repeat(3) { runScheduledRetry() }
+
+        scheduledRetries shouldHaveSize 3
         assertReported(reason = "service_unavailable", detail = "service_updating")
+        assertCalledNever { mockTokenSource.fetchToken() }
     }
 
     @Test

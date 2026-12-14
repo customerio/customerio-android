@@ -69,8 +69,14 @@ sealed class Event {
     ) : Event() {
         @InternalCustomerIOApi
         companion object {
-            /** A network or server problem, not a setup problem. */
+            /** A temporary network, server or Play Services update problem, not a setup problem. */
             const val REASON_SERVICE_UNAVAILABLE = "service_unavailable"
+
+            /** The app's Firebase config is missing. */
+            const val REASON_FIREBASE_NOT_CONFIGURED = "firebase_not_configured"
+
+            /** Firebase rejected the app's config, e.g. a bad API key. */
+            const val REASON_FIREBASE_BAD_CONFIG = "firebase_bad_config"
         }
     }
 

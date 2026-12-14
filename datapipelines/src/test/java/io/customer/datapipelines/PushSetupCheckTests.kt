@@ -224,15 +224,52 @@ class PushSetupCheckTests : IntegrationTest() {
     }
 
     @Test
-    fun tokenUnavailable_givenStoredTokenAndPlayServicesUpdating_expectNothingSent() {
+    fun tokenUnavailable_givenStoredTokenAndPlayServicesUpdating_expectNothingSentAndStatusKept() {
         setupWithConfig()
         storedToken = String.random
         sdkInstance.identify(String.random)
+        storedStatus = "ok"
         val eventsBefore = outputReaderPlugin.trackEvents.size
 
         publishTokenUnavailable(reason = "service_unavailable", detail = "service_updating")
 
         outputReaderPlugin.trackEvents shouldHaveSize eventsBefore
+        storedStatus shouldBeEqualTo "ok"
+    }
+
+    @Test
+    fun tokenUnavailable_givenStoredBadConfigThenServiceUnavailable_expectBadConfigKeptAndNothingSent() {
+        setupWithConfig()
+        publishTokenUnavailable(reason = "firebase_bad_config", detail = "fis_bad_config")
+
+        // Firebase Installations' backoff after the bad config
+        publishTokenUnavailable(reason = "service_unavailable", detail = "fis_unavailable")
+
+        setupFailedEvents shouldHaveSize 1
+        storedReason shouldBeEqualTo "firebase_bad_config"
+        storedDetail shouldBeEqualTo "fis_bad_config"
+    }
+
+    @Test
+    fun tokenUnavailable_givenStoredNotConfiguredThenServiceUnavailable_expectNotConfiguredKeptAndNothingSent() {
+        setupWithConfig()
+        publishTokenUnavailable(reason = "firebase_not_configured", detail = "firebase_not_initialized")
+
+        publishTokenUnavailable(reason = "service_unavailable", detail = "service_not_available")
+
+        setupFailedEvents shouldHaveSize 1
+        storedReason shouldBeEqualTo "firebase_not_configured"
+    }
+
+    @Test
+    fun tokenUnavailable_givenStoredBadConfigThenOtherSetupFailure_expectReplacedAndSent() {
+        setupWithConfig()
+        publishTokenUnavailable(reason = "firebase_bad_config", detail = "fis_bad_config")
+
+        publishTokenUnavailable(reason = "fcm_auth_failed", detail = "authentication_failed")
+
+        setupFailedEvents shouldHaveSize 2
+        storedReason shouldBeEqualTo "fcm_auth_failed"
     }
 
     @Test

@@ -301,8 +301,16 @@ class CustomerIO private constructor(
     // Same lock as registration, since it reads and re-sends the stored token.
     private fun reportPushTokenUnavailable(reason: String, detail: String) {
         synchronized(this) {
-            // A stored token keeps working through an outage, e.g. an offline launch that must refresh a stale FCM cache
-            if (reason == Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE && registeredDeviceToken != null) return
+            if (reason == Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE) {
+                // A stored token keeps working through an outage, e.g. an offline launch that must refresh a stale FCM cache
+                if (registeredDeviceToken != null) return
+                // After a bad config, Firebase Installations refuses requests for 24 h in this process, which reads as unavailable
+                if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
+                    globalPreferenceStore.getPushSetupReason() in CONFIG_FAILURE_REASONS
+                ) {
+                    return
+                }
+            }
             // Saved across launches, so each distinct failure is sent once
             if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
                 globalPreferenceStore.getPushSetupReason() == reason &&
@@ -696,6 +704,10 @@ class CustomerIO private constructor(
         private const val PLATFORM_ANDROID = "android"
         private const val PUSH_SETUP_OK = "ok"
         private const val PUSH_SETUP_NO_TOKEN = "no_token"
+        private val CONFIG_FAILURE_REASONS = setOf(
+            Event.PushTokenUnavailableEvent.REASON_FIREBASE_NOT_CONFIGURED,
+            Event.PushTokenUnavailableEvent.REASON_FIREBASE_BAD_CONFIG
+        )
 
         /**
          * Singleton instance of CustomerIO SDK that is created and set using the provided implementation.

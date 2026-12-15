@@ -59,6 +59,28 @@ sealed class Event {
     ) : Event()
 
     /**
+     * Published by the push module when it could not get a push token.
+     * [reason] is a shared snake_case code; [detail] is the raw FCM, FIS or Play Services code, or empty.
+     */
+    @InternalCustomerIOApi
+    data class PushTokenUnavailableEvent(
+        val reason: String,
+        val detail: String
+    ) : Event() {
+        @InternalCustomerIOApi
+        companion object {
+            /** A temporary network, server or Play Services update problem, not a setup problem. */
+            const val REASON_SERVICE_UNAVAILABLE = "service_unavailable"
+
+            /** The app's Firebase config is missing or Firebase failed to initialize. */
+            const val REASON_FIREBASE_NOT_CONFIGURED = "firebase_not_configured"
+
+            /** Firebase rejected the app's config, e.g. a bad API key. */
+            const val REASON_FIREBASE_BAD_CONFIG = "firebase_bad_config"
+        }
+    }
+
+    /**
      * Published by the location module on every fresh location fix. Other modules
      * subscribe to react to location updates without depending on its internals.
      */

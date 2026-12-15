@@ -24,7 +24,7 @@ internal data class InAppMessagingState(
     // Distinguishes a live SSE queue snapshot from an older HTTP fetch still in flight.
     val sseMessageRevision: Long = 0,
     val inboxMessages: Set<InboxMessage> = emptySet(),
-    // The same for the inbox.
+    // Same as sseMessageRevision, for inboxMessages.
     val sseInboxRevision: Long = 0,
     // Client-side tombstones: queueIds of inbox messages the user dismissed locally. A subsequent
     // poll's /queue response can still echo a just-deleted message (eventual consistency / cached

@@ -124,6 +124,9 @@ internal class Queue(
     // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
     private val sseListRevisions = LongArray(QueueMessageList.values().size)
 
+    // The state's sseInboxRevision when SSE last wrote the cached inbox. Guarded by queueCacheLock.
+    private var cachedSseInboxRevision = 0L
+
     // Inbox deletes the server accepted; cached snapshots leave out only these. Guarded by queueCacheLock.
     private val confirmedInboxDeletes = mutableSetOf<String>()
 
@@ -254,9 +257,9 @@ internal class Queue(
             val requestOwner = QueueFetchKey.from(requestState)?.cacheOwner
             val cacheUrl = queueCacheUrl()
             synchronized(queueCacheLock) {
-                // SSE rewrote the cached inbox after the request went out, so the replay carries today's inbox.
+                // SSE rewrote the cached inbox since the request went out, so the replay is current.
                 if (sseListRevisions[QueueMessageList.INBOX.ordinal] != sseRevisions[QueueMessageList.INBOX.ordinal]) {
-                    replayInboxRevision = state.sseInboxRevision
+                    replayInboxRevision = cachedSseInboxRevision
                 }
                 preferenceStore.getNetworkResponse(cacheUrl)
                     ?.takeIf { requestOwner != null && preferenceStore.getNetworkResponse(cacheOwnerKey(cacheUrl)) == requestOwner }
@@ -302,6 +305,7 @@ internal class Queue(
                 store.saveNetworkResponse(cacheUrl, body.toString())
                 store.saveNetworkResponse(cacheOwnerKey(cacheUrl), owner)
                 if (fromSse) sseListRevisions[list.ordinal]++
+                if (fromSse && list == QueueMessageList.INBOX) cachedSseInboxRevision = state.sseInboxRevision
             }
         } catch (e: Exception) {
             logger.debug("Could not update ${list.responseKey} in the cached queue: ${e.message}")

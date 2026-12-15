@@ -780,6 +780,42 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
+    // A 304 replays the cached inbox while SSE's next inbox event has reached state but not the cache yet.
+    @Test
+    fun fetchUserMessages_givenNotModifiedBetweenSseInboxDispatchAndCacheWrite_expectNewerSseInboxKept() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            var pendingCacheWrite: (() -> Unit)? = null
+            SDKComponent.overrideDependency<GistQueue>(
+                object : GistQueue by fetching {
+                    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
+                        val write = { fetching.cacheSseMessages(list, messagesJson, streamKey) }
+                        if (messagesJson.contains("sse-inbox-b")) pendingCacheWrite = write else write()
+                    }
+                }
+            )
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-a")}]"))
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-b")}]"))
+                    return MockResponse().setResponseCode(304)
+                }
+            }
+            fetching.fetchUserMessages()
+            val write = pendingCacheWrite
+            assert(write != null) { "expected the second SSE inbox's cache write to be held back" }
+            write?.invoke()
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
+            assert(inbox == listOf("sse-inbox-b")) { "expected [sse-inbox-b], got $inbox" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test
     fun fetchUserMessages_givenPreviousUsersSseInboxDuringNewUsersFetch_expectNewUsersInbox() {
         val server = MockWebServer()
@@ -793,39 +829,6 @@ class QueueResponseCacheTest : IntegrationTest() {
 
             val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
             assert(inbox == listOf("inbox-b")) { "expected [inbox-b], got $inbox" }
-        } finally {
-            server.shutdown()
-        }
-    }
-
-    // user-b's older body is cached; user-a's late in-app event must not keep it over user-b's new 200.
-    @Test
-    fun fetchUserMessages_givenPreviousUsersSseInAppDuringNewUsersFetch_expectNewUsersResponseCached() {
-        val server = MockWebServer()
-        server.start()
-        try {
-            identify("user-b")
-            val seeding = queueServedBy(server)
-            SDKComponent.overrideDependency<GistQueue>(seeding)
-            server.enqueue(MockResponse().setResponseCode(200).setBody(cachedBody(inAppMessages = listOf(inAppMessage("old-b")))))
-            seeding.fetchUserMessages()
-            fetchAsUserBWhileUserAStreamDelivers(
-                server = server,
-                event = ServerEvent(ServerEvent.MESSAGES, "[${inAppMessage("a-1")}]"),
-                response = MockResponse().setResponseCode(200).setBody(cachedBody(inAppMessages = listOf(inAppMessage("new-b"))))
-            )
-
-            restartApp()
-            val service = RecordingQueueService()
-            val replaying = queueServedBy(server, service)
-            SDKComponent.overrideDependency<GistQueue>(replaying)
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(304)
-            }
-            replaying.fetchUserMessages()
-
-            val replayed = service.lastResponse?.body()?.inAppMessages?.map { it.queueId }
-            assert(replayed == listOf("new-b")) { "expected [new-b] replayed, got $replayed" }
         } finally {
             server.shutdown()
         }

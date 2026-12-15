@@ -293,6 +293,22 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     }
 
     @Test
+    fun markMessageOpened_givenFreshPollThenSuccessOlderThanConfirmedArrivesAndNewestFails_expectNotModifiedPollShowsServerStatus() {
+        val (open, unopen, reopen) = holdOpenedStatusRequests(3)
+        setOpened(true)
+        setOpened(false)
+        setOpened(true)
+        unopen.answer(succeeded = true)
+        fetch(fromCache = false)
+
+        open.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = false)
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
     fun markMessageUnopened_givenMessageDeletedWhileRequestInFlightAndItFails_expectNoCachedStatus() {
         setOpened(true)
         val (unopen) = holdOpenedStatusRequests(1)

@@ -646,13 +646,11 @@ internal class Queue(
     }
 
     // No cached status while requests are in flight means a fresh fetch or a delete cleared it after they
-    // started: the server's flag is current, so a value confirmed before then must not be restored
+    // started: the server's flag is current, so a value confirmed before then must not be restored. Its generation
+    // stays, so a success older than it can't take its place either
     private fun pendingOpenedStatusRequests(queueId: String): OpenedStatusRequests? =
         openedStatusRequests[queueId]?.apply {
-            if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) {
-                confirmed = null
-                confirmedGeneration = 0
-            }
+            if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) confirmed = null
         }
 
     override fun logDeleted(message: InboxMessage) = sendDelete(message) {

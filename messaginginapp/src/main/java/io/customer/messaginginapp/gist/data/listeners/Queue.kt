@@ -481,7 +481,7 @@ internal class Queue(
                         return@let cachedOpenedStatus?.let { message.copy(opened = it) } ?: message
                     } else {
                         // 200: clear cached status and use server's data
-                        inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
+                        clearOpenedStatus(message.queueId)
                         return@let message
                     }
                 }
@@ -653,6 +653,11 @@ internal class Queue(
             if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) confirmed = null
         }
 
+    // Under the requests' lock, so a clear can't land between a request's read of the cached status and its write.
+    private fun clearOpenedStatus(queueId: String) = synchronized(openedStatusRequests) {
+        inAppPreferenceStore.clearInboxMessageOpenedStatus(queueId)
+    }
+
     override fun logDeleted(message: InboxMessage) = sendDelete(message) {
         InAppMessagingAction.RecordFailedInboxDelete(FailedInboxDelete(message))
     }
@@ -680,7 +685,7 @@ internal class Queue(
                 inAppMessagingManager.dispatch(actionOnFailure())
                 return@launch
             }
-            runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
+            runCatching { clearOpenedStatus(message.queueId) }
                 .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
             synchronized(queueCacheLock) { confirmedInboxDeletes += message.queueId }
             removeFromCachedList(QueueMessageList.INBOX, message.queueId)

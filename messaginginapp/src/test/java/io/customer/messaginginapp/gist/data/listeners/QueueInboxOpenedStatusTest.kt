@@ -39,10 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import retrofit2.Response
 
-/**
- * A 304 replays the last cached queue body, so the opened status the user set locally has to be
- * applied over it from the moment the change is sent, and match the server again if the request fails.
- */
+/** Opened status a 304 replay shows while opened-status requests are in flight or fail. */
 @RunWith(RobolectricTestRunner::class)
 class QueueInboxOpenedStatusTest : IntegrationTest() {
 
@@ -163,13 +160,14 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     }
 
     @Test
-    fun markMessageOpened_givenRequestFails_expectNotModifiedPollShowsServerStatus() {
+    fun markMessageUnopened_givenRequestFails_expectNotModifiedPollShowsServerStatus() {
+        fetch(fromCache = false, serverOpened = true)
         coEvery { mockQueueService.logInboxMessageOpened(any(), any(), any(), any()) } throws IOException("offline")
 
-        setOpened(true)
-        fetch(fromCache = true)
+        setOpened(false)
+        fetch(fromCache = true, serverOpened = true)
 
-        assertEquals(false, currentMessage().opened)
+        assertEquals(true, currentMessage().opened)
     }
 
     @Test

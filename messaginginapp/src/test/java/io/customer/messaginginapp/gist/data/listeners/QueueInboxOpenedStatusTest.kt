@@ -9,6 +9,7 @@ import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.di.inAppMessagingManager
+import io.customer.messaginginapp.di.inAppPreferenceStore
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageResponse
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
@@ -27,6 +28,7 @@ import java.util.Date
 import kotlinx.coroutines.CompletableDeferred
 import okhttp3.Headers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -82,13 +84,13 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     }
 
     // The server's view of the message, served fresh (200) or replayed from the cached body (304).
-    private fun fetch(fromCache: Boolean) {
+    private fun fetch(fromCache: Boolean, serverOpened: Boolean = false) {
         val response: Response<QueueMessagesResponse> = mockk(relaxed = true) {
             every { code() } returns 200
             every { isSuccessful() } returns true
             every { headers() } returns if (fromCache) Headers.headersOf("X-CIO-MOBILE-SDK-Cache", "true") else Headers.headersOf()
             every { body() } returns QueueMessagesResponse(
-                inboxMessages = listOf(InboxMessageResponse(queueId = "q1", deliveryId = "d1", sentAt = Date(0), opened = false))
+                inboxMessages = listOf(InboxMessageResponse(queueId = "q1", deliveryId = "d1", sentAt = Date(0), opened = serverOpened))
             )
         }
         coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns response
@@ -245,5 +247,61 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         assertNotModifiedPollShows(opened = true)
         reopen.answer(succeeded = false)
         assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenFreshPollWhileRequestInFlightAndItFails_expectNotModifiedPollShowsServerStatus() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        setOpened(false)
+        fetch(fromCache = false)
+
+        unopen.answer(succeeded = false)
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageOpened_givenFreshPollThenAnotherRequestAndBothFail_expectNotModifiedPollShowsServerStatus() {
+        setOpened(true)
+        val (unopen, reopen) = holdOpenedStatusRequests(2)
+        setOpened(false)
+        fetch(fromCache = false)
+        setOpened(true)
+
+        unopen.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = false)
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageOpened_givenFreshPollThenOlderSucceedsAndNewestFails_expectOlderSuccessfulValue() {
+        setOpened(true)
+        val (unopen, reopen) = holdOpenedStatusRequests(2)
+        setOpened(false)
+        setOpened(true)
+        fetch(fromCache = false, serverOpened = true)
+
+        unopen.answer(succeeded = true)
+        reopen.answer(succeeded = false)
+
+        fetch(fromCache = true, serverOpened = true)
+        assertEquals(false, currentMessage().opened)
+    }
+
+    @Test
+    fun markMessageUnopened_givenMessageDeletedWhileRequestInFlightAndItFails_expectNoCachedStatus() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        setOpened(false)
+        module.inbox().markMessageDeleted(currentMessage())
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+
+        unopen.answer(succeeded = false)
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
     }
 }

@@ -619,7 +619,7 @@ internal class Queue(
     }
 
     private fun startOpenedStatusRequest(queueId: String, opened: Boolean): Int {
-        val requests = openedStatusRequests[queueId] ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
+        val requests = pendingOpenedStatusRequests(queueId) ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
         inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, opened)
         openedStatusRequests[queueId] = requests
         requests.pending += 1
@@ -629,7 +629,7 @@ internal class Queue(
 
     // The newest request's value stands unless it failed, then the newest confirmed one does
     private fun finishOpenedStatusRequest(queueId: String, generation: Int, opened: Boolean, succeeded: Boolean) {
-        val requests = openedStatusRequests[queueId] ?: return
+        val requests = pendingOpenedStatusRequests(queueId) ?: return
         if (succeeded && generation > requests.confirmedGeneration) {
             requests.confirmed = opened
             requests.confirmedGeneration = generation
@@ -644,6 +644,16 @@ internal class Queue(
             inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, status)
         }
     }
+
+    // No cached status while requests are in flight means a fresh fetch or a delete cleared it after they
+    // started: the server's flag is current, so a value confirmed before then must not be restored
+    private fun pendingOpenedStatusRequests(queueId: String): OpenedStatusRequests? =
+        openedStatusRequests[queueId]?.apply {
+            if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) {
+                confirmed = null
+                confirmedGeneration = 0
+            }
+        }
 
     override fun logDeleted(message: InboxMessage) = sendDelete(message) {
         InAppMessagingAction.RecordFailedInboxDelete(FailedInboxDelete(message))

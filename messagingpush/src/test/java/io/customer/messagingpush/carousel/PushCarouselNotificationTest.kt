@@ -238,7 +238,23 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenTapsSoonerThanRedrawsCanFollow_expectEveryTapCountedInOneLaterRedraw() {
+    fun next_givenTapSoonAfterTheLastRedraw_expectItsCardDrawn250msAfterThatRedraw() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        fun indicator() = expandedCarousel().text(R.id.cio_push_carousel_indicator)
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        val shown = mutableListOf(indicator())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(249))
+        shown += indicator()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+        shown += indicator()
+
+        shown shouldBeEqualTo listOf("2 / 3", "2 / 3", "3 / 3")
+    }
+
+    @Test
+    fun next_givenTwoTapsArrivingWhileARedrawWaits_expectBothCountedInThatRedraw() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
         expandedCarousel().tap(R.id.cio_push_carousel_next)
         val secondCard = expandedCarousel()

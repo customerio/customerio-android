@@ -83,6 +83,8 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         files.readState()?.let { state -> files.writeState(state.copy(current = (state.current + step).mod(state.cards.size))) }
         val redraw = waiting[notificationId]
         if (redraw != null) {
+            // Android hands the receiver a tap only after the previous one finished, but its docs don't promise that,
+            // so a tap that arrives while a redraw waits joins it.
             redraw.step = step
             redraw.done += finish
         } else {
@@ -101,8 +103,8 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     /**
      * Android drops an app's notification updates beyond 5 a second, which would leave the card showing behind the
-     * saved one. So redraws of every carousel go out at least [MIN_REDRAW_INTERVAL_MS] apart, and taps in between
-     * share the next one.
+     * saved one. So redraws of every carousel go out at least [MIN_REDRAW_INTERVAL_MS] apart, and since the receiver
+     * holds each tap until its redraw is out, quick taps are drawn one by one.
      */
     private fun redrawWhenDue(notificationId: Int) {
         val redraw = waiting[notificationId] ?: return

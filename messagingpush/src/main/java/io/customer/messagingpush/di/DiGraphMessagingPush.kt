@@ -2,6 +2,8 @@
 
 package io.customer.messagingpush.di
 
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
@@ -44,8 +46,9 @@ This file contains a series of extensions to the common module's Dependency inje
 The use of extensions was chosen over creating a separate graph class for each module. This simplifies the SDK code as well as automated tests code dramatically.
  */
 
+// One per graph: it subscribes to the event bus, so a new instance per init would add a subscriber each time
 internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
-    get() = newInstance<DeviceTokenProvider> {
+    get() = singleton<DeviceTokenProvider> {
         FCMTokenProviderImpl(
             context = applicationContext,
             googleApiAvailabilityProvider = { GoogleApiAvailability.getInstance() },
@@ -55,7 +58,9 @@ internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
                 firebaseInstallations = { FirebaseInstallations.getInstance() },
                 pushLogger = SDKComponent.pushLogger
             ),
-            pushLogger = SDKComponent.pushLogger
+            pushLogger = SDKComponent.pushLogger,
+            eventBus = SDKComponent.eventBus,
+            scheduleRetry = { delayMillis, retry -> Handler(Looper.getMainLooper()).postDelayed(retry, delayMillis) }
         )
     }
 

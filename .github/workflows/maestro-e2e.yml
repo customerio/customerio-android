@@ -160,7 +160,7 @@ jobs:
             fi
           done
           printf 'cdpApiKey=%s\nsiteId=%s\nworkspace=%s\n' \
-            "$CDP_API_KEY" "$SITE_ID" "Mobile E2E" > samples/local.properties
+            "$CDP_API_KEY" "$SITE_ID" "E2E" > samples/local.properties
 
       - name: Validate E2E backend configuration
         timeout-minutes: 1

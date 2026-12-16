@@ -197,16 +197,25 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenPositionCannotBeSaved_expectCardKeptUntilItCanBe() {
+    fun next_givenPositionCannotBeSaved_expectOrdinaryNotification() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
-        val blocker = File(applicationMock.cacheDir, "cio_push_carousels/${"delivery-id".hashCode()}/state.json.partial").apply { mkdirs() }
+        File(applicationMock.cacheDir, "cio_push_carousels/${"delivery-id".hashCode()}/state.json.partial").mkdirs()
 
         expandedCarousel().tap(R.id.cio_push_carousel_next)
-        val whileSavingFails = expandedCarousel().imageColor()
-        blocker.delete()
-        expandedCarousel().tap(R.id.cio_push_carousel_next)
 
-        listOf(whileSavingFails, expandedCarousel().imageColor()) shouldBeEqualTo listOf(Color.RED, Color.BLUE)
+        expandedView().shouldBeNull()
+        carousel().extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+    }
+
+    @Test
+    fun handleMessage_givenCacheCannotBeWritten_expectRichPushWithFallbackImage() {
+        File(applicationMock.cacheDir, "cio_push_carousels").writeText("a file where the carousels' folder goes")
+
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        val fallback = shownNotifications().single()
+        fallback.extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "This week's picks"
+        fallback.pictureColor() shouldBeEqualTo Color.GREEN
     }
 
     @Test

@@ -23,11 +23,11 @@ import kotlinx.coroutines.withContext
 
 internal object BitmapDownloader {
 
-    fun download(imageUrl: String, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? = runBlocking {
+    fun download(imageUrl: String, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false, deadline: Long = deadline()): Bitmap? = runBlocking {
         withContext(Dispatchers.IO) {
             try {
                 val bytes = ByteArrayOutputStream()
-                transfer(imageUrl, bytes, deadline())
+                transfer(imageUrl, bytes, deadline)
                 decodeSampled(bytes.toByteArray(), maxWidth, maxHeight, centerCrop)
             } catch (e: Exception) {
                 SDKComponent.logger.error("Failed to download bitmap from '$imageUrl': ${e.message}")

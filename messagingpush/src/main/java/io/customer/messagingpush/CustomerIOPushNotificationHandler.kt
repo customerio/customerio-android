@@ -224,13 +224,18 @@ internal class CustomerIOPushNotificationHandler(
             } else {
                 val carouselNotifier = diGraph.pushCarouselNotifier
                 val files = carouselNotifier.filesForNewCarousel(deliveryId)
-                val downloads = files.download(carousel, fallbackImageUrl = imageUrl)
+                // The time a single rich push image gets today, so a carousel that falls back is no slower.
+                val deadline = BitmapDownloader.deadline()
+                val downloads = files.download(carousel, fallbackImageUrl = imageUrl, deadline)
                 // A card whose image fails is left out, as long as two cards remain to move between.
                 if (downloads.cards.size < carousel.cards.size) pushLogger.logPushCarouselCardsLeftOut(carousel.cards.size - downloads.cards.size)
                 if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, channelId)) return
                 pushLogger.logShowingPushCarouselFallback("fewer than two cards could be downloaded and drawn, or posting failed")
-                downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
-                    .also { files.delete() }
+                // When the cache can't take the image, as when storage is full, it's fetched into memory the way a rich push does, by the same deadline.
+                val fallbackImage = downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
+                    ?: imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight, deadline = deadline) }
+                files.delete()
+                fallbackImage
             }
         } catch (e: Exception) {
             e.printStackTrace()

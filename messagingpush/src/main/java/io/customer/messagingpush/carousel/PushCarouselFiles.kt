@@ -29,13 +29,11 @@ internal class PushCarouselFiles private constructor(val notificationId: Int, pr
     fun card(index: Int) = File(dir, "card-$index")
 
     /**
-     * Downloads every card, and the fallback push's image unless it's also a card, in parallel and by one
-     * deadline: the time a single rich push image gets today, so a carousel that falls back is no slower.
+     * Downloads every card, and the fallback push's image unless it's also a card, in parallel by [deadline].
      * Images stream to disk, so memory stays at a read buffer per download whatever the card count.
      */
-    fun download(carousel: PushCarousel, fallbackImageUrl: String?): Downloads {
+    fun download(carousel: PushCarousel, fallbackImageUrl: String?, deadline: Long): Downloads {
         dir.mkdirs()
-        val deadline = BitmapDownloader.deadline()
         val fallbackCard = carousel.cards.indexOfFirst { it.image == fallbackImageUrl }
         val targets = carousel.cards.mapIndexed { index, card -> card.image to card(index) } +
             listOfNotNull(fallbackImageUrl?.takeIf { fallbackCard < 0 }?.let { it to File(dir, "fallback") })

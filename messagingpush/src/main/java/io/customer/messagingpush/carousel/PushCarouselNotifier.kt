@@ -28,6 +28,7 @@ import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.DispatchersProvider
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -79,8 +80,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     /** Moves the saved card by [step] at once, so every tap counts, and calls [onDone] once a redraw shows it. */
     fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) { finish ->
         val files = PushCarouselFiles.of(context, notificationId)
-        // Saved first, so a failed save keeps the card showing that the next tap moves from.
-        files.readState()?.let { state -> files.writeState(state.copy(current = (state.current + step).mod(state.cards.size))) }
+        files.readState()?.let { state -> save(files, state.copy(current = (state.current + step).mod(state.cards.size))) }
         val redraw = waiting[notificationId]
         if (redraw != null) {
             // Android hands the receiver a tap only after the previous one finished, but its docs don't promise that,
@@ -126,25 +126,36 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     private fun redraw(notificationId: Int, step: Int) {
         val files = PushCarouselFiles.of(context, notificationId)
         val saved = files.readState()
-        val card = saved?.let { cardToDraw(files, it, step) }
+        val view = saved?.let { cardToDraw(files, it, step) }?.takeIf { (state, _) -> state == saved || save(files, state) }?.second
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
         val shown = notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId }
         if (shown == null) {
             files.delete()
             return
         }
-        val notification = if (card == null) {
+        val notification = if (view == null) {
             // Without its state, or with fewer than two images left, the carousel can't move, so it becomes an ordinary notification.
             ordinary(shown.notification)
         } else {
-            val (state, view) = card
-            if (state != saved) files.writeState(state)
             // A copy of the posted notification keeps the host's changes, the post time and alerting only once, without calling the host again.
             Notification.Builder.recoverBuilder(context, shown.notification).setCustomBigContentView(view).build()
         }
         notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
         // Timed from when the update has reached Android, which counts it then, however long the card's picture took to send.
         lastRedrawAt = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Saves [state], or deletes the carousel's files when it can't, as when storage is full. Its arrows couldn't move
+     * it, so without its files a redraw turns it into an ordinary notification, as when Android deletes them.
+     */
+    private fun save(files: PushCarouselFiles, state: PushCarouselFiles.State): Boolean = try {
+        files.writeState(state)
+        true
+    } catch (e: IOException) {
+        SDKComponent.pushLogger.logPushCarouselUpdateFailed(e)
+        files.delete()
+        false
     }
 
     /** The view of [state]'s card, or of the next one in [step]'s direction whose image is still there. Null when fewer than two can be drawn. */

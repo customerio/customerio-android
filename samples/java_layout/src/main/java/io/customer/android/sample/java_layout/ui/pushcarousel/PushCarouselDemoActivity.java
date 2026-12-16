@@ -49,7 +49,7 @@ public class PushCarouselDemoActivity extends BaseActivity<ActivityPushCarouselD
                 card("dog", "https://picsum.photos/id/1025/4000/2000.jpg", "Dog", "4000 x 2000 photo", null),
                 card("coast", "https://picsum.photos/id/1043/4000/2000.jpg", "Coast", "4000 x 2000 photo", null)
         ));
-        // One card breaks the contract, so the SDK shows the ordinary rich push instead.
+        // A carousel needs two cards to move between, so with one the SDK shows the ordinary rich push instead.
         binding.sendInvalidCarouselButton.setOnClickListener(v -> send(
                 card("shoes", CARD_1_IMAGE, "Summer sneakers", null, "java-sample://settings")
         ));

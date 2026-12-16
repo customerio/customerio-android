@@ -217,7 +217,7 @@ internal class CustomerIOPushNotificationHandler(
         val imageUrl = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
         val carouselJson = bundle.getString(PushCarousel.DATA_KEY)
         val carousel = PushCarousel.parse(carouselJson)
-        if (carouselJson != null && carousel == null) pushLogger.logShowingPushCarouselFallback("the carousel breaks the payload contract")
+        if (carouselJson != null && carousel == null) pushLogger.logShowingPushCarouselFallback("the SDK can't draw or track the carousel")
         val picture: Bitmap? = try {
             if (carousel == null) {
                 imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight) }

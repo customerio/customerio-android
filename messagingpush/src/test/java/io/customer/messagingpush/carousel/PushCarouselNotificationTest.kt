@@ -145,8 +145,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun handleMessage_givenOneCardImageMissing_expectCarouselWithoutThatCard() {
-        receive(card("p-1", Color.RED), Card("p-2", images.missingImage()), card("p-3", Color.YELLOW))
+    fun handleMessage_givenCardsWithoutAnImageThatLoads_expectCarouselWithoutThem() {
+        receive(card("p-1", Color.RED), Card("p-2", image = null), Card("p-3", images.missingImage()), card("p-4", Color.YELLOW))
         expandedCarousel().text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "1 / 2"
 
         expandedCarousel().tap(R.id.cio_push_carousel_next)
@@ -157,16 +157,16 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         openNextStartedActivity()
 
         SDKComponent.eventBus.flow.replayCache.last() shouldBeEqualTo
-            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-3")
+            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-4")
     }
 
     @Test
     fun handleMessage_givenOnlyCardThatLoadsIsAlsoTheFallbackImage_expectRichPushWithItDownloadedOnce() {
-        val card2 = card("p-2", Color.BLUE)
-        receive(Card("p-1", images.missingImage()), card2, fallbackImage = card2.image)
+        val blue = images.image(Color.BLUE)
+        receive(Card("p-1", images.missingImage()), Card("p-2", blue), fallbackImage = blue)
 
         shownNotifications().single().pictureColor() shouldBeEqualTo Color.BLUE
-        images.requestCount(card2.image) shouldBeEqualTo 1
+        images.requestCount(blue) shouldBeEqualTo 1
     }
 
     @Test
@@ -425,6 +425,18 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun tapCard_givenIdInAnyFormat_expectTheCardsOwnIdReported() {
+        receive(card("Shoes & Bags", Color.RED), card("shoes/bags?size=10#top", Color.BLUE))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+        openNextStartedActivity()
+
+        pushOpens() shouldBeEqualTo listOf(
+            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "shoes/bags?size=10#top")
+        )
+    }
+
+    @Test
     fun tapCard_givenCardLink_expectCardLinkOpened() {
         receive(card("p-1", Color.RED, link = "app://shoes"), card("p-2", Color.BLUE))
 
@@ -567,7 +579,7 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         event is Event.TrackPushCarouselCardOpenedEvent || (event is Event.TrackPushMetricEvent && event.event == Metric.Opened)
     }
 
-    private class Card(val id: String, val image: String, val title: String? = null, val subtitle: String? = null, val link: String? = null)
+    private class Card(val id: String, val image: String?, val title: String? = null, val subtitle: String? = null, val link: String? = null)
 
     private fun card(id: String, color: Int, title: String? = null, subtitle: String? = null, link: String? = null) =
         Card(id, images.image(color), title, subtitle, link)
@@ -588,7 +600,7 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
                         add(
                             buildJsonObject {
                                 put("id", card.id)
-                                put("image", card.image)
+                                card.image?.let { put("image", it) }
                                 card.title?.let { put("title", it) }
                                 card.subtitle?.let { put("subtitle", it) }
                                 card.link?.let { put("link", it) }

@@ -72,6 +72,8 @@ import org.robolectric.shadows.ShadowSystemClock
 internal class PushCarouselNotificationTest : IntegrationTest() {
     @get:Rule val images = HttpsImageServer()
 
+    private lateinit var notificationManager: NotificationManager
+
     @Suppress("DEPRECATION")
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -87,15 +89,16 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         // Robolectric's region decoder returns blank pixels, so card images take the full-image decode here.
         mockkStatic(BitmapRegionDecoder::class)
         every { BitmapRegionDecoder.newInstance(any<String>(), any()) } throws IOException("Robolectric can't decode regions")
+        // Android hands the app copies of what's shown, so a redraw that changes its copy and never posts it shows nothing new.
+        notificationManager = spyk(applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+        every { notificationManager.activeNotifications } answers { callOriginal().map { it.clone() }.toTypedArray() }
+        every { applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) } returns notificationManager
     }
 
     override fun teardown() {
         unmockkStatic(BitmapRegionDecoder::class)
         super.teardown()
     }
-
-    private val notificationManager: NotificationManager
-        get() = applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     @Test
     fun handleMessage_givenCarousel_expectFirstCardExpanded() {
@@ -283,13 +286,11 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     fun next_givenRedrawSlowToReachAndroid_expectTheNextOne250msAfterItArrived() {
         val arrivedAt = mutableListOf<Long>()
         var sendTime = Duration.ZERO
-        val manager = spyk(notificationManager)
-        every { manager.notify(any<String>(), any<Int>(), any<Notification>()) } answers {
+        every { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) } answers {
             // Android counts an update toward its rate limit when the update arrives, after the card's picture is sent.
             ShadowSystemClock.advanceBy(sendTime)
             callOriginal().also { arrivedAt += SystemClock.elapsedRealtime() }
         }
-        every { applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) } returns manager
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
         arrivedAt.clear()
 

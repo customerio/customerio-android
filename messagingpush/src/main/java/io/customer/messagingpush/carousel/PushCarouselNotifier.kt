@@ -126,9 +126,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State): Notification? {
         val index = state.cards[state.current]
-        // Decoded 2:1, the image shape iOS shows, no wider than the screen and cropped from the center. The image view is as
-        // wide as the notification and 150dp tall to fit Android's expanded height, so a notification wider than 300dp shows
-        // the image's middle band and a narrower one crops its sides.
+        // Cropped from the center to 2:1, the shape iOS shows, and decoded no wider than the screen. The card shows all of it.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
         val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
             ?.let(::eightBitColor) ?: return null

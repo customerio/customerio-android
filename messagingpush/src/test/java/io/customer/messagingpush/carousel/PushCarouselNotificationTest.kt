@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
 import android.service.notification.StatusBarNotification
@@ -45,6 +47,7 @@ import io.mockk.unmockkStatic
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -159,6 +162,20 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         val card = expandedCarousel()
         card.image().width shouldBeEqualTo 2 * card.image().height
         card.imageColor() shouldBeEqualTo Color.RED
+    }
+
+    @Test
+    fun handleMessage_givenNotificationNarrowerThanTheImageCap_expectWholeImageAcrossTheCard() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        expandedCarousel().pictureBoundsDp(widthDp = 260) shouldBeEqualTo Rect(0, 0, 260, 130)
+    }
+
+    @Test
+    fun handleMessage_givenNotificationWiderThanTheImageCap_expectWholeImageCenteredAtTheCap() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        expandedCarousel().pictureBoundsDp(widthDp = 516) shouldBeEqualTo Rect(108, 0, 408, 150)
     }
 
     @Test
@@ -520,6 +537,30 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     private fun View.image(): Bitmap = (findViewById<ImageView>(R.id.cio_push_carousel_image).drawable as BitmapDrawable).bitmap
 
     private fun View.imageColor(): Int = image().let { it.getPixel(it.width / 2, it.height / 2) }
+
+    /** Where the card's picture is drawn, in dp from the card's top left, when the expanded view is [widthDp] wide. */
+    private fun View.pictureBoundsDp(widthDp: Int): Rect {
+        val density = resources.displayMetrics.density
+        measure(
+            View.MeasureSpec.makeMeasureSpec((widthDp * density).roundToInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        layout(0, 0, measuredWidth, measuredHeight)
+        val image = findViewById<ImageView>(R.id.cio_push_carousel_image)
+        val picture = RectF(image.drawable.bounds).also { image.imageMatrix.mapRect(it) }
+        picture.offset(image.paddingLeft.toFloat(), image.paddingTop.toFloat())
+        var view: View = image
+        while (view !== this) {
+            picture.offset(view.left.toFloat(), view.top.toFloat())
+            view = view.parent as View
+        }
+        return Rect(
+            (picture.left / density).roundToInt(),
+            (picture.top / density).roundToInt(),
+            (picture.right / density).roundToInt(),
+            (picture.bottom / density).roundToInt()
+        )
+    }
 
     private fun Notification.pictureColor(): Int {
         val picture = extras.parcelable<Bitmap>(Notification.EXTRA_PICTURE)!!

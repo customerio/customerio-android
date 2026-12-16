@@ -9,14 +9,17 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/cio_push_carousel_image_height">
+        android:layout_height="wrap_content">
 
-        <!-- Its description is the card title, set when the card is drawn. -->
+        <!-- The picture is 2:1, so it spans the card until it reaches the height cap, then stays centered at the cap
+             with the notification's background beside it. Its description is the card title, set when the card is drawn. -->
         <ImageView
             android:id="@+id/cio_push_carousel_image"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="centerCrop"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:maxHeight="@dimen/cio_push_carousel_image_max_height"
+            android:scaleType="fitCenter"
             tools:ignore="ContentDescription" />
 
         <!-- The 12dp padding keeps the arrow at 24dp, and the 2dp margin keeps the circle 8dp from the edge. -->

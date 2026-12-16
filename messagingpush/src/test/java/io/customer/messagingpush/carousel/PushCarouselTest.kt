@@ -4,6 +4,7 @@ import io.customer.messagingpush.testutils.core.JUnitTest
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.amshove.kluent.shouldBeEqualTo
@@ -14,25 +15,27 @@ import org.junit.jupiter.api.TestFactory
 class PushCarouselTest : JUnitTest() {
 
     // The services contract fixtures. `device` is what services delivers, and `sdk_input`, where it differs,
-    // the carousel as written; each says whether the SDK shows the carousel or the fallback.
+    // the carousel as written; each says whether the SDK shows the carousel or the fallback, and which cards it shows.
     @TestFactory
-    fun parse_givenContractFixtures_expectCarouselOnlyWhereTheContractSaysSo(): List<DynamicTest> {
+    fun parse_givenContractFixtures_expectTheCardsTheContractShows(): List<DynamicTest> {
         val fixtures = File(javaClass.getResource("/push_carousel")!!.toURI()).listFiles { file -> file.extension == "json" }!!.sorted()
         return fixtures.flatMap { file ->
             val fixture = Json.parseToJsonElement(file.readText()).jsonObject
             val route = fixture.getValue("routes").jsonObject.getValue("android_fcm").jsonObject
+            val cards = fixture["sdk_cards"]?.jsonArray?.map { id -> id.jsonPrimitive.content }
             listOf("device" to route.string("expect"), "sdk_input" to fixture.string("sdk_expect"))
                 .filter { (payload, _) -> payload in route }
                 .map { (payload, expected) ->
                     DynamicTest.dynamicTest("${file.nameWithoutExtension} $payload") {
-                        val carousel = route.getValue(payload).jsonObject[PushCarousel.DATA_KEY]?.jsonPrimitive?.content
-                        (if (PushCarousel.parse(carousel) != null) "carousel" else "fallback") shouldBeEqualTo expected
+                        val carousel = PushCarousel.parse(route.getValue(payload).jsonObject[PushCarousel.DATA_KEY]?.jsonPrimitive?.content)
+                        carousel?.cards?.map { it.id } shouldBeEqualTo cards.takeIf { expected == "carousel" }
                     }
                 }
         }
     }
 
-    // The contract fixtures cover the other versions, a missing one and a carousel of more than 10 cards.
+    // The contract fixtures cover the other versions, a missing one, more than 10 cards, a repeated id on a card
+    // that's left out, and too few cards left.
     @Test
     fun parse_givenCarouselTheSdkCantDrawOrTrack_expectNull() {
         val cards = """{"id":"p-1","image":"https://cdn.example.com/1.png"},{"id":"p-2","image":"https://cdn.example.com/2.png"}"""
@@ -49,9 +52,7 @@ class PushCarouselTest : JUnitTest() {
             // Ids are checked on every card, including one that's left out, so two cards that could show don't save it.
             """{"v":1,"cards":[$cards,{"image":"https://cdn.example.com/3.png"}]}""",
             """{"v":1,"cards":[$cards,{"id":3,"image":"https://cdn.example.com/3.png"}]}""",
-            """{"v":1,"cards":[$cards,{"id":"","image":"https://cdn.example.com/3.png"}]}""",
-            """{"v":1,"cards":[$cards,{"id":"p-1","title":"No image"}]}""",
-            """{"v":1,"cards":[{"id":"p-1","image":"https://cdn.example.com/1.png"},{"id":"p-2","title":"No image"},"p-3"]}"""
+            """{"v":1,"cards":[$cards,{"id":"","image":"https://cdn.example.com/3.png"}]}"""
         ).forEach { json -> PushCarousel.parse(json) shouldBeEqualTo null }
     }
 

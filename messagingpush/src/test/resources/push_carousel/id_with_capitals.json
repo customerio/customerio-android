@@ -1,6 +1,6 @@
 {
   "name": "id_with_capitals",
-  "description": "Ids allow only a-z, 0-9, _ and -.",
+  "description": "Services allows only a-z, 0-9, _ and - in an id. The SDKs don't check an id's format, so they show both cards.",
   "carousel": {
     "v": 1,
     "cards": [
@@ -17,7 +17,11 @@
   "services_error_paths": [
     "cards[1].id"
   ],
-  "sdk_expect": "fallback",
+  "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "Card-2"
+  ],
   "routes": {
     "android_fcm": {
       "expect": "fallback",

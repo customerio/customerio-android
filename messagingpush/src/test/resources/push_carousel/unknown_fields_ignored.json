@@ -19,6 +19,10 @@
     ]
   },
   "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "p-2"
+  ],
   "routes": {
     "android_fcm": {
       "expect": "carousel",

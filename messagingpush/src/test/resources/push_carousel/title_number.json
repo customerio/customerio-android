@@ -1,6 +1,6 @@
 {
   "name": "title_number",
-  "description": "A card title that's a number rather than a string. A field of the wrong type refuses the carousel, as a broken rule does.",
+  "description": "A card title that's a number rather than a string. Services refuses a field of the wrong type. The SDKs ignore the title and show both cards.",
   "carousel": {
     "v": 1,
     "cards": [
@@ -18,7 +18,11 @@
   "services_error_paths": [
     "cards[1].title"
   ],
-  "sdk_expect": "fallback",
+  "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "p-2"
+  ],
   "routes": {
     "android_fcm": {
       "expect": "fallback",

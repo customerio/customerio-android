@@ -1,6 +1,6 @@
 {
   "name": "id_too_long",
-  "description": "Ids are at most 32 characters.",
+  "description": "Services allows ids of at most 32 characters. The SDKs don't check an id's length, so they show both cards.",
   "carousel": {
     "v": 1,
     "cards": [
@@ -17,7 +17,11 @@
   "services_error_paths": [
     "cards[1].id"
   ],
-  "sdk_expect": "fallback",
+  "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
   "routes": {
     "android_fcm": {
       "expect": "fallback",

@@ -1,6 +1,6 @@
 {
   "name": "image_with_space",
-  "description": "An image with a space, which iOS 15 and 16 can't read as written. Services sends it percent-encoded. How the SDKs handle an unencoded image someone writes by hand is out of scope.",
+  "description": "An image with a space, which iOS 15 and 16 can't read as written. Services sends it percent-encoded. On iOS 15 and 16 an unencoded image fails to load, which a fixture can't show.",
   "carousel": {
     "v": 1,
     "cards": [
@@ -15,6 +15,10 @@
     ]
   },
   "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "p-2"
+  ],
   "routes": {
     "android_fcm": {
       "expect": "carousel",

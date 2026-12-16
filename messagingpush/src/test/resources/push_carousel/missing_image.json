@@ -1,6 +1,6 @@
 {
   "name": "missing_image",
-  "description": "Every card needs an image.",
+  "description": "Every card needs an image. The SDKs skip a card without one, which leaves one card here, so they show the fallback.",
   "carousel": {
     "v": 1,
     "cards": [

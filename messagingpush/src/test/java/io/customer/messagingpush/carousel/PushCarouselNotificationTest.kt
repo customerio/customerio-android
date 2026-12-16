@@ -165,17 +165,12 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun handleMessage_givenNotificationNarrowerThanTheImageCap_expectWholeImageAcrossTheCard() {
+    fun handleMessage_givenNarrowOrWideNotification_expectWholeImageNoTallerThanTheCap() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
 
-        expandedCarousel().pictureBoundsDp(widthDp = 260) shouldBeEqualTo Rect(0, 0, 260, 130)
-    }
-
-    @Test
-    fun handleMessage_givenNotificationWiderThanTheImageCap_expectWholeImageCenteredAtTheCap() {
-        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
-
-        expandedCarousel().pictureBoundsDp(widthDp = 516) shouldBeEqualTo Rect(108, 0, 408, 150)
+        val card = expandedCarousel()
+        card.pictureBoundsDp(widthDp = 260) shouldBeEqualTo Rect(0, 0, 260, 130)
+        card.pictureBoundsDp(widthDp = 516) shouldBeEqualTo Rect(108, 0, 408, 150)
     }
 
     @Test

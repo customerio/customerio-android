@@ -33,7 +33,7 @@ import io.customer.messagingpush.activity.NotificationClickReceiverActivity
 import io.customer.messagingpush.data.communication.CustomerIOPushNotificationCallback
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
-import io.customer.messagingpush.testutils.HttpsImageServer
+import io.customer.messagingpush.testutils.ImageServer
 import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.NotificationChannelCreator
@@ -70,7 +70,7 @@ import org.robolectric.shadows.ShadowSystemClock
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 internal class PushCarouselNotificationTest : IntegrationTest() {
-    @get:Rule val images = HttpsImageServer()
+    @get:Rule val images = ImageServer()
 
     private lateinit var notificationManager: NotificationManager
 

@@ -528,6 +528,16 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         expandedCarousel().imageColor() shouldBeEqualTo Color.BLUE
     }
 
+    @Test
+    fun handleMessage_givenHostSetsALargeIcon_expectCarouselWithoutIt() {
+        onNotificationComposed { builder -> builder.setLargeIcon(Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)) }
+
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+
+        carousel().getLargeIcon().shouldBeNull()
+        expandedCarousel().imageColor() shouldBeEqualTo Color.RED
+    }
+
     private fun onNotificationComposed(customize: (NotificationCompat.Builder) -> Unit) {
         ModuleMessagingPushFCM(
             MessagingPushModuleConfig.Builder().setNotificationCallback(

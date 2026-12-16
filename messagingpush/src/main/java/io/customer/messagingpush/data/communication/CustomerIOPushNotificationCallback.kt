@@ -33,7 +33,8 @@ interface CustomerIOPushNotificationCallback {
      * [onNotificationClicked] instead to launch desired intent(s).
      * <p/>
      * For a push carousel it is called once, when the carousel is first shown. Moving to another card keeps
-     * its changes. The SDK sets the carousel's style, views and intents after it.
+     * its changes. The SDK sets the carousel's style, views and intents after it, and removes any large icon, which
+     * from Android 12 would narrow the card's image.
      * <p/>
      * @see [onNotificationClicked] to override click action
      *

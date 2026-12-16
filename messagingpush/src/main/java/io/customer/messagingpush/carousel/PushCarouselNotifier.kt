@@ -213,8 +213,10 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     ): Notification? {
         val view = cardView(files, carousel, state, payload) ?: return null
         SDKComponent.pushModuleConfig.notificationCallback?.onNotificationComposed(payload, builder)
-        // Set after the host's callback, since the carousel doesn't work without them.
+        // Set after the host's callback, since the carousel doesn't work without them. No large icon: from Android 12
+        // the expanded view keeps room for it, which halves the card image.
         return builder
+            .setLargeIcon(null as Bitmap?)
             .setOnlyAlertOnce(true)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomBigContentView(view)

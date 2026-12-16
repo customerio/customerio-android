@@ -229,7 +229,6 @@ internal class CustomerIOPushNotificationHandler(
                 val downloads = files.download(carousel, fallbackImageUrl = imageUrl, deadline)
                 // A card whose image fails is left out, as long as two cards remain to move between.
                 if (downloads.cards.size < carousel.cards.size) pushLogger.logPushCarouselCardsLeftOut(carousel.cards.size - downloads.cards.size)
-                // No large icon: from Android 12 the expanded view keeps room for it, which halves the card image.
                 val builder = context.pushNotificationBuilder(channelId, title, body, smallIcon, tintColor)
                 if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, title, body, builder)) return
                 pushLogger.logShowingPushCarouselFallback("fewer than two cards could be downloaded and drawn, or posting failed")

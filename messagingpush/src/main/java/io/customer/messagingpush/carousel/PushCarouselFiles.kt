@@ -19,9 +19,12 @@ import kotlinx.serialization.json.Json
  */
 internal class PushCarouselFiles private constructor(val notificationId: Int, private val dir: File) {
 
-    /** [cards] are the indexes of the carousel's cards that downloaded, and [current] the position among them the latest tap moved to. */
+    /**
+     * [cards] are the indexes of the carousel's cards that downloaded, and [current] the position among them the latest
+     * tap moved to. [title] and [body] are the push's own, which can come from FCM's notification block instead of [data].
+     */
     @Serializable
-    data class State(val data: Map<String, String>, val cards: List<Int>, val current: Int)
+    data class State(val data: Map<String, String>, val cards: List<Int>, val current: Int, val title: String, val body: String)
 
     /** [cards] are the indexes of the carousel's cards whose images downloaded. */
     class Downloads(val cards: List<Int>, val fallbackImage: File?)

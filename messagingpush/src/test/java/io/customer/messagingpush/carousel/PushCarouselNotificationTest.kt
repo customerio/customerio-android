@@ -126,6 +126,29 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun next_givenTitleAndBodyOnlyInTheNotificationBlock_expectNextCardKeepsThem() {
+        val notification = mockk<RemoteMessage.Notification>(relaxed = true) {
+            every { title } returns "From the notification"
+            every { body } returns "Body from the notification"
+            every { color } returns null
+        }
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), data = mapOf("title" to null, "body" to null), notification = notification)
+        val firstCard = expandedCarousel()
+        // In a new process, so the next card can only get them from the carousel's saved state.
+        SDKComponent.reset()
+        SDKComponent.overrideDependency<DispatchersProvider>(DispatchersProviderStub())
+
+        firstCard.tap(R.id.cio_push_carousel_next)
+        val card = expandedCarousel()
+        card.description(R.id.cio_push_carousel_indicator) shouldBeEqualTo "From the notification, card 2 of 2"
+        card.tap(R.id.cio_push_carousel_card)
+
+        val opened = openNextStartedActivity()
+        opened.title shouldBeEqualTo "From the notification"
+        opened.body shouldBeEqualTo "Body from the notification"
+    }
+
+    @Test
     fun handleMessage_givenInvalidCarousel_expectRichPushWithFallbackImage() {
         receive(card("p-1", Color.RED))
 

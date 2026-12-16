@@ -73,10 +73,10 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         body: String,
         builder: NotificationCompat.Builder
     ): Boolean {
-        val state = PushCarouselFiles.State(data, cards, current = 0)
+        val state = PushCarouselFiles.State(data, cards, current = 0, title = title, body = body)
         return try {
             files.writeState(state)
-            val notification = compose(files, carousel, state, payload(data).copy(title = title, body = body), builder) ?: return false
+            val notification = compose(files, carousel, state, payload(state), builder) ?: return false
             notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
             true
         } catch (e: Exception) {
@@ -185,7 +185,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     /** The view of [state]'s card, or of the next one in [step]'s direction whose image is still there. Null when fewer than two can be drawn. */
     private fun cardToDraw(files: PushCarouselFiles, state: PushCarouselFiles.State, step: Int): Pair<PushCarouselFiles.State, RemoteViews>? {
         val carousel = PushCarousel.parse(state.data[PushCarousel.DATA_KEY]) ?: return null
-        val payload = payload(state.data)
+        val payload = payload(state)
         var drawn = state
         while (true) {
             cardView(files, carousel, drawn, payload)?.let { view -> return drawn to view }
@@ -244,13 +244,13 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             .build()
     }
 
-    private fun payload(data: Map<String, String>) = CustomerIOParsedPushPayload(
-        extras = Bundle().apply { data.forEach { (key, value) -> putString(key, value) } },
-        deepLink = data[CustomerIOPushNotificationHandler.DEEP_LINK_KEY],
-        cioDeliveryId = data[PushTrackingUtil.DELIVERY_ID_KEY].orEmpty(),
-        cioDeliveryToken = data[PushTrackingUtil.DELIVERY_TOKEN_KEY].orEmpty(),
-        title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty(),
-        body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
+    private fun payload(state: PushCarouselFiles.State) = CustomerIOParsedPushPayload(
+        extras = Bundle().apply { state.data.forEach { (key, value) -> putString(key, value) } },
+        deepLink = state.data[CustomerIOPushNotificationHandler.DEEP_LINK_KEY],
+        cioDeliveryId = state.data[PushTrackingUtil.DELIVERY_ID_KEY].orEmpty(),
+        cioDeliveryToken = state.data[PushTrackingUtil.DELIVERY_TOKEN_KEY].orEmpty(),
+        title = state.title,
+        body = state.body
     )
 
     /** [picture] at 4 bytes a pixel. A 16-bit image decodes to 8, which puts a full-width card over Android's custom view size warning. */

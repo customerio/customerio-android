@@ -46,6 +46,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import java.io.File
 import java.io.IOException
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.buildJsonArray
@@ -222,7 +223,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenAppProcessRestartedBeforeSdkSetup_expectNextCard() {
+    fun next_givenAppProcessRestartedBeforeSdkSetup_expectNextCardWithTheHostsCustomization() {
+        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA) }
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
         val firstCard = expandedCarousel()
         // A carousel outlives its process. The tap can start a new one before the app sets up the SDK.
@@ -232,19 +234,46 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         firstCard.tap(R.id.cio_push_carousel_next)
 
         expandedCarousel().imageColor() shouldBeEqualTo Color.BLUE
+        carousel().color shouldBeEqualTo Color.MAGENTA
     }
 
     @Test
-    fun next_givenTwoTapsBeforeRedraw_expectTwoCardsMoved() {
+    fun next_givenTapsSoonerThanRedrawsCanFollow_expectEveryTapCountedInOneLaterRedraw() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        val secondCard = expandedCarousel()
+
+        secondCard.tap(R.id.cio_push_carousel_next)
+        secondCard.tap(R.id.cio_push_carousel_next)
+        val beforeTheNextRedraw = expandedCarousel().text(R.id.cio_push_carousel_indicator)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+
+        listOf(beforeTheNextRedraw, expandedCarousel().text(R.id.cio_push_carousel_indicator)) shouldBeEqualTo listOf("2 / 3", "1 / 3")
+    }
+
+    @Test
+    fun next_givenAnotherCarouselJustRedrawn_expectThisOneRedrawnAfterTheSameWait() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), data = mapOf("CIO-Delivery-ID" to "other-delivery-id"))
+        fun indicators() = shownNotifications().map { it.expanded().text(R.id.cio_push_carousel_indicator) }
+
+        shownNotifications().forEach { carousel -> carousel.expanded().tap(R.id.cio_push_carousel_next) }
+        val beforeTheWait = indicators()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+
+        listOf(beforeTheWait, indicators()) shouldBeEqualTo listOf(listOf("2 / 2", "1 / 2"), listOf("2 / 2", "2 / 2"))
+    }
+
+    @Test
+    fun next_givenCarouselAlreadyGone_expectNothingShownAndItsFilesDeleted() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
         val firstCard = expandedCarousel()
+        carouselNotification().let { gone -> notificationManager.cancel(gone.tag, gone.id) }
 
         firstCard.tap(R.id.cio_push_carousel_next)
-        firstCard.tap(R.id.cio_push_carousel_next)
 
-        val card = expandedCarousel()
-        card.text(R.id.cio_push_carousel_indicator) shouldBeEqualTo "3 / 3"
-        card.imageColor() shouldBeEqualTo Color.YELLOW
+        shownNotifications() shouldBeEqualTo emptyList()
+        File(applicationMock.cacheDir, "cio_push_carousels").list().orEmpty().toList() shouldBeEqualTo emptyList()
     }
 
     @Test
@@ -292,16 +321,14 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenCarouselSwipedAwayDuringTheRedraw_expectCarouselNotShownAgain() {
-        var swipeWhileComposing = false
-        onNotificationComposed {
-            // The system removes a swiped notification before its delete intent reaches the app.
-            if (swipeWhileComposing) carouselNotification().let { swiped -> notificationManager.cancel(swiped.tag, swiped.id) }
-        }
+    fun next_givenCarouselSwipedAwayWhileItsRedrawWaits_expectCarouselNotShownAgain() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
-        swipeWhileComposing = true
-
         expandedCarousel().tap(R.id.cio_push_carousel_next)
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        // The system removes a swiped notification before its delete intent reaches the app.
+        carouselNotification().let { swiped -> notificationManager.cancel(swiped.tag, swiped.id) }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
 
         shownNotifications() shouldBeEqualTo emptyList()
     }
@@ -418,9 +445,12 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         val hostIntent = PendingIntent.getActivity(applicationMock, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
         onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent).setOnlyAlertOnce(false) }
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        val postedAt = carousel().`when`
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
 
         expandedCarousel().tap(R.id.cio_push_carousel_next)
 
+        carousel().`when` shouldBeEqualTo postedAt
         carousel().color shouldBeEqualTo Color.MAGENTA
         carousel().contentIntent shouldNotBeEqualTo hostIntent
         (carousel().flags and Notification.FLAG_ONLY_ALERT_ONCE) shouldNotBeEqualTo 0
@@ -511,7 +541,10 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     @Suppress("DEPRECATION")
     private fun expandedView(): RemoteViews? = carousel().bigContentView
 
-    private fun expandedCarousel(): View = expandedView()!!.apply(applicationMock, FrameLayout(applicationMock))
+    private fun expandedCarousel(): View = carousel().expanded()
+
+    @Suppress("DEPRECATION")
+    private fun Notification.expanded(): View = bigContentView!!.apply(applicationMock, FrameLayout(applicationMock))
 
     private fun View.tap(id: Int) {
         findViewById<View>(id).performClick()

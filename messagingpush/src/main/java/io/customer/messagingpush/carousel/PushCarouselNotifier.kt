@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -37,9 +40,17 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    // Arrow taps, dismissals and card taps run one at a time, in the order they arrive. So two quick taps
+    // Arrow taps, redraws, dismissals and card taps run one at a time, in the order they arrive. So two quick taps
     // move two cards, and a redraw can never land after the dismissal that removed its carousel.
     private val queue = Channel<Runnable>(Channel.UNLIMITED)
+    private val timer = Handler(Looper.getMainLooper())
+
+    // Only the queue reads and writes these.
+    private val waiting = mutableMapOf<Int, Redraw>()
+    private var lastRedrawAt: Long? = null
+
+    /** A carousel's next redraw: the direction of the latest tap, and the taps it finishes. */
+    private class Redraw(var step: Int, val done: MutableList<() -> Unit>)
 
     init {
         CoroutineScope(dispatchers.background).launch {
@@ -52,10 +63,10 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     /** Shows a carousel that just arrived, with the [cards] whose images downloaded. False when it can't be drawn or posted. */
     fun post(files: PushCarouselFiles, carousel: PushCarousel, cards: List<Int>, data: Map<String, String>, channelId: String): Boolean {
-        val state = PushCarouselFiles.State(data, channelId, postedAt = System.currentTimeMillis(), cards = cards, current = 0)
+        val state = PushCarouselFiles.State(data, cards, current = 0)
         return try {
             files.writeState(state)
-            val notification = compose(files, carousel, state) ?: return false
+            val notification = compose(files, carousel, state, channelId) ?: return false
             notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
             true
         } catch (e: Exception) {
@@ -65,39 +76,86 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         }
     }
 
-    fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) {
+    /** Moves the saved card by [step] at once, so every tap counts, and calls [onDone] once a redraw shows it. */
+    fun move(notificationId: Int, step: Int, onDone: () -> Unit) = enqueue(onDone) { finish ->
         val files = PushCarouselFiles.of(context, notificationId)
-        val moved = files.readState()?.let { state -> movedCarousel(files, state, step) }
+        // Saved first, so a failed save keeps the card showing that the next tap moves from.
+        files.readState()?.let { state -> files.writeState(state.copy(current = (state.current + step).mod(state.cards.size))) }
+        val redraw = waiting[notificationId]
+        if (redraw != null) {
+            redraw.step = step
+            redraw.done += finish
+        } else {
+            waiting[notificationId] = Redraw(step, mutableListOf(finish))
+            redrawWhenDue(notificationId)
+        }
+    }
+
+    /** Removes the carousel, from a swipe or a tap, and drops any redraw still waiting for it. */
+    fun close(notificationId: Int, onDone: () -> Unit = {}) = enqueue(onDone) { finish ->
+        notificationManager.cancel(NOTIFICATION_TAG, notificationId)
+        PushCarouselFiles.of(context, notificationId).delete()
+        waiting.remove(notificationId)?.done?.forEach { it() }
+        finish()
+    }
+
+    /**
+     * Android drops an app's notification updates beyond 5 a second, which would leave the card showing behind the
+     * saved one. So redraws of every carousel go out at least [MIN_REDRAW_INTERVAL_MS] apart, and taps in between
+     * share the next one.
+     */
+    private fun redrawWhenDue(notificationId: Int) {
+        val redraw = waiting[notificationId] ?: return
+        val wait = lastRedrawAt?.let { it + MIN_REDRAW_INTERVAL_MS - SystemClock.elapsedRealtime() } ?: 0
+        if (wait > 0) {
+            timer.postDelayed({ queue.trySend(Runnable { redrawWhenDue(notificationId) }) }, wait)
+            return
+        }
+        waiting.remove(notificationId)
+        try {
+            redraw(notificationId, redraw.step)
+        } catch (e: Exception) {
+            SDKComponent.pushLogger.logPushCarouselUpdateFailed(e)
+        } finally {
+            redraw.done.forEach { it() }
+        }
+    }
+
+    private fun redraw(notificationId: Int, step: Int) {
+        val files = PushCarouselFiles.of(context, notificationId)
+        val saved = files.readState()
+        val card = saved?.let { cardToDraw(files, it, step) }
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
-        val shown = notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId } ?: return@enqueue
-        if (moved == null) {
+        val shown = notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId }
+        if (shown == null) {
+            files.delete()
+            return
+        }
+        lastRedrawAt = SystemClock.elapsedRealtime()
+        if (card == null) {
             // Without its state, or with fewer than two images left, the carousel can't move, so it becomes an ordinary notification.
             notificationManager.notify(NOTIFICATION_TAG, notificationId, ordinary(shown.notification))
-            return@enqueue
+            return
         }
-        val (state, notification) = moved
-        // Saved first, so a failed save keeps the card showing that the next tap moves from.
-        files.writeState(state)
+        val (state, view) = card
+        if (state != saved) files.writeState(state)
+        // A copy of the posted notification keeps the host's changes, the post time and alerting only once, without calling the host again.
+        val notification = Notification.Builder.recoverBuilder(context, shown.notification).setCustomBigContentView(view).build()
         notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
     }
 
-    /** Removes the carousel, from a swipe or a tap, and stops any redraw still queued for it. */
-    fun close(notificationId: Int, onDone: () -> Unit = {}) = enqueue(onDone) {
-        notificationManager.cancel(NOTIFICATION_TAG, notificationId)
-        PushCarouselFiles.of(context, notificationId).delete()
-    }
-
-    /** [state] moved by [step], with its notification. Null when fewer than two cards can still be drawn. */
-    private fun movedCarousel(files: PushCarouselFiles, state: PushCarouselFiles.State, step: Int): Pair<PushCarouselFiles.State, Notification>? {
+    /** The view of [state]'s card, or of the next one in [step]'s direction whose image is still there. Null when fewer than two can be drawn. */
+    private fun cardToDraw(files: PushCarouselFiles, state: PushCarouselFiles.State, step: Int): Pair<PushCarouselFiles.State, RemoteViews>? {
         val carousel = PushCarousel.parse(state.data[PushCarousel.DATA_KEY]) ?: return null
-        var moved = state.copy(current = (state.current + step).mod(state.cards.size))
+        val payload = payload(state.data)
+        var drawn = state
         while (true) {
-            compose(files, carousel, moved)?.let { notification -> return moved to notification }
+            cardView(files, carousel, drawn, payload)?.let { view -> return drawn to view }
             // The system can delete cached files while a carousel shows, so drop a card whose image is gone and try the next.
-            if (moved.cards.size <= PushCarousel.MIN_CARDS) return null
-            val remaining = moved.cards - moved.cards[moved.current]
-            val from = if (step > 0) moved.current - 1 else moved.current
-            moved = moved.copy(cards = remaining, current = (from + step).mod(remaining.size))
+            if (drawn.cards.size <= PushCarousel.MIN_CARDS) return null
+            val remaining = drawn.cards - drawn.cards[drawn.current]
+            val from = if (step > 0) drawn.current - 1 else drawn.current
+            drawn = drawn.copy(cards = remaining, current = (from + step).mod(remaining.size))
         }
     }
 
@@ -107,14 +165,14 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             .setStyle(Notification.BigTextStyle().bigText(carousel.extras.getCharSequence(Notification.EXTRA_TEXT)))
             .build()
 
-    private fun enqueue(onDone: () -> Unit, task: () -> Unit) {
+    /** Runs [task] on the queue. The task calls the finish it's given when its work is done; a failure calls it at once. */
+    private fun enqueue(onDone: () -> Unit, task: (finish: () -> Unit) -> Unit) {
         queue.trySend(
             Runnable {
                 try {
-                    task()
+                    task(onDone)
                 } catch (e: Exception) {
                     SDKComponent.pushLogger.logPushCarouselUpdateFailed(e)
-                } finally {
                     onDone()
                 }
             }
@@ -124,37 +182,30 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     private fun showing(): Set<Int> =
         notificationManager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.map { it.id }.toSet()
 
-    private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State): Notification? {
-        val index = state.cards[state.current]
-        // Cropped from the center to 2:1, the shape iOS shows, and decoded no wider than the screen. The card shows all of it.
-        val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
-        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
-            ?.let(::eightBitColor) ?: return null
-        val data = state.data
-        val title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty()
-        val body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
-        val payload = CustomerIOParsedPushPayload(
-            extras = Bundle().apply { data.forEach { (key, value) -> putString(key, value) } },
-            deepLink = data[CustomerIOPushNotificationHandler.DEEP_LINK_KEY],
-            cioDeliveryId = data[PushTrackingUtil.DELIVERY_ID_KEY].orEmpty(),
-            cioDeliveryToken = data[PushTrackingUtil.DELIVERY_TOKEN_KEY].orEmpty(),
-            title = title,
-            body = body
-        )
+    private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State, channelId: String): Notification? {
+        val payload = payload(state.data)
+        val view = cardView(files, carousel, state, payload) ?: return null
         // No large icon: from Android 12 the expanded view keeps room for it, which halves the card image.
-        val builder = context.pushNotificationBuilder(state.channelId, title, body, context.defaultPushSmallIcon(), context.defaultPushColor())
-            // A redraw keeps the arrival time.
-            .setWhen(state.postedAt)
+        val builder = context.pushNotificationBuilder(channelId, payload.title, payload.body, context.defaultPushSmallIcon(), context.defaultPushColor())
         SDKComponent.pushModuleConfig.notificationCallback?.onNotificationComposed(payload, builder)
-        // Set after the host's callback, since the carousel doesn't work without them and a redraw must not alert again.
+        // Set after the host's callback, since the carousel doesn't work without them.
         return builder
             .setOnlyAlertOnce(true)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
-            .setCustomBigContentView(cardView(files.notificationId, carousel.cards[index], state, picture, payload))
+            .setCustomBigContentView(view)
             .setContentIntent(openIntent(files.notificationId, payload, cardId = null))
             .setDeleteIntent(broadcast(files.notificationId, ACTION_DISMISS))
             .build()
     }
+
+    private fun payload(data: Map<String, String>) = CustomerIOParsedPushPayload(
+        extras = Bundle().apply { data.forEach { (key, value) -> putString(key, value) } },
+        deepLink = data[CustomerIOPushNotificationHandler.DEEP_LINK_KEY],
+        cioDeliveryId = data[PushTrackingUtil.DELIVERY_ID_KEY].orEmpty(),
+        cioDeliveryToken = data[PushTrackingUtil.DELIVERY_TOKEN_KEY].orEmpty(),
+        title = data[CustomerIOPushNotificationHandler.TITLE_KEY].orEmpty(),
+        body = data[CustomerIOPushNotificationHandler.BODY_KEY].orEmpty()
+    )
 
     /** [picture] at 4 bytes a pixel. A 16-bit image decodes to 8, which puts a full-width card over Android's custom view size warning. */
     private fun eightBitColor(picture: Bitmap): Bitmap {
@@ -162,13 +213,20 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         return picture.copy(Bitmap.Config.ARGB_8888, false)?.also { picture.recycle() } ?: picture
     }
 
+    /** [state]'s card, or null when its image is gone or won't decode. */
     private fun cardView(
-        notificationId: Int,
-        card: PushCarousel.Card,
+        files: PushCarouselFiles,
+        carousel: PushCarousel,
         state: PushCarouselFiles.State,
-        picture: Bitmap,
         payload: CustomerIOParsedPushPayload
-    ): RemoteViews {
+    ): RemoteViews? {
+        val index = state.cards[state.current]
+        // Cropped from the center to 2:1, the shape iOS shows, and decoded no wider than the screen. The card shows all of it.
+        val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
+        val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
+            ?.let(::eightBitColor) ?: return null
+        val card = carousel.cards[index]
+        val notificationId = files.notificationId
         val position = state.current + 1
         return RemoteViews(context.packageName, R.layout.cio_push_carousel).apply {
             setImageViewBitmap(R.id.cio_push_carousel_image, picture)
@@ -226,6 +284,8 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
         private const val URI_SCHEME = "cio-push-carousel"
         private const val PENDING_INTENT_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        private const val MIN_REDRAW_INTERVAL_MS = 250L
 
         // 960 x 480 ARGB_8888 is 1,843,200 bytes. Android warns that a custom notification view over 2,000,000
         // bytes of bitmaps may be stripped.

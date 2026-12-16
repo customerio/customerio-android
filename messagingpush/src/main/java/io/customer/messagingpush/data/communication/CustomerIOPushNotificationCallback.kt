@@ -32,8 +32,8 @@ interface CustomerIOPushNotificationCallback {
      * allowed as it can affect tracking and other metrics. Please override
      * [onNotificationClicked] instead to launch desired intent(s).
      * <p/>
-     * For a push carousel it is called again each time the user moves to another card, so make the same
-     * changes on every call. The SDK sets the carousel's style, views and intents after it.
+     * For a push carousel it is called once, when the carousel is first shown. Moving to another card keeps
+     * its changes. The SDK sets the carousel's style, views and intents after it.
      * <p/>
      * @see [onNotificationClicked] to override click action
      *

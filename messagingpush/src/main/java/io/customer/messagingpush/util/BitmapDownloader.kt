@@ -44,6 +44,8 @@ internal object BitmapDownloader {
      * Returns false when the transfer fails or the file doesn't decode.
      */
     fun downloadToFile(imageUrl: String, file: File, deadline: Long): Boolean = try {
+        // Checked before opening the file, which empties it: a download that only starts after the deadline leaves it alone.
+        remainingMillis(deadline)
         file.outputStream().use { output -> transfer(imageUrl, output, deadline) }
         // Decoded in full at a small size: a header can read fine while the pixels don't, as with CMYK JPEGs.
         decodeFile(file, VALIDATION_SIZE_PX, VALIDATION_SIZE_PX)?.also { it.recycle() } != null

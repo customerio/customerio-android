@@ -181,6 +181,19 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun next_givenPositionCannotBeSaved_expectCardKeptUntilItCanBe() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+        val blocker = File(applicationMock.cacheDir, "cio_push_carousels/${"delivery-id".hashCode()}/state.json.partial").apply { mkdirs() }
+
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        val whileSavingFails = expandedCarousel().imageColor()
+        blocker.delete()
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        listOf(whileSavingFails, expandedCarousel().imageColor()) shouldBeEqualTo listOf(Color.RED, Color.BLUE)
+    }
+
+    @Test
     fun handleMessage_givenCardImageStallsMidTransfer_expectFallbackShownByTheDeadline() {
         (SDKComponent.dispatchersProvider as DispatchersProviderStub).setRealDispatchers()
         val started = System.nanoTime()
@@ -282,9 +295,10 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun dismiss_givenARedrawShowedTheCarouselAgain_expectCarouselRemoved() {
+    fun dismiss_givenCarouselStillShowing_expectCarouselRemoved() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
 
+        // A swipe removes the notification before its delete intent arrives, so it only shows here if a redraw posted it again.
         carousel().deleteIntent.send()
         shadowOf(Looper.getMainLooper()).idle()
 

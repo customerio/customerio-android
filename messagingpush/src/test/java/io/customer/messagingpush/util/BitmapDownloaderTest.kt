@@ -127,6 +127,16 @@ internal class BitmapDownloaderTest : IntegrationTest() {
     }
 
     @Test
+    fun downloadToFile_whenItStartsAfterTheDeadline_thenLeavesTheFileAsItIs() {
+        val file = temporaryFolder.newFile("card-0").apply { writeText("a later download's image") }
+
+        val downloaded = BitmapDownloader.downloadToFile("https://example.com/card.png", file, deadline = System.nanoTime() - 1)
+
+        assertEquals(false, downloaded)
+        assertEquals("a later download's image", file.readText())
+    }
+
+    @Test
     fun decodeFile_whenCachedImageIsFullSize_thenDecodesToTargetSize() {
         val file = temporaryFolder.newFile("cached.png").apply { writeBytes(compressedImage()) }
 

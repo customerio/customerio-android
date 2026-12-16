@@ -76,8 +76,9 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             return@enqueue
         }
         val (state, notification) = moved
-        notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
+        // Saved first, so a failed save keeps the card showing that the next tap moves from.
         files.writeState(state)
+        notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
     }
 
     /** Removes the carousel, from a swipe or a tap, and stops any redraw still queued for it. */
@@ -125,9 +126,9 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State): Notification? {
         val index = state.cards[state.current]
-        // Decoded 2:1, the image shape iOS shows, no wider than the screen and cropped from the center. The image view fills
-        // the notification's width at 150dp tall to fit Android's expanded height, so a phone shows about the whole image,
-        // a narrow phone crops its sides and a tablet's wider notification shows its middle band.
+        // Decoded 2:1, the image shape iOS shows, no wider than the screen and cropped from the center. The image view is as
+        // wide as the notification and 150dp tall to fit Android's expanded height, so a notification wider than 300dp shows
+        // the image's middle band and a narrower one crops its sides.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
         val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
             ?.let(::eightBitColor) ?: return null

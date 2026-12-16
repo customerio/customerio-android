@@ -118,7 +118,7 @@ internal object BitmapDownloader {
 
     /**
      * Crops the center to the [maxWidth]:[maxHeight] shape before scaling, so a wide logo fills the square large-icon
-     * slot and a square or tall image fills a 2:1 carousel card.
+     * slot and a square or tall image fills a carousel card's 2:1 image.
      */
     fun cropCenter(bitmap: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
         val crop = centerRect(bitmap.width, bitmap.height, maxWidth, maxHeight)

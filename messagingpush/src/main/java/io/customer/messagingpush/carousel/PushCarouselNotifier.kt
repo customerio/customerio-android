@@ -11,9 +11,10 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
+import androidx.core.os.bundleOf
 import io.customer.messagingpush.CustomerIOPushNotificationHandler
 import io.customer.messagingpush.R
-import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushModuleConfig
@@ -124,7 +125,9 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
 
     private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State): Notification? {
         val index = state.cards[state.current]
-        // Cards are 2:1, decoded no wider than the screen and cropped from the center to fill the card, as on iOS.
+        // Decoded 2:1, the image shape iOS shows, no wider than the screen and cropped from the center. The image view fills
+        // the notification's width at 150dp tall to fit Android's expanded height, so a phone shows about the whole image,
+        // a narrow phone crops its sides and a tablet's wider notification shows its middle band.
         val width = context.resources.displayMetrics.widthPixels.coerceIn(1, MAX_CARD_WIDTH_PX)
         val picture = BitmapDownloader.decodeFile(files.card(index), width, width / 2, centerCrop = true)
             ?.let(::eightBitColor) ?: return null
@@ -197,14 +200,14 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         setViewVisibility(viewId, if (text == null) View.GONE else View.VISIBLE)
     }
 
-    private fun openIntent(notificationId: Int, payload: CustomerIOParsedPushPayload, cardId: String?): PendingIntent {
-        val intent = Intent(context, NotificationClickReceiverActivity::class.java)
-            // Intents that differ only in extras share one PendingIntent, so each target gets its own data.
-            .setData("$URI_SCHEME://$notificationId/open/${cardId.orEmpty()}".toUri())
-            .putExtra(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA, payload)
-            .putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-        return PendingIntent.getActivity(context, notificationId, intent, PENDING_INTENT_FLAGS)
-    }
+    private fun openIntent(notificationId: Int, payload: CustomerIOParsedPushPayload, cardId: String?): PendingIntent =
+        createIntentForNotificationClick(
+            context,
+            requestCode = notificationId,
+            payload = payload,
+            data = "$URI_SCHEME://$notificationId/open/${cardId.orEmpty()}".toUri(),
+            extras = bundleOf(EXTRA_NOTIFICATION_ID to notificationId)
+        )
 
     private fun broadcast(notificationId: Int, action: String, step: Int = 0): PendingIntent {
         val intent = Intent(context, PushCarouselReceiver::class.java)

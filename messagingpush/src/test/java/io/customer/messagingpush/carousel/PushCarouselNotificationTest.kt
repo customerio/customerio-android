@@ -197,6 +197,19 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun next_givenAppProcessRestartedBeforeSdkSetup_expectNextCard() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        val firstCard = expandedCarousel()
+        // A carousel outlives its process. The tap can start a new one before the app sets up the SDK.
+        SDKComponent.reset()
+        SDKComponent.overrideDependency<DispatchersProvider>(DispatchersProviderStub())
+
+        firstCard.tap(R.id.cio_push_carousel_next)
+
+        expandedCarousel().imageColor() shouldBeEqualTo Color.BLUE
+    }
+
+    @Test
     fun next_givenTwoTapsBeforeRedraw_expectTwoCardsMoved() {
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
         val firstCard = expandedCarousel()

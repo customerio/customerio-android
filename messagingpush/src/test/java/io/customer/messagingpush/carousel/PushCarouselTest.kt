@@ -56,22 +56,14 @@ class PushCarouselTest : JUnitTest() {
         ).forEach { json -> PushCarousel.parse(json) shouldBeEqualTo null }
     }
 
+    // The contract fixtures cover the other entries that are left out.
     @Test
-    fun parse_givenEntriesTheSdkCantDraw_expectThemLeftOutAndTheRestInOrder() {
+    fun parse_givenNullEntry_expectItLeftOut() {
         val carousel = PushCarousel.parse(
-            """{"v":1,"cards":[
-                {"id":"p-1","image":"https://cdn.example.com/1.png"},
-                "p-2",
-                {"id":"p-3","title":"No image"},
-                {"id":"p-4","image":4},
-                {"id":"p-5","image":"https://cdn.example.com/5.png"},
-                {"id":"p-6","image":"  "},
-                null,
-                {"id":"p-7","image":"https://cdn.example.com/7.png"}
-            ]}"""
+            """{"v":1,"cards":[{"id":"p-1","image":"https://cdn.example.com/1.png"},null,{"id":"p-2","image":"https://cdn.example.com/2.png"}]}"""
         )
 
-        carousel?.cards?.map { it.id } shouldBeEqualTo listOf("p-1", "p-5", "p-7")
+        carousel?.cards?.map { it.id } shouldBeEqualTo listOf("p-1", "p-2")
     }
 
     @Test

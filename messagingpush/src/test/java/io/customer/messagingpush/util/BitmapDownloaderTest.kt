@@ -158,7 +158,7 @@ internal class BitmapDownloaderTest : IntegrationTest() {
     }
 
     @Test
-    fun decodeFile_whenTwoByOneImageIsCenterCropped_thenMatchesThePlainDecode() {
+    fun decodeFile_whenTwoByOneImageIsCenterCropped_thenDecodesToTheSameSizeAsThePlainDecode() {
         val file = imageFile(1920, 960)
 
         val cropped = BitmapDownloader.decodeFile(file, 960, 480, centerCrop = true)

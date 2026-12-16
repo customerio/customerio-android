@@ -171,8 +171,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     @Test
     fun handleMessage_givenCarouselStateCannotBeSaved_expectRichPushWithFallbackImageAndFilesDeleted() {
         val files = File(applicationMock.cacheDir, "cio_push_carousels/${"delivery-id".hashCode()}")
-        // A folder in the state file's place makes saving it fail, as a full disk would.
-        File(files, "state.json.partial").mkdirs()
+        // A folder in the state file's place lets the state be written but not renamed into place.
+        File(files, "state.json/taken").mkdirs()
 
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
 

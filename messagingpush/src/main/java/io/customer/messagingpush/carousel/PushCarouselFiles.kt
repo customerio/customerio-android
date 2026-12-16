@@ -4,6 +4,7 @@ import android.content.Context
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.sdk.core.di.SDKComponent
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -67,7 +68,7 @@ internal class PushCarouselFiles private constructor(val notificationId: Int, pr
         // Renamed into place so a reader never sees half a file.
         val partial = File(dir, "$STATE_FILE.partial")
         partial.writeText(Json.encodeToString(State.serializer(), state))
-        partial.renameTo(stateFile())
+        if (!partial.renameTo(stateFile())) throw IOException("Couldn't save the push carousel's state")
     }
 
     fun delete() {

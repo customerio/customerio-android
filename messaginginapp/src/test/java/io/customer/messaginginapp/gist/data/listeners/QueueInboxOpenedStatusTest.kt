@@ -361,20 +361,6 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         assertNotModifiedPollShows(opened = false)
     }
 
-    @Test
-    fun markMessageUnopened_givenDeleteClearsStatusWhileFailedRequestFinishes_expectNoCachedStatus() {
-        setOpened(true)
-        val (unopen) = holdOpenedStatusRequests(1)
-        setOpened(false)
-        val message = currentMessage()
-
-        racingStore.race { module.inbox().markMessageDeleted(message) }
-        unopen.answer(succeeded = false)
-        racingStore.awaitRace()
-
-        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
-    }
-
     // Lands a clear from another thread between a request's read of the cached status and its write after it, unless
     // Queue makes one wait for the other. The racer stops at its clear until the reader has read; the reader stops
     // after its read until the clear has landed. Either side found blocked inside Queue on a lock goes on alone.

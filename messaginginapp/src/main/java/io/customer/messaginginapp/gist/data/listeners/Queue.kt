@@ -645,9 +645,7 @@ internal class Queue(
         }
     }
 
-    // No cached status while requests are in flight means a fresh fetch or a delete cleared it after they
-    // started: the server's flag is current, so a value confirmed before then must not be restored. Its generation
-    // stays, so a success older than it can't take its place either
+    // A cleared cache means a fresh poll or delete superseded the confirmed value; keep its generation so an older success can't replace it.
     private fun pendingOpenedStatusRequests(queueId: String): OpenedStatusRequests? =
         openedStatusRequests[queueId]?.apply {
             if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) confirmed = null

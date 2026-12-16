@@ -3,6 +3,7 @@ package io.customer.messagingpush
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.RingtoneManager
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
@@ -56,6 +57,10 @@ internal class CustomerIOPushNotificationHandler(
         const val BODY_KEY = "body"
 
         const val NOTIFICATION_REQUEST_CODE = "requestCode"
+        private const val FCM_METADATA_DEFAULT_NOTIFICATION_ICON =
+            "com.google.firebase.messaging.default_notification_icon"
+        private const val FCM_METADATA_DEFAULT_NOTIFICATION_COLOR =
+            "com.google.firebase.messaging.default_notification_color"
         private const val MAX_BIG_PICTURE_DIMENSION_PX = 1024
         private const val MAX_LARGE_ICON_DP = 64
     }
@@ -159,10 +164,16 @@ internal class CustomerIOPushNotificationHandler(
         @DrawableRes
         val smallIcon: Int =
             remoteMessage.notification?.icon?.let { iconName -> context.getDrawableByName(iconName) }
-                ?: context.defaultPushSmallIcon(appMetaData)
+                ?: appMetaData?.getMetaDataResource(name = FCM_METADATA_DEFAULT_NOTIFICATION_ICON)
+                ?: context.applicationInfo.icon
 
         @ColorInt
-        val tintColor: Int? = remoteMessage.notification?.color?.toColorOrNull() ?: context.defaultPushColor(appMetaData)
+        val tintColor: Int? =
+            remoteMessage.notification?.color?.toColorOrNull()
+                ?: appMetaData?.getMetaDataResource(name = FCM_METADATA_DEFAULT_NOTIFICATION_COLOR)
+                    ?.let { id -> context.getColorOrNull(id) }
+                ?: appMetaData?.getMetaDataString(name = FCM_METADATA_DEFAULT_NOTIFICATION_COLOR)
+                    ?.toColorOrNull()
 
         // set title and body
         val title = bundle.getString(TITLE_KEY) ?: remoteMessage.notification?.title ?: ""
@@ -208,6 +219,16 @@ internal class CustomerIOPushNotificationHandler(
             notificationManager = notificationManager
         )
 
+        // A carousel gets a builder of its own, since it can still fall back to this rich push after the app's callback changed it.
+        fun pushBuilder() = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(smallIcon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+            .setTicker(applicationName)
+            .apply { tintColor?.let { color -> setColor(color) } }
+
         val display = context.resources.displayMetrics
         val maxPictureWidth = display.widthPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
         val maxPictureHeight = display.heightPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
@@ -229,8 +250,7 @@ internal class CustomerIOPushNotificationHandler(
                 val downloads = files.download(carousel, fallbackImageUrl = imageUrl, deadline)
                 // A card whose image fails is left out, as long as two cards remain to move between.
                 if (downloads.cards.size < carousel.cards.size) pushLogger.logPushCarouselCardsLeftOut(carousel.cards.size - downloads.cards.size)
-                val builder = context.pushNotificationBuilder(channelId, title, body, smallIcon, tintColor)
-                if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, title, body, builder)) return
+                if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, title, body, pushBuilder())) return
                 pushLogger.logShowingPushCarouselFallback("fewer than two cards could be downloaded and drawn, or posting failed")
                 // When the cache can't take the image, as when storage is full, it's fetched into memory the way a rich push does, by the same deadline.
                 val fallbackImage = downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
@@ -246,7 +266,7 @@ internal class CustomerIOPushNotificationHandler(
         val requestCode = abs(System.currentTimeMillis().toInt())
         bundle.putInt(NOTIFICATION_REQUEST_CODE, requestCode)
 
-        val notificationBuilder = context.pushNotificationBuilder(channelId, title, body, smallIcon, tintColor)
+        val notificationBuilder = pushBuilder()
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
         picture?.let { addImage(context, it, notificationBuilder, body) }
 

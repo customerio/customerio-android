@@ -339,7 +339,7 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         firstCard.tap(R.id.cio_push_carousel_next)
 
         shownNotifications() shouldBeEqualTo emptyList()
-        File(applicationMock.cacheDir, "cio_push_carousels").list().orEmpty().toList() shouldBeEqualTo emptyList()
+        carouselFiles() shouldBeEqualTo emptyList()
     }
 
     @Test
@@ -420,6 +420,7 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
 
         opened.deepLink shouldBeEqualTo "app://picks"
         shownNotifications() shouldBeEqualTo emptyList()
+        carouselFiles() shouldBeEqualTo emptyList()
         pushOpens() shouldBeEqualTo
             listOf(Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-2"))
     }
@@ -454,8 +455,46 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
 
         opened.deepLink shouldBeEqualTo "app://picks"
         shownNotifications() shouldBeEqualTo emptyList()
+        carouselFiles() shouldBeEqualTo emptyList()
         pushOpens() shouldBeEqualTo
             listOf(Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token"))
+    }
+
+    @Test
+    fun tapNotification_givenAndroidClosedItFirst_expectItsFilesDeleted() {
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        // Android closes a tapped push that auto-cancels, sometimes before the tap reaches the app.
+        carousel().contentIntent.send()
+        carouselNotification().let { tapped -> notificationManager.cancel(tapped.tag, tapped.id) }
+
+        openNextStartedActivity()
+
+        carouselFiles() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun tap_givenAppTurnedAutoCancelOff_expectCarouselKeptMovingUntilSwipedAway() {
+        onNotificationComposed { builder -> builder.setAutoCancel(false) }
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+
+        expandedCarousel().tap(R.id.cio_push_carousel_card)
+        openNextStartedActivity()
+        carousel().contentIntent.send()
+        openNextStartedActivity()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        val cardAfterTaps = expandedCarousel().text(R.id.cio_push_carousel_indicator)
+        carousel().deleteIntent.send()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        cardAfterTaps shouldBeEqualTo "1 / 2"
+        pushOpens() shouldBeEqualTo listOf(
+            Event.TrackPushCarouselCardOpenedEvent(deliveryId = "delivery-id", deviceToken = "delivery-token", cardId = "p-2"),
+            Event.TrackPushMetricEvent(deliveryId = "delivery-id", event = Metric.Opened, deviceToken = "delivery-token")
+        )
+        shownNotifications() shouldBeEqualTo emptyList()
+        carouselFiles() shouldBeEqualTo emptyList()
     }
 
     @Test
@@ -629,6 +668,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     private fun evictFromCache(fileName: String) {
         File(applicationMock.cacheDir, "cio_push_carousels").walk().filter { it.name == fileName }.forEach { it.delete() }
     }
+
+    private fun carouselFiles(): List<String> = File(applicationMock.cacheDir, "cio_push_carousels").list().orEmpty().toList()
 
     private fun shownNotifications(): List<Notification> = shadowOf(notificationManager).activeNotifications.map { it.notification }
 

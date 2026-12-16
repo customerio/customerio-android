@@ -42,9 +42,8 @@ class NotificationClickReceiverActivity : Activity(), TrackableScreen {
             // This should never happen ideally
             logger.logNotificationActivityStartedWithInvalidIntent()
         } else {
-            // A tap on a carousel's card leaves the notification up, and any tap leaves its card images behind.
             if (data.hasExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID)) {
-                diGraph.pushCarouselNotifier.close(data.getIntExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID, 0))
+                diGraph.pushCarouselNotifier.closeAfterTap(data.getIntExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID, 0))
             }
             diGraph.pushMessageProcessor.processNotificationClick(
                 activityContext = this,

@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.service.notification.StatusBarNotification
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -101,12 +102,27 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         }
     }
 
-    /** Removes the carousel, from a swipe or a tap, and drops any redraw still waiting for it. */
-    fun close(notificationId: Int, onDone: () -> Unit = {}) = enqueue(onDone) { finish ->
+    /** Removes the carousel after it's swiped away or cleared. */
+    fun close(notificationId: Int, onDone: () -> Unit) = enqueue(onDone) { finish ->
+        remove(notificationId)
+        finish()
+    }
+
+    /**
+     * Closes the carousel after a tap on it or a card, unless the app turned auto-cancel off, as for any push. Android
+     * closes a push itself only for a tap outside its custom views, and never deletes the carousel's files.
+     */
+    fun closeAfterTap(notificationId: Int) = enqueue(onDone = {}) { finish ->
+        val autoCancel = shown(notificationId)?.let { it.notification.flags and Notification.FLAG_AUTO_CANCEL != 0 } ?: true
+        if (autoCancel) remove(notificationId)
+        finish()
+    }
+
+    /** Cancels the carousel, deletes its files, and drops any redraw still waiting for it. */
+    private fun remove(notificationId: Int) {
         notificationManager.cancel(NOTIFICATION_TAG, notificationId)
         PushCarouselFiles.of(context, notificationId).delete()
         waiting.remove(notificationId)?.done?.forEach { it() }
-        finish()
     }
 
     /**
@@ -136,7 +152,7 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
         val saved = files.readState()
         val view = saved?.let { cardToDraw(files, it, step) }?.takeIf { (state, _) -> state == saved || save(files, state) }?.second
         // A swipe removes the notification before its delete intent reaches close(), so ask the system just before posting.
-        val shown = notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId }
+        val shown = shown(notificationId)
         if (shown == null) {
             files.delete()
             return
@@ -200,6 +216,9 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             }
         )
     }
+
+    private fun shown(notificationId: Int): StatusBarNotification? =
+        notificationManager.activeNotifications.find { it.tag == NOTIFICATION_TAG && it.id == notificationId }
 
     private fun showing(): Set<Int> =
         notificationManager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.map { it.id }.toSet()

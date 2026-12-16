@@ -483,15 +483,20 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
-    fun next_givenHostCustomizesTheNotification_expectCustomizationKeptAndCarouselControlsKept() {
+    fun next_givenHostCustomizesTheNotification_expectHostCalledOnlyAtPostAndItsChangesKept() {
         val hostIntent = PendingIntent.getActivity(applicationMock, 0, Intent(), PendingIntent.FLAG_IMMUTABLE)
-        onNotificationComposed { builder -> builder.setColor(Color.MAGENTA).setContentIntent(hostIntent).setOnlyAlertOnce(false) }
+        var composed = 0
+        onNotificationComposed { builder ->
+            composed++
+            builder.setColor(Color.MAGENTA).setContentIntent(hostIntent).setOnlyAlertOnce(false)
+        }
         receive(card("p-1", Color.RED), card("p-2", Color.BLUE))
         val postedAt = carousel().`when`
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
 
         expandedCarousel().tap(R.id.cio_push_carousel_next)
 
+        composed shouldBeEqualTo 1
         carousel().`when` shouldBeEqualTo postedAt
         carousel().color shouldBeEqualTo Color.MAGENTA
         carousel().contentIntent shouldNotBeEqualTo hostIntent

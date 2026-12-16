@@ -147,27 +147,14 @@ internal class BitmapDownloaderTest : IntegrationTest() {
     }
 
     @Test
-    fun decodeFile_whenSquareImageIsCenterCropped_thenFillsTheTwoByOneTarget() {
-        val result = BitmapDownloader.decodeFile(imageFile(1080, 1080), 960, 480, centerCrop = true)
+    fun decodeFile_whenLargeSquarePortraitOrWideImageIsCenterCropped_thenFillsTheTwoByOneTarget() {
+        val shapes = listOf(1080 to 1080, 1080 to 1920, 3000 to 1000)
 
-        assertEquals(960, result?.width)
-        assertEquals(480, result?.height)
-    }
+        val decoded = shapes.map { (width, height) ->
+            BitmapDownloader.decodeFile(imageFile(width, height), 960, 480, centerCrop = true)?.let { it.width to it.height }
+        }
 
-    @Test
-    fun decodeFile_whenPortraitImageIsCenterCropped_thenFillsTheTwoByOneTarget() {
-        val result = BitmapDownloader.decodeFile(imageFile(1080, 1920), 960, 480, centerCrop = true)
-
-        assertEquals(960, result?.width)
-        assertEquals(480, result?.height)
-    }
-
-    @Test
-    fun decodeFile_whenWideImageIsCenterCropped_thenFillsTheTwoByOneTarget() {
-        val result = BitmapDownloader.decodeFile(imageFile(3000, 1000), 960, 480, centerCrop = true)
-
-        assertEquals(960, result?.width)
-        assertEquals(480, result?.height)
+        assertEquals(List(shapes.size) { 960 to 480 }, decoded)
     }
 
     @Test

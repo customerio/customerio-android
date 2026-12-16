@@ -133,17 +133,18 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
             files.delete()
             return
         }
-        lastRedrawAt = SystemClock.elapsedRealtime()
-        if (card == null) {
+        val notification = if (card == null) {
             // Without its state, or with fewer than two images left, the carousel can't move, so it becomes an ordinary notification.
-            notificationManager.notify(NOTIFICATION_TAG, notificationId, ordinary(shown.notification))
-            return
+            ordinary(shown.notification)
+        } else {
+            val (state, view) = card
+            if (state != saved) files.writeState(state)
+            // A copy of the posted notification keeps the host's changes, the post time and alerting only once, without calling the host again.
+            Notification.Builder.recoverBuilder(context, shown.notification).setCustomBigContentView(view).build()
         }
-        val (state, view) = card
-        if (state != saved) files.writeState(state)
-        // A copy of the posted notification keeps the host's changes, the post time and alerting only once, without calling the host again.
-        val notification = Notification.Builder.recoverBuilder(context, shown.notification).setCustomBigContentView(view).build()
         notificationManager.notify(NOTIFICATION_TAG, notificationId, notification)
+        // Timed from when the update has reached Android, which counts it then, however long the card's picture took to send.
+        lastRedrawAt = SystemClock.elapsedRealtime()
     }
 
     /** The view of [state]'s card, or of the next one in [step]'s direction whose image is still there. Null when fewer than two can be drawn. */

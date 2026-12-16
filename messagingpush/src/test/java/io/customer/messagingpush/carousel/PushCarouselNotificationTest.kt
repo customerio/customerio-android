@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.view.View
 import android.widget.FrameLayout
@@ -43,6 +44,7 @@ import io.customer.sdk.events.Metric
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.spyk
 import io.mockk.unmockkStatic
 import java.io.File
 import java.io.IOException
@@ -63,6 +65,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -265,6 +268,29 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
 
         listOf(beforeTheNextRedraw, expandedCarousel().text(R.id.cio_push_carousel_indicator)) shouldBeEqualTo listOf("2 / 3", "1 / 3")
+    }
+
+    @Test
+    fun next_givenRedrawSlowToReachAndroid_expectTheNextOne250msAfterItArrived() {
+        val arrivedAt = mutableListOf<Long>()
+        var sendTime = Duration.ZERO
+        val manager = spyk(notificationManager)
+        every { manager.notify(any<String>(), any<Int>(), any<Notification>()) } answers {
+            // Android counts an update toward its rate limit when the update arrives, after the card's picture is sent.
+            ShadowSystemClock.advanceBy(sendTime)
+            callOriginal().also { arrivedAt += SystemClock.elapsedRealtime() }
+        }
+        every { applicationMock.getSystemService(Context.NOTIFICATION_SERVICE) } returns manager
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), card("p-3", Color.YELLOW))
+        arrivedAt.clear()
+
+        sendTime = Duration.ofMillis(240)
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        sendTime = Duration.ZERO
+        expandedCarousel().tap(R.id.cio_push_carousel_next)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+
+        arrivedAt.zipWithNext { first, next -> next - first } shouldBeEqualTo listOf(250L)
     }
 
     @Test

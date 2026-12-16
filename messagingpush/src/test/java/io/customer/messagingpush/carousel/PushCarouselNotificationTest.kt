@@ -112,6 +112,20 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     }
 
     @Test
+    fun handleMessage_givenTitleAndColorOnlyInTheNotificationBlock_expectCarouselShowsThem() {
+        // A push with a notification block, sent by hand and received while the app is in the foreground.
+        val notification = mockk<RemoteMessage.Notification>(relaxed = true) {
+            every { title } returns "From the notification"
+            every { color } returns "#FF00FF"
+        }
+        receive(card("p-1", Color.RED), card("p-2", Color.BLUE), data = mapOf("title" to null), notification = notification)
+
+        carousel().extras.getString(Notification.EXTRA_TITLE) shouldBeEqualTo "From the notification"
+        carousel().color shouldBeEqualTo Color.MAGENTA
+        expandedCarousel().description(R.id.cio_push_carousel_indicator) shouldBeEqualTo "From the notification, card 1 of 2"
+    }
+
+    @Test
     fun handleMessage_givenInvalidCarousel_expectRichPushWithFallbackImage() {
         receive(card("p-1", Color.RED))
 
@@ -548,7 +562,13 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
     private fun card(id: String, color: Int, title: String? = null, subtitle: String? = null, link: String? = null) =
         Card(id, images.image(color), title, subtitle, link)
 
-    private fun receive(vararg cards: Card, fallbackImage: String = images.image(Color.GREEN), data: Map<String, String> = emptyMap()) {
+    /** [data] adds to the push's data, and a null value leaves that key out. */
+    private fun receive(
+        vararg cards: Card,
+        fallbackImage: String = images.image(Color.GREEN),
+        data: Map<String, String?> = emptyMap(),
+        notification: RemoteMessage.Notification? = null
+    ) {
         val carousel = buildJsonObject {
             put("v", 1)
             put(
@@ -577,8 +597,8 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
                 "image" to fallbackImage,
                 "link" to "app://picks",
                 PushCarousel.DATA_KEY to carousel.toString()
-            ) + data
-        ).build()
+            ).plus(data).mapNotNull { (key, value) -> value?.let { key to it } }.toMap()
+        ).build().let { message -> if (notification == null) message else spyk(message) { every { this@spyk.notification } returns notification } }
         CustomerIOPushNotificationHandler(lazyOf(mockk(relaxed = true)), message, NotificationChannelCreator())
             .handleMessage(contextMock, true)
     }

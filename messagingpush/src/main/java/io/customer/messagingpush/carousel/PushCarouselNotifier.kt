@@ -21,9 +21,6 @@ import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushModuleConfig
-import io.customer.messagingpush.extensions.defaultPushColor
-import io.customer.messagingpush.extensions.defaultPushSmallIcon
-import io.customer.messagingpush.extensions.pushNotificationBuilder
 import io.customer.messagingpush.util.BitmapDownloader
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
@@ -62,12 +59,23 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     fun filesForNewCarousel(deliveryId: String): PushCarouselFiles =
         PushCarouselFiles.forNewCarousel(context, notificationId = deliveryId.hashCode(), showing = showing())
 
-    /** Shows a carousel that just arrived, with the [cards] whose images downloaded. False when it can't be drawn or posted. */
-    fun post(files: PushCarouselFiles, carousel: PushCarousel, cards: List<Int>, data: Map<String, String>, channelId: String): Boolean {
+    /**
+     * Shows a carousel that just arrived, with the [cards] whose images downloaded. [builder] is the push's notification,
+     * already holding the [title], [body], icon and color the push resolved. False when it can't be drawn or posted.
+     */
+    fun post(
+        files: PushCarouselFiles,
+        carousel: PushCarousel,
+        cards: List<Int>,
+        data: Map<String, String>,
+        title: String,
+        body: String,
+        builder: NotificationCompat.Builder
+    ): Boolean {
         val state = PushCarouselFiles.State(data, cards, current = 0)
         return try {
             files.writeState(state)
-            val notification = compose(files, carousel, state, channelId) ?: return false
+            val notification = compose(files, carousel, state, payload(data).copy(title = title, body = body), builder) ?: return false
             notificationManager.notify(NOTIFICATION_TAG, files.notificationId, notification)
             true
         } catch (e: Exception) {
@@ -196,11 +204,14 @@ internal class PushCarouselNotifier(private val context: Context, dispatchers: D
     private fun showing(): Set<Int> =
         notificationManager.activeNotifications.filter { it.tag == NOTIFICATION_TAG }.map { it.id }.toSet()
 
-    private fun compose(files: PushCarouselFiles, carousel: PushCarousel, state: PushCarouselFiles.State, channelId: String): Notification? {
-        val payload = payload(state.data)
+    private fun compose(
+        files: PushCarouselFiles,
+        carousel: PushCarousel,
+        state: PushCarouselFiles.State,
+        payload: CustomerIOParsedPushPayload,
+        builder: NotificationCompat.Builder
+    ): Notification? {
         val view = cardView(files, carousel, state, payload) ?: return null
-        // No large icon: from Android 12 the expanded view keeps room for it, which halves the card image.
-        val builder = context.pushNotificationBuilder(channelId, payload.title, payload.body, context.defaultPushSmallIcon(), context.defaultPushColor())
         SDKComponent.pushModuleConfig.notificationCallback?.onNotificationComposed(payload, builder)
         // Set after the host's callback, since the carousel doesn't work without them.
         return builder

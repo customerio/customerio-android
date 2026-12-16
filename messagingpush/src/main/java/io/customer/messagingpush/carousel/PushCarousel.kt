@@ -7,7 +7,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
 
 /**
  * A push with several cards, each with its own image, text and link, sent as a JSON string under [DATA_KEY].
@@ -59,7 +58,8 @@ internal data class PushCarousel(val cards: List<Card>) {
                 null
             } ?: return null
             val version = carousel["v"] as? JsonPrimitive
-            if (version == null || version.isString || version.intOrNull != 1) return null
+            // The integer 1 as written, so "1", 1.0 and 1e0 all refuse.
+            if (version == null || version.isString || version.content != "1") return null
             val entries = carousel["cards"] as? JsonArray ?: return null
             if (entries.size > MAX_CARDS) return null
             val cards = entries.filterIsInstance<JsonObject>()

@@ -32,29 +32,26 @@ class PushCarouselTest : JUnitTest() {
         }
     }
 
+    // The contract fixtures cover the other versions, a missing one and a carousel of more than 10 cards.
     @Test
     fun parse_givenCarouselTheSdkCantDrawOrTrack_expectNull() {
-        val card1 = """{"id":"p-1","image":"https://cdn.example.com/1.png"}"""
-        val card2 = """{"id":"p-2","image":"https://cdn.example.com/2.png"}"""
-        val withoutImage = """{"id":"p-3","title":"No image"}"""
+        val cards = """{"id":"p-1","image":"https://cdn.example.com/1.png"},{"id":"p-2","image":"https://cdn.example.com/2.png"}"""
         listOf(
             "https:// is not a carousel",
             """{"v":1,"cards":[""",
-            """[$card1,$card2]""",
-            """{"v":2,"cards":[$card1,$card2]}""",
-            """{"v":"1","cards":[$card1,$card2]}""",
-            """{"v":1.0,"cards":[$card1,$card2]}""",
-            """{"cards":[$card1,$card2]}""",
+            """[$cards]""",
+            """{"v":1e0,"cards":[$cards]}""",
+            """{"v":01,"cards":[$cards]}""",
             """{"v":1}""",
-            """{"v":1,"cards":{"p-1":$card1,"p-2":$card2}}""",
+            """{"v":1,"cards":{"p-1":{"id":"p-1","image":"https://cdn.example.com/1.png"}}}""",
             // More than 10 entries as written, even though only two of them are cards.
-            """{"v":1,"cards":[$card1,$card2,1,2,3,4,5,6,7,8,9]}""",
-            """{"v":1,"cards":[{"image":"https://cdn.example.com/1.png"},$card2]}""",
-            """{"v":1,"cards":[{"id":1,"image":"https://cdn.example.com/1.png"},$card2]}""",
-            """{"v":1,"cards":[{"id":"","image":"https://cdn.example.com/1.png"},$card2]}""",
-            // Ids are checked on every card, including one that's left out.
-            """{"v":1,"cards":[$card1,$card2,{"id":"p-1","title":"No image"}]}""",
-            """{"v":1,"cards":[$card1,$withoutImage,"p-2"]}"""
+            """{"v":1,"cards":[$cards,1,2,3,4,5,6,7,8,9]}""",
+            // Ids are checked on every card, including one that's left out, so two cards that could show don't save it.
+            """{"v":1,"cards":[$cards,{"image":"https://cdn.example.com/3.png"}]}""",
+            """{"v":1,"cards":[$cards,{"id":3,"image":"https://cdn.example.com/3.png"}]}""",
+            """{"v":1,"cards":[$cards,{"id":"","image":"https://cdn.example.com/3.png"}]}""",
+            """{"v":1,"cards":[$cards,{"id":"p-1","title":"No image"}]}""",
+            """{"v":1,"cards":[{"id":"p-1","image":"https://cdn.example.com/1.png"},{"id":"p-2","title":"No image"},"p-3"]}"""
         ).forEach { json -> PushCarousel.parse(json) shouldBeEqualTo null }
     }
 

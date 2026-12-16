@@ -63,7 +63,7 @@ internal object TemplateAssets {
     private fun downloadCached(context: Context, url: String): Bitmap? {
         val cacheDir = File(context.cacheDir, URL_CACHE_DIR).apply { mkdirs() }
         val maxSize = (MAX_REMOTE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-        val cacheFile = File(cacheDir, sha256("v3:$maxSize:$url"))
+        val cacheFile = File(cacheDir, sha256("v4:$maxSize:$url"))
         if (cacheFile.exists()) {
             BitmapDownloader.decodeFile(cacheFile, maxSize, maxSize)?.let { return it }
         }
@@ -73,6 +73,7 @@ internal object TemplateAssets {
             if (saved) {
                 File(cacheDir, sha256(url)).delete()
                 File(cacheDir, sha256("v2:$maxSize:$url")).delete()
+                File(cacheDir, sha256("v3:$maxSize:$url")).delete()
             }
         } catch (e: Exception) {
             SDKComponent.logger.debug("Failed to cache live notification image '$url': ${e.message}")

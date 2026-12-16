@@ -95,7 +95,7 @@ internal class TemplateAssetsTest : IntegrationTest() {
     }
 
     @Test
-    fun toBitmap_whenOldCacheContainsFittedLogo_thenDownloadsSquareAndRemovesOldEntry() {
+    fun toBitmap_whenOldCacheEntriesExist_thenDecodesAgainAndRemovesThem() {
         val source = Bitmap.createBitmap(512, 256, Bitmap.Config.ARGB_8888)
         val encoded = ByteArrayOutputStream()
         source.compress(Bitmap.CompressFormat.PNG, 100, encoded)
@@ -103,19 +103,23 @@ internal class TemplateAssetsTest : IntegrationTest() {
         val imageFile = temporaryFolder.newFile("new-logo.png").apply { writeBytes(encoded.toByteArray()) }
         val url = imageFile.toURI().toURL().toString()
         val size = (64 * contextMock.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-        val oldKey = MessageDigest.getInstance("SHA-256").digest("v2:$size:$url".toByteArray())
-            .joinToString("") { "%02x".format(it) }
         val cacheDir = File(contextMock.cacheDir, "cio_live_notification_assets").apply { mkdirs() }
-        val oldCache = File(cacheDir, oldKey)
-        val fitted = Bitmap.createBitmap(size, size / 2, Bitmap.Config.ARGB_8888)
-        oldCache.outputStream().use { fitted.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        fitted.recycle()
+        // v2 entries were fitted rather than cropped. v3 entries are square but ignored the photo's EXIF orientation.
+        val oldCaches = mapOf("v2" to size / 2, "v3" to size).map { (version, height) ->
+            val key = MessageDigest.getInstance("SHA-256").digest("$version:$size:$url".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            File(cacheDir, key).also { oldCache ->
+                val stale = Bitmap.createBitmap(size, height, Bitmap.Config.ARGB_8888)
+                oldCache.outputStream().use { stale.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                stale.recycle()
+            }
+        }
 
         val result = TemplateAssets.toBitmap(contextMock, LiveNotificationAsset.RemoteUrl(url))
 
         result.shouldNotBeNull()
         assertEquals(size, result.width)
         assertEquals(size, result.height)
-        org.junit.Assert.assertFalse(oldCache.exists())
+        oldCaches.forEach { oldCache -> org.junit.Assert.assertFalse(oldCache.name, oldCache.exists()) }
     }
 }

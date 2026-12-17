@@ -261,9 +261,10 @@ internal class ReplayRegistrar(private val gate: ReplayBoundaryGate) : GeofenceR
 }
 
 /**
- * A requested fix arrives later as a `location.fix` stimulus, so requests are only counted. Replayed
- * fixes never set [lastKnown]: only the host app calls `setLastKnownLocation`, so it would give the
- * SDK an anchor production lacks.
+ * A requested fix arrives later as a `location.fix` stimulus, so requests are only counted. A
+ * delivered fix sets [lastKnown] before geofence hears of it, and a sign-out clears it, as
+ * `LocationTracker` does (`onLocationReceived` stores before publishing; `resetContext` runs before
+ * `ResetEvent`).
  */
 internal class ReplayLocationServices : LocationServices {
     var silentRequestCount = 0
@@ -282,6 +283,16 @@ internal class ReplayLocationServices : LocationServices {
     }
 
     override fun getLastKnownLocation(): LocationCoordinates? = lastKnown
+
+    /** The location module storing a fix it is about to publish. */
+    fun onFixDelivered(latitude: Double, longitude: Double) {
+        lastKnown = LocationCoordinates(latitude = latitude, longitude = longitude)
+    }
+
+    /** The location module's reset, which `clearIdentify` runs before geofence hears of the sign-out. */
+    fun onSignedOut() {
+        lastKnown = null
+    }
 
     override fun setLastKnownLocation(latitude: Double, longitude: Double) {
         lastKnown = LocationCoordinates(latitude = latitude, longitude = longitude)

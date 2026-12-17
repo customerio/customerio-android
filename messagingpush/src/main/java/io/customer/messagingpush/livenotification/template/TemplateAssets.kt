@@ -14,7 +14,6 @@ import io.customer.messagingpush.util.ImageOrientation
 import io.customer.sdk.core.di.SDKComponent
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.InputStream
 import java.security.MessageDigest
 import kotlin.math.roundToInt
 
@@ -31,8 +30,9 @@ internal object TemplateAssets {
         try {
             when (asset) {
                 is LiveNotificationAsset.Drawable -> drawableResToBitmap(context, asset.resId)
-                is LiveNotificationAsset.Bytes -> decodeUpright { ByteArrayInputStream(asset.data) }
-                is LiveNotificationAsset.Resource -> decodeUpright { context.contentResolver.openInputStream(asset.uri) }
+                is LiveNotificationAsset.Bytes -> decodeUpright(asset.data)
+                is LiveNotificationAsset.Resource ->
+                    context.contentResolver.openInputStream(asset.uri)?.use { it.readBytes() }?.let(::decodeUpright)
                 is LiveNotificationAsset.RemoteUrl -> downloadCached(context, asset.url)
             }
         } catch (e: Exception) {
@@ -40,14 +40,11 @@ internal object TemplateAssets {
             null
         }
 
-    /**
-     * Decodes an app-supplied image at its full size, then turns it upright as its EXIF orientation says. The orientation
-     * is read from a second [open], so a stream that can't be read again leaves the image as stored.
-     */
-    private fun decodeUpright(open: () -> InputStream?): Bitmap? {
+    /** Decodes an app-supplied image at its full size, then turns it upright as its EXIF orientation says. */
+    private fun decodeUpright(bytes: ByteArray): Bitmap? {
         val options = BitmapFactory.Options()
-        val bitmap = open()?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-        return ImageOrientation.apply(bitmap, ImageOrientation.read(options.outMimeType, open))
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return ImageOrientation.apply(bitmap, ImageOrientation.read(options.outMimeType) { ByteArrayInputStream(bytes) })
     }
 
     fun drawableResToBitmap(context: Context, @DrawableRes res: Int): Bitmap? {

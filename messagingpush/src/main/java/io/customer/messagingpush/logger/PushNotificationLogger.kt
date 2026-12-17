@@ -184,6 +184,13 @@ internal class PushNotificationLogger(private val logger: Logger) {
         )
     }
 
+    fun logTokenFetchRetryScheduled(error: String, delayMillis: Long) {
+        logger.debug(
+            tag = TAG,
+            message = "Device token fetch failed with transient error $error, retrying in ${delayMillis}ms"
+        )
+    }
+
     fun logShowingPushNotification(message: RemoteMessage) {
         logger.debug(
             tag = TAG,

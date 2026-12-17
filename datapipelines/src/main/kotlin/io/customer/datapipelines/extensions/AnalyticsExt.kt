@@ -3,7 +3,6 @@ package io.customer.datapipelines.extensions
 import android.content.Context
 import com.segment.analytics.kotlin.android.Analytics as AndroidAnalytics
 import com.segment.analytics.kotlin.android.AndroidLogger
-import com.segment.analytics.kotlin.android.AndroidStorageProvider
 import com.segment.analytics.kotlin.android.plugins.AndroidContextPlugin
 import com.segment.analytics.kotlin.android.plugins.AndroidLifecyclePlugin
 import com.segment.analytics.kotlin.core.Analytics
@@ -23,6 +22,7 @@ import io.customer.datapipelines.di.segmentRequestFactory
 import io.customer.datapipelines.di.userJwtUploads
 import io.customer.datapipelines.network.UserJwtRequestFactory
 import io.customer.datapipelines.plugins.CUSTOMER_IO_DATA_PIPELINES
+import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.sdk.core.di.SDKComponent
 import kotlinx.serialization.json.buildJsonObject
 
@@ -81,7 +81,8 @@ internal val uploadHttpConfig: HttpConfig = BackoffConfig().let { backoff ->
 
 /**
  * Segment's Android [Analytics], as `Analytics(writeKey, context, configs)` from Segment's Android
- * library builds it. Tests only: with a [CoroutineConfiguration] registered
+ * library builds it, with queued batches in this SDK's own folder ([CustomerIOStorageProvider]).
+ * Tests only: with a [CoroutineConfiguration] registered
  * ([SDKComponent.segmentCoroutineConfiguration]), Segment runs its work on the threads it gives.
  */
 internal fun createAnalytics(
@@ -90,9 +91,12 @@ internal fun createAnalytics(
     configs: Configuration.() -> Unit
 ): Analytics {
     val coroutineConfig = SDKComponent.segmentCoroutineConfiguration?.invoke()
-        ?: return AndroidAnalytics(writeKey = writeKey, context = context, configs = configs)
+        ?: return AndroidAnalytics(writeKey = writeKey, context = context) {
+            storageProvider = CustomerIOStorageProvider
+            configs()
+        }
     Analytics.setLogger(AndroidLogger())
-    val configuration = Configuration(writeKey = writeKey, application = context, storageProvider = AndroidStorageProvider)
+    val configuration = Configuration(writeKey = writeKey, application = context, storageProvider = CustomerIOStorageProvider)
     configs.invoke(configuration)
     return ConfiguredAnalytics(configuration, coroutineConfig).apply {
         // What Segment's Android builder adds once built (its `startup()` is private). Left out: its

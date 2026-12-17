@@ -42,7 +42,8 @@ internal object InboxSelection {
         return message.topics.any { it.startsWith(topicPrefix, ignoreCase = true) }
     }
 
-    private fun isExpired(message: InboxMessage, now: Date): Boolean {
+    /** Whether [message]'s expiry has passed at [now]. Messages without an expiry never expire. */
+    fun isExpired(message: InboxMessage, now: Date): Boolean {
         val expiry = message.expiry ?: return false
         return expiry <= now
     }

@@ -47,6 +47,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Tag
 
 internal interface GistQueueService {
     @POST("/api/v4/users")
@@ -58,8 +59,14 @@ internal interface GistQueueService {
     @POST("/api/v1/logs/queue/{queueId}")
     suspend fun logUserMessageView(@Path("queueId") queueId: String, @Query("sessionId") sessionId: String)
 
+    /** [requestState] is the state the message was marked in; the request is sent as that user. */
     @PATCH("/api/v1/messages/{queueId}")
-    suspend fun logInboxMessageOpened(@Path("queueId") queueId: String, @Query("sessionId") sessionId: String, @Body body: Map<String, Boolean>)
+    suspend fun logInboxMessageOpened(
+        @Path("queueId") queueId: String,
+        @Query("sessionId") sessionId: String,
+        @Body body: Map<String, Boolean>,
+        @Tag requestState: InAppMessagingState
+    )
 }
 
 internal interface GistQueue {
@@ -111,6 +118,15 @@ internal class Queue(
     // can't leave one response's body stored under the other's owner.
     private val queueCacheLock = Any()
 
+    // In-flight opened-status requests per message.
+    private class OpenedStatusRequests(var confirmed: Boolean?) {
+        var confirmedGeneration = 0
+        var latestGeneration = 0
+        var latestOpened: Boolean? = null
+        var pending = 0
+    }
+    private val openedStatusRequests = mutableMapOf<String, OpenedStatusRequests>()
+
     // Bumped by each SSE write to a list, so a 200 requested before it keeps that list.
     private val sseListRevisions = LongArray(QueueMessageList.values().size)
 
@@ -142,7 +158,9 @@ internal class Queue(
             .addInterceptor { chain ->
                 val originalRequest = chain.request()
                 // One state read, so the user token sent and the cache owner recorded always agree.
-                val requestState = state
+                // A request made for an earlier state (tagged with it) is sent as that state's user,
+                // so a profile change before it goes out can't send it as the new user.
+                val requestState = originalRequest.tag(InAppMessagingState::class.java) ?: state
                 val sseRevisions = synchronized(queueCacheLock) { sseListRevisions.copyOf() }
                 val networkRequest = originalRequest.newBuilder()
                 NetworkUtilities.addCommonHeaders(networkRequest, requestState)
@@ -610,20 +628,61 @@ internal class Queue(
     }
 
     override fun logOpenedStatus(message: InboxMessage, opened: Boolean) {
+        // Cached before the request so a 304 replayed while it is in flight keeps the change
+        val generation = updateOpenedStatusRequests(message) { startOpenedStatusRequest(message.queueId, opened) }
+        // Read now, while the message is marked, not when the coroutine sends the request.
+        val markedState = state
         scope.launch {
-            try {
+            val succeeded = try {
                 logger.debug("Updating inbox message ${message.toLogString()} opened status to: $opened")
                 // Log updated opened status to server
                 gistQueueService.logInboxMessageOpened(
                     queueId = message.queueId,
-                    sessionId = state.sessionId,
-                    body = mapOf("opened" to opened)
+                    sessionId = markedState.sessionId,
+                    body = mapOf("opened" to opened),
+                    requestState = markedState
                 )
-                // Cache the opened status locally for 304 responses
-                inAppPreferenceStore.saveInboxMessageOpenedStatus(message.queueId, opened)
+                true
             } catch (e: Exception) {
                 logger.error("Failed to update inbox message ${message.toLogString()} opened status: ${e.message}")
+                false
             }
+            generation?.let { updateOpenedStatusRequests(message) { finishOpenedStatusRequest(message.queueId, it, opened, succeeded) } }
+        }
+    }
+
+    // Never throws: the preference store's DI getter does after SDK teardown.
+    private fun <T> updateOpenedStatusRequests(message: InboxMessage, update: () -> T): T? = try {
+        synchronized(openedStatusRequests, update)
+    } catch (e: Exception) {
+        logger.error("Failed to cache inbox message ${message.toLogString()} opened status: ${e.message}")
+        null
+    }
+
+    private fun startOpenedStatusRequest(queueId: String, opened: Boolean): Int {
+        val requests = openedStatusRequests[queueId] ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
+        inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, opened)
+        openedStatusRequests[queueId] = requests
+        requests.pending += 1
+        requests.latestOpened = opened
+        return ++requests.latestGeneration
+    }
+
+    // The newest request's value stands unless it failed, then the newest confirmed one does
+    private fun finishOpenedStatusRequest(queueId: String, generation: Int, opened: Boolean, succeeded: Boolean) {
+        val requests = openedStatusRequests[queueId] ?: return
+        if (succeeded && generation > requests.confirmedGeneration) {
+            requests.confirmed = opened
+            requests.confirmedGeneration = generation
+        }
+        if (!succeeded && generation == requests.latestGeneration) requests.latestOpened = null
+        requests.pending -= 1
+        if (requests.pending == 0) openedStatusRequests.remove(queueId)
+        val status = requests.latestOpened ?: requests.confirmed
+        if (status == null) {
+            inAppPreferenceStore.clearInboxMessageOpenedStatus(queueId)
+        } else {
+            inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, status)
         }
     }
 

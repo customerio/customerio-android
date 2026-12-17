@@ -118,7 +118,8 @@ class CustomerIO private constructor(
     }
 
     internal val analytics: Analytics = overrideAnalytics ?: run {
-        // Keep identity and unsent events when the app switches to a public key.
+        // Keep identity and unsent events when the app switches to a public key, and move queued
+        // batches out of the folder Segment's own SDK shares with ours.
         // Settings still hold the key from the last launch as they're saved in initialize().
         val newKey = moduleConfig.cdpApiKey
         val storageMigration = AnalyticsStorageMigration(androidSDKComponent.applicationContext, logger)
@@ -127,6 +128,8 @@ class CustomerIO private constructor(
             newKey = newKey
         )
         storageMigration.copyIdentity(previousKey = previousKey, newKey = newKey)
+        // Listed before analytics starts, as it can finish its open batch and open the next one
+        val leftoverBatches = storageMigration.moveBatchesToOwnFolder(previousKey = previousKey, newKey = newKey)
         createAnalytics(
             writeKey = newKey,
             context = androidSDKComponent.applicationContext,
@@ -136,8 +139,7 @@ class CustomerIO private constructor(
             )
         ).also { analytics ->
             storageMigration.moveUnfinishedEvents(
-                previousKey = previousKey,
-                newKey = newKey,
+                batches = leftoverBatches,
                 scope = analytics.analyticsScope,
                 dispatcher = analytics.fileIODispatcher,
                 storage = analytics.storage
@@ -233,7 +235,12 @@ class CustomerIO private constructor(
         }
         eventBus.subscribe<Event.RegisterDeviceTokenEvent> {
             DataPipelinesLogTail.input("bus.register_token", { listOf("token" to it.token) }, logInstance) {
-                registerDeviceToken(deviceToken = it.token, tokenType = it.tokenType)
+                registerPushModuleToken(deviceToken = it.token, tokenType = it.tokenType)
+            }
+        }
+        eventBus.subscribe<Event.PushTokenUnavailableEvent> {
+            DataPipelinesLogTail.input("bus.push_token_unavailable", { listOf("reason" to it.reason, "detail" to it.detail) }, logInstance) {
+                reportPushTokenUnavailable(reason = it.reason, detail = it.detail)
             }
         }
         eventBus.subscribe<Event.GeofenceTransitionEvent> { geofenceEvent ->
@@ -292,6 +299,53 @@ class CustomerIO private constructor(
             trackDeviceAttributes(token = registeredDeviceToken, tokenType = globalPreferenceStore.getDeviceTokenType())
         }
         logger.debug("push_enabled changed to $isPushEnabled, sent device update")
+    }
+
+    // Same lock as registration, since it reads and re-sends the stored token.
+    private fun reportPushTokenUnavailable(reason: String, detail: String) {
+        synchronized(this) {
+            if (reason == Event.PushTokenUnavailableEvent.REASON_SERVICE_UNAVAILABLE) {
+                // A stored token keeps working through an outage, e.g. an offline launch that must refresh a stale FCM cache
+                if (registeredDeviceToken != null) return
+                // After a bad config, Firebase Installations refuses requests for 24 h in this process, which reads as unavailable
+                if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
+                    globalPreferenceStore.getPushSetupReason() in CONFIG_FAILURE_REASONS
+                ) {
+                    return
+                }
+            }
+            // Saved across launches, so each distinct failure is sent once
+            if (globalPreferenceStore.getPushSetupStatus() == PUSH_SETUP_NO_TOKEN &&
+                globalPreferenceStore.getPushSetupReason() == reason &&
+                globalPreferenceStore.getPushSetupDetail() == detail
+            ) {
+                return
+            }
+            globalPreferenceStore.savePushSetupStatus(PUSH_SETUP_NO_TOKEN, reason = reason, detail = detail)
+
+            val storedToken = registeredDeviceToken
+            if (storedToken == null) {
+                // No device to carry the attributes, so report it on the current profile instead
+                track(
+                    name = PUSH_SETUP_FAILED_EVENT,
+                    properties = mapOf(
+                        PUSH_SETUP_STATUS_ATTRIBUTE to PUSH_SETUP_NO_TOKEN,
+                        PUSH_SETUP_REASON_ATTRIBUTE to reason,
+                        PUSH_SETUP_DETAIL_ATTRIBUTE to detail,
+                        PLATFORM_PROPERTY to PLATFORM_ANDROID
+                    )
+                )
+            } else if (isUserIdentified) {
+                trackDeviceAttributes(token = storedToken, tokenType = globalPreferenceStore.getDeviceTokenType())
+            }
+            // Anonymous with a token: the next identify's device update carries it, so a device deleted on logout isn't re-created
+        }
+    }
+
+    // With no token there's no device to carry a failure, so clear it and let the next report (the next
+    // launch's token fetch) send the event to the new profile. With a token, its device update carries it.
+    private fun resetPushSetupForNewProfile() = synchronized(this) {
+        if (registeredDeviceToken == null) globalPreferenceStore.removePushSetupStatus()
     }
 
     private fun migrateTrackingEvents() {
@@ -418,6 +472,7 @@ class CustomerIO private constructor(
         // Publish for other modules. Must come after analytics.identify() so analytics.userId()
         // returns the new userId for subscribers that gate on it (e.g. location resync).
         publishUserChanged(userId)
+        if (isChangingIdentifiedProfile) resetPushSetupForNewProfile()
 
         if (isFirstTimeIdentifying || isChangingIdentifiedProfile) {
             logger.debug("first time identified or changing identified profile")
@@ -506,6 +561,7 @@ class CustomerIO private constructor(
         // publish event to EventBus for other modules to consume
         eventBus.publish(Event.ResetEvent)
         segment.reset()
+        resetPushSetupForNewProfile()
 
         val newAnonymousId = segment.anonymousId()
         eventBus.publish(Event.UserChangedEvent(userId = null, anonymousId = newAnonymousId))
@@ -561,6 +617,12 @@ class CustomerIO private constructor(
         saveAndTrackDeviceToken(deviceToken, tokenType)
     }
 
+    // Only tokens the push module fetched set the check; app-registered and migrated tokens don't
+    private fun registerPushModuleToken(deviceToken: String, tokenType: DeviceTokenType?) = synchronized(this) {
+        if (deviceToken.isNotBlank()) globalPreferenceStore.savePushSetupStatus(PUSH_SETUP_OK, reason = null, detail = null)
+        registerDeviceToken(deviceToken, tokenType)
+    }
+
     private fun saveAndTrackDeviceToken(deviceToken: String, tokenType: DeviceTokenType?) {
         if (deviceToken.isBlank()) {
             dataPipelinesLogger.logStoringBlankPushToken()
@@ -599,8 +661,8 @@ class CustomerIO private constructor(
         } else {
             customAddedAttributes
         }
-        // Always applied, even with autoTrackDeviceAttributes off: the backend needs the type for every device.
-        val attributes = trackedAttributes.withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
+        // Always applied, even with autoTrackDeviceAttributes off: the backend needs the type and setup check for every device.
+        val attributes = (trackedAttributes + pushSetupAttributes()).withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
 
         // Update plugin with updated device information
         contextPlugin.deviceToken = token
@@ -619,6 +681,16 @@ class CustomerIO private constructor(
                 userId?.let { event?.userId = it }
                 event
             }
+        )
+    }
+
+    // Missing means unknown. Empty values clear ones left on the device by an earlier no_token.
+    private fun pushSetupAttributes(): Map<String, Any?> {
+        val status = globalPreferenceStore.getPushSetupStatus() ?: return emptyMap()
+        return mapOf(
+            PUSH_SETUP_STATUS_ATTRIBUTE to status,
+            PUSH_SETUP_REASON_ATTRIBUTE to globalPreferenceStore.getPushSetupReason().orEmpty(),
+            PUSH_SETUP_DETAIL_ATTRIBUTE to globalPreferenceStore.getPushSetupDetail().orEmpty()
         )
     }
 
@@ -657,6 +729,20 @@ class CustomerIO private constructor(
         internal const val MODULE_NAME = "DataPipelines"
 
         private const val PUSH_ENABLED_ATTRIBUTE = "push_enabled"
+
+        // Push setup check 1: did the app get a push token and hand it to Customer.io.
+        private const val PUSH_SETUP_STATUS_ATTRIBUTE = "cio_push_setup_status"
+        private const val PUSH_SETUP_REASON_ATTRIBUTE = "cio_push_setup_reason"
+        private const val PUSH_SETUP_DETAIL_ATTRIBUTE = "cio_push_setup_detail"
+        private const val PUSH_SETUP_FAILED_EVENT = "Push Setup Failed"
+        private const val PLATFORM_PROPERTY = "platform"
+        private const val PLATFORM_ANDROID = "android"
+        private const val PUSH_SETUP_OK = "ok"
+        private const val PUSH_SETUP_NO_TOKEN = "no_token"
+        private val CONFIG_FAILURE_REASONS = setOf(
+            Event.PushTokenUnavailableEvent.REASON_FIREBASE_NOT_CONFIGURED,
+            Event.PushTokenUnavailableEvent.REASON_FIREBASE_BAD_CONFIG
+        )
 
         /**
          * Singleton instance of CustomerIO SDK that is created and set using the provided implementation.

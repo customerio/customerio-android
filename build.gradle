@@ -55,6 +55,7 @@ apiValidation {
             'base',
             'kotlin_compose',
             'java_layout',
+            'scenario-tests',
     ]
 
     nonPublicMarkers += [

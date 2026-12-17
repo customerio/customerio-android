@@ -214,13 +214,15 @@ class QueueUserJwtTest : IntegrationTest() {
 
     @Test
     fun fetchUserMessages_givenEachRejectionReason_expectListenerToldTheReason() {
-        val reasons = listOf("missing", "malformed", "bad_signature", "expired", "bad_subject", "something_new")
+        val reasons = listOf("missing", "malformed", "bad_signature", "expired", "bad_subject", "bad_audience", "bad_lifetime", "something_new")
         val expected = listOf(
             UserJwtRejectionReason.MISSING,
             UserJwtRejectionReason.MALFORMED,
             UserJwtRejectionReason.BAD_SIGNATURE,
             UserJwtRejectionReason.EXPIRED,
             UserJwtRejectionReason.BAD_SUBJECT,
+            UserJwtRejectionReason.BAD_AUDIENCE,
+            UserJwtRejectionReason.BAD_LIFETIME,
             UserJwtRejectionReason.UNKNOWN
         )
 

@@ -395,6 +395,8 @@ public abstract interface class io/customer/messaginginapp/type/UserJwtListener 
 }
 
 public final class io/customer/messaginginapp/type/UserJwtRejectionReason : java/lang/Enum {
+	public static final field BAD_AUDIENCE Lio/customer/messaginginapp/type/UserJwtRejectionReason;
+	public static final field BAD_LIFETIME Lio/customer/messaginginapp/type/UserJwtRejectionReason;
 	public static final field BAD_SIGNATURE Lio/customer/messaginginapp/type/UserJwtRejectionReason;
 	public static final field BAD_SUBJECT Lio/customer/messaginginapp/type/UserJwtRejectionReason;
 	public static final field EXPIRED Lio/customer/messaginginapp/type/UserJwtRejectionReason;

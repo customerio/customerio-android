@@ -20,8 +20,14 @@ enum class UserJwtRejectionReason(val value: String) {
      */
     EXPIRED("expired"),
 
-    /** `sub` isn't `cio_<cio_id>`. */
+    /** `sub` isn't `cio_<cio_id>`, or names a person of another workspace. */
     BAD_SUBJECT("bad_subject"),
+
+    /** `aud` isn't the workspace's ID, or an array of strings holding it. */
+    BAD_AUDIENCE("bad_audience"),
+
+    /** `exp` is more than 24 hours away. */
+    BAD_LIFETIME("bad_lifetime"),
 
     /** A reason this SDK version doesn't know. */
     UNKNOWN("unknown")

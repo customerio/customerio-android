@@ -324,8 +324,9 @@ abstract class DataPipelineInstance : CustomerIOInstance {
      * replaces `identify` for choosing who the user is.
      *
      * [jwt] is the RS256 JWT your backend signed after creating or identifying the person with a
-     * secret key: its `sub` is `cio_<cio_id>`, its `exp` is set, and its optional `uid` is the
-     * identifier your app knows them by. The SDK identifies the token's user (`uid`, or `sub` when
+     * secret key: its `sub` is `cio_<cio_id>`, its `aud` is your workspace's ID as a string, its
+     * `exp` is at most 24 hours away, and its optional `uid` is the identifier your app knows them
+     * by. The SDK identifies the token's user (`uid`, or `sub` when
      * there is none), registers the device to them, and sends the token with event uploads and
      * in-app requests. While that user is identified, `identify` only updates their traits, and
      * one naming anyone else is ignored.

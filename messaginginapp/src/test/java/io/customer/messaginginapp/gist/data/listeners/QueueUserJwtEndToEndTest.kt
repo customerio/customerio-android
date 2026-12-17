@@ -163,7 +163,9 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
             sign(otherKey, sub = "cio_$CIO_ID") to UserJwtRejectionReason.BAD_SIGNATURE,
             unsigned(sub = "cio_$CIO_ID") to UserJwtRejectionReason.BAD_SIGNATURE,
             sign(workspaceKey, sub = "cio_$CIO_ID", exp = now() - 61) to UserJwtRejectionReason.EXPIRED,
-            sign(workspaceKey, sub = USER_ID) to UserJwtRejectionReason.BAD_SUBJECT
+            sign(workspaceKey, sub = USER_ID) to UserJwtRejectionReason.BAD_SUBJECT,
+            sign(workspaceKey, sub = "cio_$CIO_ID", aud = "8") to UserJwtRejectionReason.BAD_AUDIENCE,
+            sign(workspaceKey, sub = "cio_$CIO_ID", exp = now() + 2 * 86400) to UserJwtRejectionReason.BAD_LIFETIME
         )
 
         cases.forEachIndexed { index, (jwt, _) ->
@@ -248,6 +250,8 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
             if (now() > exp + 60) return Result.Rejected("expired")
             val sub = payload.get("sub")?.asString.orEmpty()
             if (!Regex("^cio_[0-9a-f]+$").matches(sub)) return Result.Rejected("bad_subject")
+            if (payload.get("aud")?.takeIf { it.isJsonPrimitive }?.asString != WORKSPACE_ID) return Result.Rejected("bad_audience")
+            if (exp > now() + 86400 + 60) return Result.Rejected("bad_lifetime")
             return Result.Valid(sub.removePrefix("cio_"))
         }
 
@@ -271,6 +275,7 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
     private companion object {
         const val USER_ID = "user-1"
         const val CIO_ID = "1a2b3c"
+        const val WORKSPACE_ID = "26"
 
         fun now(): Long = System.currentTimeMillis() / 1000
 
@@ -278,11 +283,11 @@ class QueueUserJwtEndToEndTest : IntegrationTest() {
 
         fun b64(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
-        fun payload(sub: String, exp: Long?): String =
-            b64(("""{"sub":"$sub"""" + (exp?.let { ""","exp":$it""" } ?: "") + "}").toByteArray())
+        fun payload(sub: String, exp: Long?, aud: String = WORKSPACE_ID): String =
+            b64(("""{"sub":"$sub","aud":"$aud"""" + (exp?.let { ""","exp":$it""" } ?: "") + "}").toByteArray())
 
-        fun sign(key: KeyPair, sub: String, exp: Long? = now() + 300): String {
-            val signingInput = b64("""{"alg":"RS256","typ":"JWT"}""".toByteArray()) + "." + payload(sub, exp)
+        fun sign(key: KeyPair, sub: String, exp: Long? = now() + 300, aud: String = WORKSPACE_ID): String {
+            val signingInput = b64("""{"alg":"RS256","typ":"JWT"}""".toByteArray()) + "." + payload(sub, exp, aud)
             val signature = Signature.getInstance("SHA256withRSA").run {
                 initSign(key.private)
                 update(signingInput.toByteArray())

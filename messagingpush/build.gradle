@@ -31,6 +31,7 @@ dependencies {
     implementation Dependencies.googlePlayServicesBase
     implementation Dependencies.workManager
     implementation Dependencies.androidxProcessLifecycle
+    implementation Dependencies.androidxExifInterface
     api Dependencies.firebaseMessaging
 
     testImplementation Dependencies.workManagerTesting

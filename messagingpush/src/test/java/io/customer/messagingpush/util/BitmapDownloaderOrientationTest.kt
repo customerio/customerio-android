@@ -17,6 +17,7 @@ import io.mockk.unmockkStatic
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -75,14 +76,29 @@ internal class BitmapDownloaderOrientationTest : IntegrationTest() {
     }
 
     @Test
-    fun decodeSampled_givenPngWithExifOrientation_expectImageAsStored() {
-        val png = orientedImage(960, orientation = 6, format = Bitmap.CompressFormat.PNG)
+    fun decodeSampled_givenPngOrWebpWithExifOrientation_expectUprightImage() {
+        val formats = listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.WEBP_LOSSLESS)
+        for (format in formats) {
+            for ((orientation, upright) in UPRIGHT_QUADRANTS.filter { (orientation, _) -> orientation == 6 || orientation == 7 }) {
+                val result = BitmapDownloader.decodeSampled(orientedImage(960, orientation, format), 200, 400)
+                val case = "$format orientation $orientation"
 
-        val result = BitmapDownloader.decodeSampled(png, 200, 400)
+                assertEquals(case, 200, result?.width)
+                assertEquals(case, 400, result?.height)
+                assertEquals(case, upright, result?.centerQuadrants())
+            }
+        }
+    }
 
+    @Test
+    fun decodeSampled_givenExifDeclaringAThumbnailTooLargeToAllocate_expectImageStillShows() {
+        val jpeg = orientedImage(960, orientation = 6, declaredThumbnailLength = Int.MAX_VALUE)
+
+        val result = BitmapDownloader.decodeSampled(jpeg, 200, 400)
+
+        // Upright if the tag could still be read, as stored otherwise.
         assertEquals(200, result?.width)
-        assertEquals(100, result?.height)
-        assertEquals(listOf(RED, GREEN, BLUE, WHITE), result?.centerQuadrants())
+        assertTrue(result?.height in setOf(100, 400))
     }
 
     private fun assertNoBandsAtEdges(case: String, square: Bitmap) {

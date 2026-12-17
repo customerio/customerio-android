@@ -2,10 +2,15 @@ package io.customer.messagingpush.livenotification.template
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
+import io.customer.messagingpush.testutils.centerQuadrants
 import io.customer.messagingpush.testutils.core.IntegrationTest
+import io.customer.messagingpush.testutils.orientedImage
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.MessageDigest
 import org.amshove.kluent.shouldNotBeNull
 import org.junit.Assert.assertEquals
@@ -15,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -48,6 +54,51 @@ internal class TemplateAssetsTest : IntegrationTest() {
         val result = TemplateAssets.toBitmap(contextMock, asset)
 
         result.shouldNotBeNull()
+    }
+
+    @Test
+    fun toBitmap_whenBytesAssetIsSidewaysPhoto_thenDecodesUpright() {
+        val asset = LiveNotificationAsset.Bytes(orientedImage(480, orientation = 6))
+
+        val result = TemplateAssets.toBitmap(contextMock, asset)
+
+        result.shouldNotBeNull()
+        assertEquals(240, result.width)
+        assertEquals(480, result.height)
+        assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
+    }
+
+    @Test
+    fun toBitmap_whenResourceAssetIsSidewaysPhoto_thenDecodesUpright() {
+        val photo = orientedImage(480, orientation = 6)
+        val uri = Uri.parse("content://io.customer.test/sideways-photo.jpg")
+        shadowOf(contextMock.contentResolver).registerInputStreamSupplier(uri) { ByteArrayInputStream(photo) }
+
+        val result = TemplateAssets.toBitmap(contextMock, LiveNotificationAsset.Resource(uri))
+
+        result.shouldNotBeNull()
+        assertEquals(240, result.width)
+        assertEquals(480, result.height)
+        assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
+    }
+
+    @Test
+    fun toBitmap_whenResourceAssetOpensOnlyOnce_thenShowsPhotoAsStored() {
+        val photo = orientedImage(480, orientation = 6)
+        val uri = Uri.parse("content://io.customer.test/one-time-photo.jpg")
+        var opens = 0
+        shadowOf(contextMock.contentResolver).registerInputStreamSupplier(uri) {
+            opens++
+            if (opens > 1) throw FileNotFoundException("Already read")
+            ByteArrayInputStream(photo)
+        }
+
+        val result = TemplateAssets.toBitmap(contextMock, LiveNotificationAsset.Resource(uri))
+
+        result.shouldNotBeNull()
+        assertEquals(480, result.width)
+        assertEquals(240, result.height)
+        assertEquals(listOf(Color.RED, Color.GREEN, Color.BLUE, Color.WHITE), result.centerQuadrants())
     }
 
     @Test

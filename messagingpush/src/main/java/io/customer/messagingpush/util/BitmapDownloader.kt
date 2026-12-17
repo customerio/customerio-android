@@ -1,17 +1,11 @@
-// The platform ExifInterface: androidx's would add a dependency to read one tag.
-@file:SuppressLint("ExifInterface")
-
 package io.customer.messagingpush.util
 
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
-import android.media.ExifInterface
 import io.customer.sdk.core.di.SDKComponent
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -66,10 +60,10 @@ internal object BitmapDownloader {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (!validDimensions(bounds)) return null
-        val orientation = if (bounds.outMimeType == JPEG_MIME_TYPE) exifOrientation(bytes) else ExifInterface.ORIENTATION_NORMAL
+        val orientation = ImageOrientation.read(bounds.outMimeType) { ByteArrayInputStream(bytes) }
         // The decode below works on the pixels as stored, so a photo stored on its side is sized against a turned target.
         // A square crop needs no change: the center square holds the same pixels either way, give or take a pixel of rounding.
-        val sideways = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
+        val sideways = ImageOrientation.swapsSides(orientation)
         val bitmap = decodeStored(
             bytes,
             bounds,
@@ -77,7 +71,7 @@ internal object BitmapDownloader {
             maxHeight = if (sideways) maxWidth else maxHeight,
             centerCrop = centerCrop
         ) ?: return null
-        return orient(bitmap, orientation)
+        return ImageOrientation.apply(bitmap, orientation)
     }
 
     private fun decodeStored(bytes: ByteArray, bounds: BitmapFactory.Options, maxWidth: Int, maxHeight: Int, centerCrop: Boolean): Bitmap? {
@@ -117,38 +111,6 @@ internal object BitmapDownloader {
                 Paint(Paint.FILTER_BITMAP_FLAG)
             )
         }
-    }
-
-    private fun exifOrientation(bytes: ByteArray): Int = try {
-        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-    } catch (e: Exception) {
-        // An unreadable tag leaves the photo as stored instead of losing the image.
-        SDKComponent.logger.debug("Failed to read the image's EXIF orientation: ${e.message}")
-        ExifInterface.ORIENTATION_NORMAL
-    }
-
-    /** Turns or mirrors [bitmap] as its EXIF [orientation] says, so it shows upright as on iOS. */
-    private fun orient(bitmap: Bitmap, orientation: Int): Bitmap {
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.setRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.setRotate(-90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
-            else -> return bitmap
-        }
-        val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        if (oriented !== bitmap) bitmap.recycle()
-        return oriented
     }
 
     @Suppress("DEPRECATION")
@@ -244,5 +206,4 @@ internal object BitmapDownloader {
     private const val MAX_SOURCE_DIMENSION_PX = 65_536
     private const val MAX_SOURCE_PIXELS = 50_000_000L
     private const val MAX_ICON_DECODE_PIXELS = 1_048_576L
-    private const val JPEG_MIME_TYPE = "image/jpeg"
 }

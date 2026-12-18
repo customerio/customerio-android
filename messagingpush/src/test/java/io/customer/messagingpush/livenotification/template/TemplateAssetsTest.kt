@@ -1,16 +1,21 @@
 package io.customer.messagingpush.livenotification.template
 
 import android.graphics.Bitmap
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Color
 import android.net.Uri
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
 import io.customer.messagingpush.testutils.centerQuadrants
 import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.messagingpush.testutils.orientedImage
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.security.MessageDigest
 import org.amshove.kluent.shouldNotBeNull
 import org.junit.Assert.assertEquals
@@ -57,20 +62,21 @@ internal class TemplateAssetsTest : IntegrationTest() {
     }
 
     @Test
-    fun toBitmap_whenBytesAssetIsSidewaysPhoto_thenDecodesUprightAtIconSize() {
+    fun toBitmap_whenBytesAssetIsSidewaysPhoto_thenCropsUprightSquareIcon() {
         val asset = LiveNotificationAsset.Bytes(orientedImage(480, orientation = 6))
         val iconSize = (64 * contextMock.resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
-        val result = TemplateAssets.toBitmap(contextMock, asset)
+        val result = withFullDecodeCrop { TemplateAssets.toBitmap(contextMock, asset) }
 
+        // Cropped like a remote logo: the platform shows the large icon center-cropped, so a fitted one would be upscaled.
         result.shouldNotBeNull()
-        assertEquals(iconSize / 2, result.width)
+        assertEquals(iconSize, result.width)
         assertEquals(iconSize, result.height)
         assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
     }
 
     @Test
-    fun toBitmap_whenResourceAssetOpensOnlyOnce_thenDecodesUprightAtIconSize() {
+    fun toBitmap_whenResourceAssetOpensOnlyOnce_thenCropsUprightSquareIcon() {
         val photo = orientedImage(480, orientation = 6)
         val iconSize = (64 * contextMock.resources.displayMetrics.density).toInt().coerceAtLeast(1)
         val uri = Uri.parse("content://io.customer.test/one-time-photo.jpg")
@@ -81,11 +87,11 @@ internal class TemplateAssetsTest : IntegrationTest() {
             ByteArrayInputStream(photo)
         }
 
-        val result = TemplateAssets.toBitmap(contextMock, LiveNotificationAsset.Resource(uri))
+        val result = withFullDecodeCrop { TemplateAssets.toBitmap(contextMock, LiveNotificationAsset.Resource(uri)) }
 
         result.shouldNotBeNull()
         assertEquals(1, opens)
-        assertEquals(iconSize / 2, result.width)
+        assertEquals(iconSize, result.width)
         assertEquals(iconSize, result.height)
         assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
     }
@@ -161,5 +167,17 @@ internal class TemplateAssetsTest : IntegrationTest() {
         assertEquals(size, result.width)
         assertEquals(size, result.height)
         oldCaches.forEach { oldCache -> org.junit.Assert.assertFalse(oldCache.name, oldCache.exists()) }
+    }
+
+    /** Robolectric's region decoder returns blank pixels, so pixel checks of a crop go through the full-decode fallback. */
+    @Suppress("DEPRECATION")
+    private fun <T> withFullDecodeCrop(block: () -> T): T {
+        mockkStatic(BitmapRegionDecoder::class)
+        return try {
+            every { BitmapRegionDecoder.newInstance(any<ByteArray>(), any(), any(), any()) } throws IOException("Unsupported format")
+            block()
+        } finally {
+            unmockkStatic(BitmapRegionDecoder::class)
+        }
     }
 }

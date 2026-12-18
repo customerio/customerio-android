@@ -25,13 +25,13 @@ internal object TemplateAssets {
 
     fun toBitmap(context: Context, asset: LiveNotificationAsset): Bitmap? =
         try {
-            // The logo is only drawn as the large icon, so app-supplied images decode at that size, as remote ones do.
+            // The logo is only drawn as the large icon, so app-supplied images are cut to that square, as remote ones are.
             val iconSize = iconSize(context)
             when (asset) {
                 is LiveNotificationAsset.Drawable -> drawableResToBitmap(context, asset.resId)
-                is LiveNotificationAsset.Bytes -> BitmapDownloader.decodeSampled(asset.data, iconSize, iconSize)
+                is LiveNotificationAsset.Bytes -> BitmapDownloader.decodeSampled(asset.data, iconSize, iconSize, centerCrop = true)
                 is LiveNotificationAsset.Resource -> context.contentResolver.openInputStream(asset.uri)?.use { input ->
-                    BitmapDownloader.decodeStream(input, iconSize, iconSize)
+                    BitmapDownloader.decodeStream(input, iconSize, iconSize, centerCrop = true)
                 }
                 is LiveNotificationAsset.RemoteUrl -> downloadCached(context, asset.url)
             }

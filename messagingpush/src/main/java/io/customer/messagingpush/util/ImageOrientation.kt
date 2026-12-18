@@ -28,10 +28,6 @@ internal object ImageOrientation {
         }
     }
 
-    /** Whether [orientation] turns or mirrors the image. */
-    fun turns(orientation: Int): Boolean =
-        orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270
-
     /** Whether [orientation] swaps the image's width and height. */
     fun swapsSides(orientation: Int): Boolean =
         orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270

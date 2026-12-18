@@ -12,7 +12,9 @@ import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.messagingpush.testutils.fixtureColorAt
 import io.customer.messagingpush.testutils.orientedImage
 import io.mockk.every
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -108,6 +110,30 @@ internal class BitmapDownloaderOrientationTest : IntegrationTest() {
         // Upright if the tag could still be read, as stored otherwise.
         assertEquals(200, result?.width)
         assertTrue(result?.height in setOf(100, 400))
+    }
+
+    @Test
+    fun decodeSampled_givenTurnRunsOutOfMemoryAndStoredImageFits_expectImageAsStored() {
+        // The stub is `apply`'s out-of-memory result: the input bitmap, unturned.
+        mockkObject(ImageOrientation)
+        try {
+            every { ImageOrientation.apply(any(), any()) } answers { firstArg<Bitmap>() }
+
+            // Mirrors and a half turn keep the stored size, so the stored image still fits, as before the turn existed.
+            for (orientation in listOf(2, 3, 4)) {
+                val result = BitmapDownloader.decodeSampled(orientedImage(960, orientation), 200, 400)
+                val case = "orientation $orientation"
+                assertEquals(case, 200, result?.width)
+                assertEquals(case, 100, result?.height)
+                assertEquals(case, listOf(RED, GREEN, BLUE, WHITE), result?.centerQuadrants())
+            }
+            // So does a square crop, whichever way the photo is stored.
+            val square = BitmapDownloader.decodeSampled(orientedImage(960, orientation = 6), 160, 160, centerCrop = true)
+            assertEquals(160, square?.width)
+            assertEquals(160, square?.height)
+        } finally {
+            unmockkObject(ImageOrientation)
+        }
     }
 
     private fun assertNoBandsAtEdges(case: String, square: Bitmap) {

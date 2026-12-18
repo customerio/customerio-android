@@ -46,8 +46,8 @@ internal object BitmapDownloader {
     }
 
     /** Decodes the image in [input], reading no more of it than a download may hold. */
-    fun decodeStream(input: InputStream, maxWidth: Int, maxHeight: Int): Bitmap? =
-        decodeSampled(readBounded(input), maxWidth, maxHeight)
+    fun decodeStream(input: InputStream, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? =
+        decodeSampled(readBounded(input), maxWidth, maxHeight, centerCrop)
 
     fun decodeFile(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -75,9 +75,9 @@ internal object BitmapDownloader {
             centerCrop = centerCrop
         ) ?: return null
         val oriented = ImageOrientation.apply(bitmap, orientation)
-        if (oriented === bitmap && ImageOrientation.turns(orientation)) {
-            // The turn couldn't allocate: no image, rather than one sideways and outside the requested size.
-            bitmap.recycle()
+        if (oriented.width > maxWidth || oriented.height > maxHeight) {
+            // A sideways photo whose turn couldn't allocate: no image, rather than one outside the requested size.
+            oriented.recycle()
             return null
         }
         return oriented

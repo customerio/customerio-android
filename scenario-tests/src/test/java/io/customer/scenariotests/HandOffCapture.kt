@@ -44,7 +44,8 @@ const val FLUSH_REQUEST = "sdk.flush"
 /**
  * The upload gate's verdict each time Segment's flush reads the queue: the hand-off log's
  * `ev=upload.gate io=decision queued=<n> allowed=<n> why=healthy|backoff|retry|empty`. It runs on
- * Segment's threads, whenever Segment flushes, so it isn't reported as late output either.
+ * Segment's threads, whenever Segment flushes, so it isn't reported as late output either. The
+ * harness's I6 grades it in the steps whose `then` lines state a verdict ([ScenarioVocabulary.decisions]).
  */
 const val UPLOAD_GATE = "upload.gate"
 
@@ -98,9 +99,9 @@ class HandOffCapture : Logger {
         emitted += Emitted(emitted.size, IDENTITY, "out", fields)
     }
 
-    /** An upload attempt Segment made, which the listener reset. */
-    fun uploadAttempt() = synchronized(lock) {
-        emitted += Emitted(emitted.size, "upload.attempt", Emitted.NET, emptyMap())
+    /** An upload attempt Segment made: reset by the listener, or with [answered] the status it got ([UploadListener.answers]). */
+    fun uploadAttempt(answered: Int? = null) = synchronized(lock) {
+        emitted += Emitted(emitted.size, "upload.attempt", Emitted.NET, answered?.let { mapOf("answered" to it.toString()) } ?: emptyMap())
     }
 
     fun emittedSnapshot(): List<Emitted> = synchronized(lock) { emitted.toList() }

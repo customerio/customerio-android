@@ -8,9 +8,10 @@ import java.net.SocketException
  * Segment's upload host in every run but parity's: a local socket that accepts each connection, puts
  * an upload attempt in the run's stream (`io=net`, after whatever was emitted before it) and resets
  * the connection before a byte is read. An upload fails as it did against the unreachable host (an
- * I/O error, so Segment keeps the batch for the next flush), and the grader can check that a
- * background step's flush tried to upload. `REPLAY_UPLOADS=unreachable` goes back to the unreachable
- * host. The settings host stays unreachable.
+ * I/O error, so Segment keeps the batch for the next flush). The attempts are in the dump for reading a
+ * run by hand; nothing grades them, since when Segment uploads is Segment's and the SDK's upload gate's
+ * business (I5 grades the SDK's flush request, [FLUSH_REQUEST]). `REPLAY_UPLOADS=unreachable` goes back
+ * to the unreachable host. The settings host stays unreachable.
  *
  * Relies on: Segment handling a reset connection as it handles a refused one (an I/O error, the batch
  * kept for the next flush), and the saved upload host's port being the only storage it changes

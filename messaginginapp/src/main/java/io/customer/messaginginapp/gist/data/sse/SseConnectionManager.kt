@@ -72,11 +72,6 @@ internal class SseConnectionManager(
      * [startConnection] means the fetch starts against a stream that is already live, and is skipped
      * entirely when a connection never establishes (mirrors gist-web, which fetches from its
      * `connected` listener).
-     *
-     * NOTE: this does not fully order the HTTP response against SSE. An `inbox_messages` event that
-     * arrives while the fetch is in flight can still be overwritten by the older HTTP snapshot,
-     * because both publish a full-state write. Closing that needs the two writes versioned or
-     * merged; tracked separately.
      */
     internal var onConnectionConfirmed: (() -> Unit)? = null
 

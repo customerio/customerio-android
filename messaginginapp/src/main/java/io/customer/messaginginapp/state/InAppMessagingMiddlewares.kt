@@ -11,6 +11,7 @@ import io.customer.messaginginapp.di.inAppSseLogger
 import io.customer.messaginginapp.di.pendingQueuePassOnResume
 import io.customer.messaginginapp.di.pollingLifecycleManager
 import io.customer.messaginginapp.di.processLifecycleOwner
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
@@ -275,6 +276,10 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
         return@middleware store.state
     }
     if (action is InAppMessagingAction.ProcessMessageQueue) {
+        // A stream opened before a reset can still deliver a snapshot; it belongs to the previous identity.
+        if (action.streamKey != null && action.streamKey != QueueFetchKey.from(store.state)) {
+            return@middleware store.state
+        }
         // A live SSE snapshot wins over an HTTP response requested before it arrived.
         if (action.expectedSseRevision != null && action.expectedSseRevision != store.state.sseMessageRevision) {
             return@middleware store.state
@@ -298,7 +303,8 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
         next(
             InAppMessagingAction.ProcessMessageQueue(
                 messages = notShownMessages,
-                isSseSnapshot = action.isSseSnapshot
+                isSseSnapshot = action.isSseSnapshot,
+                streamKey = action.streamKey
             )
         )
 

@@ -34,7 +34,7 @@ class RunResult(
     val network: List<ParityInterceptor.Request> = emptyList(),
     /** What the app's storage holds after the last step: each SharedPreferences file, normalized ([StorageSnapshot]). */
     val storage: Map<String, String> = emptyMap(),
-    /** Where Segment's uploads went ([UploadListener.modeOf]): the grader checks upload attempts only for `listener`. */
+    /** Where Segment's uploads went ([UploadListener.modeOf]), for the dump; the grader no longer reads it. */
     val uploadMode: String = UploadListener.UNREACHABLE
 )
 
@@ -358,8 +358,12 @@ internal class ReplayRunner(private val application: Application, private val wr
         // wait for, and would be graded in the wrong step
         val settled = capture.emittedSnapshot().size
         Thread.sleep(LATE_MS)
-        // Upload attempts aren't hand-offs: Segment makes them on its own threads, whenever it flushes
-        val late = capture.emittedSnapshot().drop(settled).filter { it.io != Emitted.MARKER && it.io != Emitted.NET }
+        // Upload attempts aren't hand-offs: Segment makes them on its own threads, whenever it flushes.
+        // Nor are decisions: the flush request comes from a plugin inside Segment's event processing,
+        // which can pass through Segment's state store, on threads the runner can't count, and the
+        // upload gate's verdict from Segment's flush, so either can land just after time settled.
+        // The grader bounds the flush request by the step's markers instead.
+        val late = capture.emittedSnapshot().drop(settled).filter { it.io != Emitted.MARKER && it.io != Emitted.NET && it.io != Emitted.DECISION }
         if (late.isNotEmpty()) notes += "late output after step $step: " + late.joinToString(", ") { it.ev }
         // Settled check, for the run's log only (a note would fail runs where the SDK itself is right):
         // whether Segment has applied the user the inputs so far leave identified

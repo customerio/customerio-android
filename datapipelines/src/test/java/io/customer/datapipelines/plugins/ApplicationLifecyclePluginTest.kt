@@ -6,7 +6,9 @@ import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.JUnitTest
+import io.customer.datapipelines.testutils.utils.decisionLines
 import io.customer.sdk.util.EventNames
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.amshove.kluent.shouldBeEqualTo
@@ -73,5 +75,38 @@ class ApplicationLifecyclePluginTest : JUnitTest() {
         plugin.track(event2)
 
         verify(exactly = 2) { mockAnalytics.flush() }
+    }
+
+    @Test
+    fun track_givenApplicationBackgroundedAndLogTailOn_expectFlushDecisionLineBeforeTheFlush() {
+        val event = TrackEvent(event = EventNames.APPLICATION_BACKGROUNDED, properties = emptyJsonObject)
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            every { mockAnalytics.flush() } answers { onFlush() }
+            plugin.track(event)
+        }
+
+        lines shouldBeEqualTo listOf("SDK decision || ev=sdk.flush io=decision why=app_backgrounded", "flush")
+    }
+
+    @Test
+    fun track_givenApplicationBackgroundedAndLogTailOff_expectNoDecisionLine() {
+        val event = TrackEvent(event = EventNames.APPLICATION_BACKGROUNDED, properties = emptyJsonObject)
+
+        val lines = decisionLines(logTailOn = false) { onFlush ->
+            every { mockAnalytics.flush() } answers { onFlush() }
+            plugin.track(event)
+        }
+
+        lines shouldBeEqualTo listOf("flush")
+    }
+
+    @Test
+    fun track_givenOtherEventAndLogTailOn_expectNoDecisionLine() {
+        val lines = decisionLines(logTailOn = true) {
+            plugin.track(TrackEvent(event = "Custom Event", properties = emptyJsonObject))
+        }
+
+        lines shouldBeEqualTo emptyList()
     }
 }

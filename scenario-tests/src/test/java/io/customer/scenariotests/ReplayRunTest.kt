@@ -149,13 +149,15 @@ internal object ResultRows {
 
     /**
      * Raw records, in emission order, what the harness grades: `dump/<scenario>-<rep>.txt`. The first
-     * line, `-1 run uploads mode=<mode>`, is the run's upload mode, not a record of its stream.
+     * two lines describe the run, not its stream: `-1 run uploads mode=<mode>`, where Segment's uploads
+     * went, and `-1 run decisions recorded=flush,gate`, the SDK decisions the stream records
+     * ([FLUSH_REQUEST], [UPLOAD_GATE]), which the grader needs before it grades I5.
      */
     @Synchronized
     fun dump(scenario: String, rep: Int, emitted: List<Emitted>, uploadMode: String) {
         val dumpDir = File(dir, "dump").apply { mkdirs() }
         File(dumpDir, "$scenario-$rep.txt").writeText(
-            "-1 run uploads mode=$uploadMode\n" + emitted.joinToString("\n", postfix = "\n") { record ->
+            "-1 run uploads mode=$uploadMode\n-1 run decisions recorded=flush,gate\n" + emitted.joinToString("\n", postfix = "\n") { record ->
                 "${record.index} ${record.io} ${record.ev} " + record.fields.entries.joinToString(" ") { "${it.key}=${it.value}" }
             }
         )

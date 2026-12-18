@@ -20,6 +20,12 @@ android {
     defaultConfig {
         consumerProguardFiles "consumer-rules.pro"
     }
+    // The androidTest APK pulls in common-test, whose JUnit 5 jars all ship META-INF/LICENSE*.md.
+    packaging {
+        resources {
+            excludes += ['META-INF/LICENSE.md', 'META-INF/LICENSE-notice.md']
+        }
+    }
 }
 
 dependencies {

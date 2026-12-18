@@ -76,18 +76,27 @@ internal class BitmapDownloaderOrientationTest : IntegrationTest() {
     }
 
     @Test
-    fun decodeSampled_givenPngOrWebpWithExifOrientation_expectUprightImage() {
-        val formats = listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.WEBP_LOSSLESS)
-        for (format in formats) {
-            for ((orientation, upright) in UPRIGHT_QUADRANTS.filter { (orientation, _) -> orientation == 6 || orientation == 7 }) {
-                val result = BitmapDownloader.decodeSampled(orientedImage(960, orientation, format), 200, 400)
-                val case = "$format orientation $orientation"
+    fun decodeSampled_givenPngWithExifOrientation_expectUprightImage() {
+        for ((orientation, upright) in UPRIGHT_QUADRANTS.filter { (orientation, _) -> orientation == 6 || orientation == 7 }) {
+            val result = BitmapDownloader.decodeSampled(orientedImage(960, orientation, Bitmap.CompressFormat.PNG), 200, 400)
+            val case = "orientation $orientation"
 
-                assertEquals(case, 200, result?.width)
-                assertEquals(case, 400, result?.height)
-                assertEquals(case, upright, result?.centerQuadrants())
-            }
+            assertEquals(case, 200, result?.width)
+            assertEquals(case, 400, result?.height)
+            assertEquals(case, upright, result?.centerQuadrants())
         }
+    }
+
+    @Test
+    fun decodeSampled_givenWebpWithExifOrientation_expectImageAsStored() {
+        // As on iOS, which doesn't attach WebP to a notification, and Chrome, which doesn't turn it.
+        val webp = orientedImage(960, orientation = 6, format = Bitmap.CompressFormat.WEBP_LOSSLESS)
+
+        val result = BitmapDownloader.decodeSampled(webp, 200, 400)
+
+        assertEquals(200, result?.width)
+        assertEquals(100, result?.height)
+        assertEquals(listOf(RED, GREEN, BLUE, WHITE), result?.centerQuadrants())
     }
 
     @Test

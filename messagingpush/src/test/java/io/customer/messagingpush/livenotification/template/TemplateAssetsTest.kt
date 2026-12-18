@@ -57,20 +57,22 @@ internal class TemplateAssetsTest : IntegrationTest() {
     }
 
     @Test
-    fun toBitmap_whenBytesAssetIsSidewaysPhoto_thenDecodesUpright() {
+    fun toBitmap_whenBytesAssetIsSidewaysPhoto_thenDecodesUprightAtIconSize() {
         val asset = LiveNotificationAsset.Bytes(orientedImage(480, orientation = 6))
+        val iconSize = (64 * contextMock.resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
         val result = TemplateAssets.toBitmap(contextMock, asset)
 
         result.shouldNotBeNull()
-        assertEquals(240, result.width)
-        assertEquals(480, result.height)
+        assertEquals(iconSize / 2, result.width)
+        assertEquals(iconSize, result.height)
         assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
     }
 
     @Test
-    fun toBitmap_whenResourceAssetOpensOnlyOnce_thenDecodesUpright() {
+    fun toBitmap_whenResourceAssetOpensOnlyOnce_thenDecodesUprightAtIconSize() {
         val photo = orientedImage(480, orientation = 6)
+        val iconSize = (64 * contextMock.resources.displayMetrics.density).toInt().coerceAtLeast(1)
         val uri = Uri.parse("content://io.customer.test/one-time-photo.jpg")
         var opens = 0
         shadowOf(contextMock.contentResolver).registerInputStreamSupplier(uri) {
@@ -83,8 +85,8 @@ internal class TemplateAssetsTest : IntegrationTest() {
 
         result.shouldNotBeNull()
         assertEquals(1, opens)
-        assertEquals(240, result.width)
-        assertEquals(480, result.height)
+        assertEquals(iconSize / 2, result.width)
+        assertEquals(iconSize, result.height)
         assertEquals(listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN), result.centerQuadrants())
     }
 

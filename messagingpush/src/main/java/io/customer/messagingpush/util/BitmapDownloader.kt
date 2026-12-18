@@ -14,7 +14,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URL
-import java.net.URLConnection
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +34,7 @@ internal object BitmapDownloader {
                     throw IOException("Image exceeds the download limit")
                 }
                 val bytes = connection.getInputStream().use { input ->
-                    readBounded(input, connection, deadline)
+                    readBounded(input) { connection.readTimeout = remainingMillis(deadline) }
                 }
                 remainingMillis(deadline)
                 decodeSampled(bytes, maxWidth, maxHeight, centerCrop)
@@ -45,6 +44,10 @@ internal object BitmapDownloader {
             }
         }
     }
+
+    /** Decodes the image in [input], reading no more of it than a download may hold. */
+    fun decodeStream(input: InputStream, maxWidth: Int, maxHeight: Int): Bitmap? =
+        decodeSampled(readBounded(input), maxWidth, maxHeight)
 
     fun decodeFile(file: File, maxWidth: Int, maxHeight: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -71,7 +74,13 @@ internal object BitmapDownloader {
             maxHeight = if (sideways) maxWidth else maxHeight,
             centerCrop = centerCrop
         ) ?: return null
-        return ImageOrientation.apply(bitmap, orientation)
+        val oriented = ImageOrientation.apply(bitmap, orientation)
+        if (oriented === bitmap && ImageOrientation.turns(orientation)) {
+            // The turn couldn't allocate: no image, rather than one sideways and outside the requested size.
+            bitmap.recycle()
+            return null
+        }
+        return oriented
     }
 
     private fun decodeStored(bytes: ByteArray, bounds: BitmapFactory.Options, maxWidth: Int, maxHeight: Int, centerCrop: Boolean): Bitmap? {
@@ -180,11 +189,12 @@ internal object BitmapDownloader {
             bounds.outHeight in 1..MAX_SOURCE_DIMENSION_PX &&
             bounds.outWidth.toLong() * bounds.outHeight <= MAX_SOURCE_PIXELS
 
-    private fun readBounded(input: InputStream, connection: URLConnection, deadline: Long): ByteArray {
+    /** Reads all of [input], failing past the download limit. [beforeRead] runs before each read. */
+    private fun readBounded(input: InputStream, beforeRead: () -> Unit = {}): ByteArray {
         val output = ByteArrayOutputStream()
         val chunk = ByteArray(8 * 1024)
         while (true) {
-            connection.readTimeout = remainingMillis(deadline)
+            beforeRead()
             val count = input.read(chunk)
             if (count == -1) break
             if (output.size() + count > MAX_DOWNLOAD_BYTES) {

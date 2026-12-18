@@ -2,7 +2,6 @@ package io.customer.messagingpush.livenotification.template
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import androidx.annotation.DrawableRes
@@ -10,9 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
 import io.customer.messagingpush.util.BitmapDownloader
-import io.customer.messagingpush.util.ImageOrientation
 import io.customer.sdk.core.di.SDKComponent
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
 import kotlin.math.roundToInt
@@ -24,28 +21,24 @@ import kotlin.math.roundToInt
 internal object TemplateAssets {
 
     private const val URL_CACHE_DIR = "cio_live_notification_assets"
-    private const val MAX_REMOTE_ICON_DP = 64
+    private const val MAX_ICON_DP = 64
 
     fun toBitmap(context: Context, asset: LiveNotificationAsset): Bitmap? =
         try {
+            // The logo is only drawn as the large icon, so app-supplied images decode at that size, as remote ones do.
+            val iconSize = iconSize(context)
             when (asset) {
                 is LiveNotificationAsset.Drawable -> drawableResToBitmap(context, asset.resId)
-                is LiveNotificationAsset.Bytes -> decodeUpright(asset.data)
-                is LiveNotificationAsset.Resource ->
-                    context.contentResolver.openInputStream(asset.uri)?.use { it.readBytes() }?.let(::decodeUpright)
+                is LiveNotificationAsset.Bytes -> BitmapDownloader.decodeSampled(asset.data, iconSize, iconSize)
+                is LiveNotificationAsset.Resource -> context.contentResolver.openInputStream(asset.uri)?.use { input ->
+                    BitmapDownloader.decodeStream(input, iconSize, iconSize)
+                }
                 is LiveNotificationAsset.RemoteUrl -> downloadCached(context, asset.url)
             }
         } catch (e: Exception) {
             SDKComponent.logger.error("Failed to load live notification asset: ${e.message}")
             null
         }
-
-    /** Decodes an app-supplied image at its full size, then turns it upright as its EXIF orientation says. */
-    private fun decodeUpright(bytes: ByteArray): Bitmap? {
-        val options = BitmapFactory.Options()
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-        return ImageOrientation.apply(bitmap, ImageOrientation.read(options.outMimeType) { ByteArrayInputStream(bytes) })
-    }
 
     fun drawableResToBitmap(context: Context, @DrawableRes res: Int): Bitmap? {
         val drawable = ContextCompat.getDrawable(context, res) ?: return null
@@ -69,7 +62,7 @@ internal object TemplateAssets {
     /** Downloads [url], caching the scaled bitmap on disk to avoid re-fetching. */
     private fun downloadCached(context: Context, url: String): Bitmap? {
         val cacheDir = File(context.cacheDir, URL_CACHE_DIR).apply { mkdirs() }
-        val maxSize = (MAX_REMOTE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        val maxSize = iconSize(context)
         val cacheFile = File(cacheDir, sha256("v4:$maxSize:$url"))
         if (cacheFile.exists()) {
             BitmapDownloader.decodeFile(cacheFile, maxSize, maxSize)?.let { return it }
@@ -87,6 +80,9 @@ internal object TemplateAssets {
         }
         return bitmap
     }
+
+    private fun iconSize(context: Context): Int =
+        (MAX_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
 
     private fun writeCache(file: File, bitmap: Bitmap): Boolean {
         val temporary = File.createTempFile("cio_live_", ".tmp", file.parentFile)

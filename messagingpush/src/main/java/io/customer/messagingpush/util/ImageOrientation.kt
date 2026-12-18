@@ -10,7 +10,8 @@ import java.io.InputStream
 internal object ImageOrientation {
 
     /**
-     * The EXIF orientation, read from [open], of an image BitmapFactory reports as JPEG, PNG or WebP. Other formats (HEIF,
+     * The EXIF orientation, read from [open], of an image BitmapFactory reports as JPEG or PNG, the formats iOS and
+     * browsers turn too. Other formats (WebP, which iOS doesn't attach to a notification and Chrome doesn't turn; HEIF,
      * AVIF, GIF, BMP, camera raw), images without the tag and tags that can't be read give
      * [ExifInterface.ORIENTATION_NORMAL], so the image shows as stored.
      */
@@ -27,11 +28,18 @@ internal object ImageOrientation {
         }
     }
 
+    /** Whether [orientation] turns or mirrors the image. */
+    fun turns(orientation: Int): Boolean =
+        orientation in ExifInterface.ORIENTATION_FLIP_HORIZONTAL..ExifInterface.ORIENTATION_ROTATE_270
+
     /** Whether [orientation] swaps the image's width and height. */
     fun swapsSides(orientation: Int): Boolean =
         orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
 
-    /** Turns or mirrors [bitmap] as [orientation] says, recycling it when a new bitmap replaces it. */
+    /**
+     * Turns or mirrors [bitmap] as [orientation] says, recycling it when a new bitmap replaces it. Without room for the
+     * turned copy, [bitmap] comes back as it is.
+     */
     fun apply(bitmap: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()
         when (orientation) {
@@ -53,7 +61,6 @@ internal object ImageOrientation {
         val oriented = try {
             Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         } catch (e: OutOfMemoryError) {
-            // An app-supplied image is turned at its full size; without room for the copy it shows as stored.
             SDKComponent.logger.debug("Not enough memory to turn the image upright: ${e.message}")
             return bitmap
         }
@@ -66,5 +73,5 @@ internal object ImageOrientation {
         return ExifInterface.ORIENTATION_NORMAL
     }
 
-    private val ORIENTED_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+    private val ORIENTED_MIME_TYPES = setOf("image/jpeg", "image/png")
 }

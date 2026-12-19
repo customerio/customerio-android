@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import io.customer.sdk.core.di.SDKComponent
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -14,7 +15,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.net.URL
-import java.net.URLConnection
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +54,13 @@ internal object BitmapDownloader {
         false
     }
 
+    /** Decodes the image in [input], reading no more of it than a download may hold. */
+    fun decodeStream(input: InputStream, maxWidth: Int, maxHeight: Int, centerCrop: Boolean = false): Bitmap? {
+        val bytes = ByteArrayOutputStream()
+        readBounded(input, bytes)
+        return decodeSampled(bytes.toByteArray(), maxWidth, maxHeight, centerCrop)
+    }
+
     private fun transfer(imageUrl: String, output: OutputStream, deadline: Long) {
         val connection = URL(imageUrl).openConnection().apply {
             connectTimeout = remainingMillis(deadline)
@@ -62,7 +69,7 @@ internal object BitmapDownloader {
         if (connection.contentLength > MAX_DOWNLOAD_BYTES) {
             throw IOException("Image exceeds the download limit")
         }
-        connection.getInputStream().use { input -> readBounded(input, output, connection, deadline) }
+        connection.getInputStream().use { input -> readBounded(input, output) { connection.readTimeout = remainingMillis(deadline) } }
         remainingMillis(deadline)
     }
 
@@ -73,7 +80,8 @@ internal object BitmapDownloader {
         maxHeight,
         centerCrop,
         decode = { options -> BitmapFactory.decodeFile(file.path, options) },
-        regionDecoder = { BitmapRegionDecoder.newInstance(file.path, false) }
+        regionDecoder = { BitmapRegionDecoder.newInstance(file.path, false) },
+        open = { file.inputStream() }
     )
 
     @Suppress("DEPRECATION")
@@ -82,23 +90,56 @@ internal object BitmapDownloader {
         maxHeight,
         centerCrop,
         decode = { options -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) },
-        regionDecoder = { BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false) }
+        regionDecoder = { BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false) },
+        open = { ByteArrayInputStream(bytes) }
     )
 
     /**
-     * Decodes an image no larger than [maxWidth] x [maxHeight]. It fits the whole image inside, or with [centerCrop]
-     * crops the center to that shape so the image fills it, as [cropCenter] does.
+     * Decodes an image upright, as the EXIF orientation read from [open] says, and no larger than [maxWidth] x [maxHeight].
+     * It fits the whole image inside, or with [centerCrop] crops the center to that shape so the image fills it, as
+     * [cropCenter] does.
      */
     private fun decodeImage(
         maxWidth: Int,
         maxHeight: Int,
         centerCrop: Boolean,
         decode: (BitmapFactory.Options) -> Bitmap?,
-        regionDecoder: () -> BitmapRegionDecoder
+        regionDecoder: () -> BitmapRegionDecoder,
+        open: () -> InputStream?
     ): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decode(bounds)
         if (!validDimensions(bounds)) return null
+        val orientation = ImageOrientation.read(bounds.outMimeType, open)
+        // The decode below works on the pixels as stored, so a photo stored on its side is sized and cropped against a
+        // turned target. Turning keeps the center where it is, so the crop is the same region either way, give or take a
+        // pixel of rounding.
+        val sideways = ImageOrientation.swapsSides(orientation)
+        val bitmap = decodeStored(
+            bounds,
+            maxWidth = if (sideways) maxHeight else maxWidth,
+            maxHeight = if (sideways) maxWidth else maxHeight,
+            centerCrop = centerCrop,
+            decode = decode,
+            regionDecoder = regionDecoder
+        ) ?: return null
+        val oriented = ImageOrientation.apply(bitmap, orientation)
+        if (oriented.width > maxWidth || oriented.height > maxHeight) {
+            // A sideways photo whose turn couldn't allocate: no image, rather than one outside the requested size.
+            oriented.recycle()
+            return null
+        }
+        return oriented
+    }
+
+    private fun decodeStored(
+        bounds: BitmapFactory.Options,
+        maxWidth: Int,
+        maxHeight: Int,
+        centerCrop: Boolean,
+        decode: (BitmapFactory.Options) -> Bitmap?,
+        regionDecoder: () -> BitmapRegionDecoder
+    ): Bitmap? {
         if (centerCrop) {
             decodeCenterRegion(regionDecoder, bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)?.let { return it }
         }
@@ -222,11 +263,12 @@ internal object BitmapDownloader {
             bounds.outHeight in 1..MAX_SOURCE_DIMENSION_PX &&
             bounds.outWidth.toLong() * bounds.outHeight <= MAX_SOURCE_PIXELS
 
-    private fun readBounded(input: InputStream, output: OutputStream, connection: URLConnection, deadline: Long) {
+    /** Copies [input] to [output], failing past the download limit. [beforeRead] runs before each read. */
+    private fun readBounded(input: InputStream, output: OutputStream, beforeRead: () -> Unit = {}) {
         val chunk = ByteArray(8 * 1024)
         var total = 0
         while (true) {
-            connection.readTimeout = remainingMillis(deadline)
+            beforeRead()
             val count = input.read(chunk)
             if (count == -1) break
             total += count

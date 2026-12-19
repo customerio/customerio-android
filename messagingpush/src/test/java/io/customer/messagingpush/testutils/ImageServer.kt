@@ -39,6 +39,9 @@ class ImageServer : ExternalResource() {
         return serve { MockResponse().setBody(Buffer().write(png)) }
     }
 
+    /** A URL serving [encoded] as it is, such as a photo carrying EXIF. */
+    fun image(encoded: ByteArray): String = serve { MockResponse().setBody(Buffer().write(encoded)) }
+
     /** A URL for a PNG whose header reads but whose compressed pixel data is broken. */
     fun undecodableImage(): String {
         val png = png(0)

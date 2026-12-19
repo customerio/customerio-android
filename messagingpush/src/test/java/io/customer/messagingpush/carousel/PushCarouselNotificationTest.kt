@@ -34,7 +34,9 @@ import io.customer.messagingpush.data.communication.CustomerIOPushNotificationCa
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.testutils.ImageServer
+import io.customer.messagingpush.testutils.centerQuadrants
 import io.customer.messagingpush.testutils.core.IntegrationTest
+import io.customer.messagingpush.testutils.orientedImage
 import io.customer.messagingpush.util.DeepLinkUtil
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.customer.sdk.communication.Event
@@ -55,6 +57,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeGreaterThan
 import org.amshove.kluent.shouldBeLessThan
 import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldNotBeEqualTo
@@ -206,6 +209,26 @@ internal class PushCarouselNotificationTest : IntegrationTest() {
         val card = expandedCarousel()
         card.image().width shouldBeEqualTo 2 * card.image().height
         card.imageColor() shouldBeEqualTo Color.RED
+    }
+
+    @Test
+    fun handleMessage_givenCardPhotoStoredSideways_expectCardUpright() {
+        receive(Card("p-1", images.image(orientedImage(480, orientation = 6))), card("p-2", Color.BLUE))
+
+        val card = expandedCarousel().image()
+        card.width shouldBeEqualTo 2 * card.height
+        card.centerQuadrants() shouldBeEqualTo listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN)
+    }
+
+    @Test
+    fun handleMessage_givenOnlyCardThatLoadsIsAlsoTheFallbackAndStoredSideways_expectRichPushPictureUpright() {
+        val sideways = images.image(orientedImage(480, orientation = 6))
+        receive(Card("p-1", images.missingImage()), Card("p-2", sideways), fallbackImage = sideways)
+
+        val picture = shownNotifications().single().extras.parcelable<Bitmap>(Notification.EXTRA_PICTURE)!!
+        picture.height shouldBeGreaterThan picture.width
+        picture.centerQuadrants() shouldBeEqualTo listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN)
+        images.requestCount(sideways) shouldBeEqualTo 1
     }
 
     @Test

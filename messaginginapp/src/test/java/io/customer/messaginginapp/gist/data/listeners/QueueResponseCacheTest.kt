@@ -21,6 +21,7 @@ import io.customer.messaginginapp.gist.data.sse.SseService
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.InAppMessagingState
+import io.customer.messaginginapp.state.UserJwt
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
@@ -196,6 +197,19 @@ class QueueResponseCacheTest : IntegrationTest() {
         identify("user-a")
         intercept(queueUrl, 200)
 
+        val response = intercept(queueUrl, 304)
+
+        assert(response.code == 200) { "expected the cached body to be served, got ${response.code}" }
+        assert(response.body?.string() == body)
+    }
+
+    @Test
+    fun notModified_givenRefreshedJwtForSameUser_expectCachedBodyServed() {
+        identify("user-a")
+        dispatch(InAppMessagingAction.SetUserJwt(UserJwt("user-a", "jwt-1")))
+        intercept(queueUrl, 200)
+
+        dispatch(InAppMessagingAction.SetUserJwt(UserJwt("user-a", "jwt-2")))
         val response = intercept(queueUrl, 304)
 
         assert(response.code == 200) { "expected the cached body to be served, got ${response.code}" }

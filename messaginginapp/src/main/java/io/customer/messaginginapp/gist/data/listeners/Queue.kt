@@ -481,7 +481,7 @@ internal class Queue(
                         return@let cachedOpenedStatus?.let { message.copy(opened = it) } ?: message
                     } else {
                         // 200: clear cached status and use server's data
-                        inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId)
+                        clearOpenedStatus(message.queueId)
                         return@let message
                     }
                 }
@@ -619,7 +619,7 @@ internal class Queue(
     }
 
     private fun startOpenedStatusRequest(queueId: String, opened: Boolean): Int {
-        val requests = openedStatusRequests[queueId] ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
+        val requests = pendingOpenedStatusRequests(queueId) ?: OpenedStatusRequests(inAppPreferenceStore.getInboxMessageOpenedStatus(queueId))
         inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, opened)
         openedStatusRequests[queueId] = requests
         requests.pending += 1
@@ -629,7 +629,7 @@ internal class Queue(
 
     // The newest request's value stands unless it failed, then the newest confirmed one does
     private fun finishOpenedStatusRequest(queueId: String, generation: Int, opened: Boolean, succeeded: Boolean) {
-        val requests = openedStatusRequests[queueId] ?: return
+        val requests = pendingOpenedStatusRequests(queueId) ?: return
         if (succeeded && generation > requests.confirmedGeneration) {
             requests.confirmed = opened
             requests.confirmedGeneration = generation
@@ -643,6 +643,17 @@ internal class Queue(
         } else {
             inAppPreferenceStore.saveInboxMessageOpenedStatus(queueId, status)
         }
+    }
+
+    // A cleared cache means a fresh poll or delete superseded the confirmed value; keep its generation so an older success can't replace it.
+    private fun pendingOpenedStatusRequests(queueId: String): OpenedStatusRequests? =
+        openedStatusRequests[queueId]?.apply {
+            if (inAppPreferenceStore.getInboxMessageOpenedStatus(queueId) == null) confirmed = null
+        }
+
+    // Under the requests' lock, so a clear can't land between a request's read of the cached status and its write.
+    private fun clearOpenedStatus(queueId: String) = synchronized(openedStatusRequests) {
+        inAppPreferenceStore.clearInboxMessageOpenedStatus(queueId)
     }
 
     override fun logDeleted(message: InboxMessage) = sendDelete(message) {
@@ -672,7 +683,7 @@ internal class Queue(
                 inAppMessagingManager.dispatch(actionOnFailure())
                 return@launch
             }
-            runCatching { inAppPreferenceStore.clearInboxMessageOpenedStatus(message.queueId) }
+            runCatching { clearOpenedStatus(message.queueId) }
                 .onFailure { logger.error("Failed to clear opened status of deleted inbox message ${message.toLogString()}: ${it.message}") }
             synchronized(queueCacheLock) { confirmedInboxDeletes += message.queueId }
             removeFromCachedList(QueueMessageList.INBOX, message.queueId)

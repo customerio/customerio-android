@@ -9,6 +9,7 @@ import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
 import io.customer.messaginginapp.di.inAppMessagingManager
+import io.customer.messaginginapp.di.inAppPreferenceStore
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.model.response.InboxMessageResponse
 import io.customer.messaginginapp.gist.data.model.response.QueueMessagesResponse
@@ -16,6 +17,7 @@ import io.customer.messaginginapp.inbox.data.InboxFetchOutcome
 import io.customer.messaginginapp.inbox.data.InboxRepository
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
+import io.customer.messaginginapp.store.InAppPreferenceStore
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
@@ -24,9 +26,14 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
 import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import okhttp3.Headers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -43,6 +50,7 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
     private lateinit var module: ModuleMessagingInApp
     private lateinit var manager: InAppMessagingManager
     private lateinit var queue: Queue
+    private lateinit var racingStore: RacingPreferenceStore
 
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -69,6 +77,8 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
 
         queue = Queue(queueServiceOverride = mockQueueService)
         SDKComponent.overrideDependency<GistQueue>(queue)
+        racingStore = RacingPreferenceStore(SDKComponent.inAppPreferenceStore)
+        SDKComponent.overrideDependency<InAppPreferenceStore>(racingStore)
 
         fetch(fromCache = false)
     }
@@ -80,6 +90,12 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
 
     // The server's view of the message, served fresh (200) or replayed from the cached body (304).
     private fun fetch(fromCache: Boolean, serverOpened: Boolean = false) {
+        stubFetch(fromCache, serverOpened)
+        queue.fetchUserMessages()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+    }
+
+    private fun stubFetch(fromCache: Boolean, serverOpened: Boolean = false) {
         val response: Response<QueueMessagesResponse> = mockk(relaxed = true) {
             every { code() } returns 200
             every { isSuccessful() } returns true
@@ -89,8 +105,6 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
             )
         }
         coEvery { mockQueueService.fetchMessagesForUser(any(), any()) } returns response
-        queue.fetchUserMessages()
-        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
     }
 
     private fun currentMessage() = manager.getCurrentState().inboxMessages.single()
@@ -243,5 +257,170 @@ class QueueInboxOpenedStatusTest : IntegrationTest() {
         assertNotModifiedPollShows(opened = true)
         reopen.answer(succeeded = false)
         assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenFreshPollWhileRequestInFlightAndItFails_expectNotModifiedPollShowsServerStatus() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        setOpened(false)
+        fetch(fromCache = false)
+
+        unopen.answer(succeeded = false)
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageOpened_givenFreshPollThenAnotherRequestAndBothFail_expectNotModifiedPollShowsServerStatus() {
+        setOpened(true)
+        val (unopen, reopen) = holdOpenedStatusRequests(2)
+        setOpened(false)
+        fetch(fromCache = false)
+        setOpened(true)
+
+        unopen.answer(succeeded = false)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = false)
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageOpened_givenFreshPollThenOlderSucceedsAndNewestFails_expectOlderSuccessfulValue() {
+        setOpened(true)
+        val (unopen, reopen) = holdOpenedStatusRequests(2)
+        setOpened(false)
+        setOpened(true)
+        fetch(fromCache = false, serverOpened = true)
+
+        unopen.answer(succeeded = true)
+        reopen.answer(succeeded = false)
+
+        fetch(fromCache = true, serverOpened = true)
+        assertEquals(false, currentMessage().opened)
+    }
+
+    @Test
+    fun markMessageOpened_givenFreshPollThenSuccessOlderThanConfirmedArrivesAndNewestFails_expectNotModifiedPollShowsServerStatus() {
+        val (open, unopen, reopen) = holdOpenedStatusRequests(3)
+        setOpened(true)
+        setOpened(false)
+        setOpened(true)
+        unopen.answer(succeeded = true)
+        fetch(fromCache = false)
+
+        open.answer(succeeded = true)
+        assertNotModifiedPollShows(opened = true)
+        reopen.answer(succeeded = false)
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenMessageDeletedWhileRequestInFlightAndItFails_expectNoCachedStatus() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        setOpened(false)
+        module.inbox().markMessageDeleted(currentMessage())
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+
+        unopen.answer(succeeded = false)
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+    }
+
+    @Test
+    fun markMessageUnopened_givenFreshPollClearsStatusWhileFailedRequestFinishes_expectNoCachedStatus() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        setOpened(false)
+        stubFetch(fromCache = false)
+
+        racingStore.race { queue.fetchUserMessages() }
+        unopen.answer(succeeded = false)
+        racingStore.awaitRace()
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    @Test
+    fun markMessageUnopened_givenFreshPollClearsStatusWhileRequestStarts_expectNoCachedStatusOnceItFails() {
+        setOpened(true)
+        val (unopen) = holdOpenedStatusRequests(1)
+        stubFetch(fromCache = false)
+
+        racingStore.race { queue.fetchUserMessages() }
+        setOpened(false)
+        racingStore.awaitRace()
+        unopen.answer(succeeded = false)
+
+        assertNull(SDKComponent.inAppPreferenceStore.getInboxMessageOpenedStatus("q1"))
+        assertNotModifiedPollShows(opened = false)
+    }
+
+    // Lands a clear from another thread between a request's read of the cached status and its write after it, unless
+    // Queue makes one wait for the other. The racer stops at its clear until the reader has read; the reader stops
+    // after its read until the clear has landed. Either side found blocked inside Queue on a lock goes on alone.
+    private class RacingPreferenceStore(private val store: InAppPreferenceStore) : InAppPreferenceStore by store {
+        private val clearReached = CountDownLatch(1)
+        private val read = CountDownLatch(1)
+        private val cleared = CountDownLatch(1)
+
+        @Volatile private var reader: Thread? = null
+
+        @Volatile private var racer: Thread? = null
+
+        @Volatile private var raceFailure: Throwable? = null
+
+        // Runs [clear] on another thread and returns once it has reached the store's clear.
+        fun race(clear: () -> Unit) {
+            reader = Thread.currentThread()
+            racer = thread(name = "opened-status-race") { runCatching(clear).onFailure { raceFailure = it } }
+            clearReached.await(WAIT_SECONDS, TimeUnit.SECONDS)
+        }
+
+        fun awaitRace() {
+            val racer = checkNotNull(racer)
+            racer.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS))
+            assertFalse("race thread still running", racer.isAlive)
+            raceFailure?.let { throw it }
+        }
+
+        override fun getInboxMessageOpenedStatus(queueId: String): Boolean? {
+            val status = store.getInboxMessageOpenedStatus(queueId)
+            if (Thread.currentThread() == reader && clearReached.count == 0L && read.count > 0) {
+                read.countDown()
+                awaitUnlessBlocked(cleared, racer)
+            }
+            return status
+        }
+
+        override fun clearInboxMessageOpenedStatus(queueId: String) {
+            if (Thread.currentThread() == racer && clearReached.count > 0) {
+                clearReached.countDown()
+                awaitUnlessBlocked(read, reader)
+                store.clearInboxMessageOpenedStatus(queueId)
+                cleared.countDown()
+            } else {
+                store.clearInboxMessageOpenedStatus(queueId)
+            }
+        }
+
+        private fun awaitUnlessBlocked(latch: CountDownLatch, other: Thread?) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (!latch.await(1, TimeUnit.MILLISECONDS)) {
+                if (other?.isBlockedInQueue() == true || System.nanoTime() > deadline) return
+            }
+        }
+
+        private fun Thread.isBlockedInQueue(): Boolean =
+            state == Thread.State.BLOCKED && stackTrace.firstOrNull()?.className?.startsWith(Queue::class.java.name) == true
+
+        private companion object {
+            const val WAIT_SECONDS = 5L
+        }
     }
 }

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A push carousel's expanded view, one card at a time. RemoteViews supports only these view types. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/cio_push_carousel_card"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <!-- The picture is 2:1, so it spans the card until it reaches the height cap, then stays centered at the cap
+             with the notification's background beside it. Its description is the card title, set when the card is drawn. -->
+        <ImageView
+            android:id="@+id/cio_push_carousel_image"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:maxHeight="@dimen/cio_push_carousel_image_max_height"
+            android:scaleType="fitCenter"
+            tools:ignore="ContentDescription" />
+
+        <!-- The 12dp padding keeps the arrow at 24dp, and the 2dp margin keeps the circle 8dp from the edge. -->
+        <ImageButton
+            android:id="@+id/cio_push_carousel_previous"
+            android:layout_width="@dimen/cio_push_carousel_arrow_size"
+            android:layout_height="@dimen/cio_push_carousel_arrow_size"
+            android:layout_gravity="start|center_vertical"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/cio_push_carousel_arrow_background"
+            android:contentDescription="@string/cio_push_carousel_previous"
+            android:padding="12dp"
+            android:src="@drawable/cio_push_carousel_previous" />
+
+        <ImageButton
+            android:id="@+id/cio_push_carousel_next"
+            android:layout_width="@dimen/cio_push_carousel_arrow_size"
+            android:layout_height="@dimen/cio_push_carousel_arrow_size"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="2dp"
+            android:background="@drawable/cio_push_carousel_arrow_background"
+            android:contentDescription="@string/cio_push_carousel_next"
+            android:padding="12dp"
+            android:src="@drawable/cio_push_carousel_next" />
+
+        <TextView
+            android:id="@+id/cio_push_carousel_indicator"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:background="@drawable/cio_push_carousel_indicator_background"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/cio_push_carousel_title"
+        style="@style/TextAppearance.Compat.Notification.Title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:maxLines="1" />
+
+    <TextView
+        android:id="@+id/cio_push_carousel_subtitle"
+        style="@style/TextAppearance.Compat.Notification"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1" />
+</LinearLayout>

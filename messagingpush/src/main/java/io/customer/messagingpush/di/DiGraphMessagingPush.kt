@@ -14,6 +14,7 @@ import io.customer.messagingpush.MessagingPushModuleConfig
 import io.customer.messagingpush.ModuleMessagingPushFCM
 import io.customer.messagingpush.PushDeliveryTracker
 import io.customer.messagingpush.PushDeliveryTrackerImpl
+import io.customer.messagingpush.carousel.PushCarouselNotifier
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClient
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClientImpl
 import io.customer.messagingpush.livenotification.LiveNotificationManager
@@ -158,6 +159,9 @@ internal val SDKComponent.liveNotificationManager: LiveNotificationManager
             lifecycleClient = liveNotificationLifecycleClient
         )
     }
+
+internal val SDKComponent.pushCarouselNotifier: PushCarouselNotifier
+    get() = singleton<PushCarouselNotifier> { PushCarouselNotifier(android().applicationContext, dispatchersProvider) }
 
 internal val SDKComponent.pushDeliveryTracker: PushDeliveryTracker
     get() = singleton<PushDeliveryTracker> { PushDeliveryTrackerImpl() }

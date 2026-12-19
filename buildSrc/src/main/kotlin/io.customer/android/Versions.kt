@@ -22,6 +22,7 @@ object Versions {
     internal const val ANDROIDX_KTX = "1.17.0"
     internal const val ANDROIDX_LIFECYCLE_PROCESS = "2.9.4"
     internal const val ANDROIDX_ANNOTATIONS = "1.9.1"
+    internal const val ANDROIDX_EXIFINTERFACE = "1.4.2"
 
     internal const val COROUTINES = "1.10.2"
     internal const val JUNIT_BOM = "5.9.3"

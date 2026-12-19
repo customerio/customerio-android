@@ -3,6 +3,8 @@ package io.customer.messagingpush.activity
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import io.customer.messagingpush.carousel.PushCarouselNotifier
+import io.customer.messagingpush.di.pushCarouselNotifier
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushMessageProcessor
 import io.customer.sdk.core.di.SDKComponent
@@ -40,6 +42,9 @@ class NotificationClickReceiverActivity : Activity(), TrackableScreen {
             // This should never happen ideally
             logger.logNotificationActivityStartedWithInvalidIntent()
         } else {
+            if (data.hasExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID)) {
+                diGraph.pushCarouselNotifier.closeAfterTap(data.getIntExtra(PushCarouselNotifier.EXTRA_NOTIFICATION_ID, 0))
+            }
             diGraph.pushMessageProcessor.processNotificationClick(
                 activityContext = this,
                 intent = data

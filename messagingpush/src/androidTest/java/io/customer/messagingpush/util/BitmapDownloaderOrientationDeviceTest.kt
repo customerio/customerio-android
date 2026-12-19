@@ -5,14 +5,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The center crop through the device's region decoder, which Robolectric doesn't decode pixels for. */
+/** Center crops through the device's region decoder, which Robolectric doesn't decode pixels for. */
 @RunWith(AndroidJUnit4::class)
 class BitmapDownloaderOrientationDeviceTest {
 
@@ -33,6 +35,31 @@ class BitmapDownloaderOrientationDeviceTest {
         // The black bands either side of the square are cropped away.
         listOf(2 to 80, 157 to 80, 80 to 2, 80 to 157).forEach { (x, y) ->
             assertNotEquals("at $x, $y", Color.BLACK, colorAt(result, x, y))
+        }
+    }
+
+    @Test
+    fun decodeFile_givenSidewaysPhotoAndCarouselCardCrop_expectUprightTwoByOneFromRegionDecoder() {
+        // A carousel card is a 2:1 crop of a downloaded file. The region decoder cuts the middle 128 x 256 of the stored
+        // square and scales it to 80 x 160 before the turn. The full-image fallback would give 128 x 64.
+        val cacheDir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val file = File.createTempFile("sideways", ".jpg", cacheDir).apply { writeBytes(sidewaysPhoto()) }
+        try {
+            val result = BitmapDownloader.decodeFile(file, 160, 80, centerCrop = true)
+
+            assertEquals(160, result?.width)
+            assertEquals(80, result?.height)
+            result!!
+            assertEquals(
+                listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN),
+                listOf(40 to 20, 120 to 20, 40 to 60, 120 to 60).map { (x, y) -> colorAt(result, x, y) }
+            )
+            // The crop lies inside the square, so no black band shows.
+            listOf(2 to 40, 157 to 40, 80 to 2, 80 to 77).forEach { (x, y) ->
+                assertNotEquals("at $x, $y", Color.BLACK, colorAt(result, x, y))
+            }
+        } finally {
+            file.delete()
         }
     }
 

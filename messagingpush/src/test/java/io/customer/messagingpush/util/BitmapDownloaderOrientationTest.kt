@@ -49,7 +49,7 @@ internal class BitmapDownloaderOrientationTest : IntegrationTest() {
             assertEquals(case, listOf(BLACK, BLACK), bands)
 
             // The large icon is cut from the upright picture.
-            val icon = BitmapDownloader.squareIcon(result, 64)
+            val icon = BitmapDownloader.cropCenter(result, 64, 64)
             assertEquals(case, upright, icon.centerQuadrants())
             assertNoBandsAtEdges(case, icon)
         }

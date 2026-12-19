@@ -63,6 +63,11 @@
         <receiver
             android:name=".livenotification.LiveNotificationDismissReceiver"
             android:exported="false" />
+
+        <!-- Redraws a push carousel when the user taps an arrow, and cleans up when they dismiss it. -->
+        <receiver
+            android:name=".carousel.PushCarouselReceiver"
+            android:exported="false" />
     </application>
 
     <queries>

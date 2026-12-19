@@ -29,6 +29,8 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -686,6 +688,210 @@ class QueueResponseCacheTest : IntegrationTest() {
         }
     }
 
+    // The same late responses in memory: the inbox SSE delivered while the request was in flight stays.
+    @Test
+    fun fetchUserMessages_givenSseInboxWhileOlderResponseInFlight_expectStateKeepsSseInbox() =
+        assertInboxAfterResponse(sseDuringRequest = true, response = pollInbox(), expected = listOf("sse-inbox-1"))
+
+    @Test
+    fun fetchUserMessages_givenSseInboxWhileOlderNoContentInFlight_expectStateKeepsSseInbox() =
+        assertInboxAfterResponse(sseDuringRequest = true, response = MockResponse().setResponseCode(204), expected = listOf("sse-inbox-1"))
+
+    @Test
+    fun fetchUserMessages_givenResponseRequestedAfterSseInbox_expectResponseApplied() =
+        assertInboxAfterResponse(sseDuringRequest = false, response = pollInbox(), expected = listOf("poll-inbox-1"))
+
+    @Test
+    fun fetchUserMessages_givenNoContentRequestedAfterSseInbox_expectInboxCleared() =
+        assertInboxAfterResponse(sseDuringRequest = false, response = MockResponse().setResponseCode(204), expected = emptyList())
+
+    // An SSE in-app snapshot is a different list, so it doesn't hold back the inbox of a response requested before it.
+    @Test
+    fun fetchUserMessages_givenSseInAppWhileOlderResponseInFlight_expectResponseInboxApplied() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    deliverSse(ServerEvent(ServerEvent.MESSAGES, "[$sseInAppMessage]"))
+                    return pollInbox()
+                }
+            }
+            fetching.fetchUserMessages()
+
+            val state = manager.getCurrentState()
+            assert(state.inboxMessages.map { it.queueId } == listOf("poll-inbox-1")) { "expected the response's inbox, got ${state.inboxMessages}" }
+            assert(state.messagesInQueue.map { it.queueId } == listOf("sse-queue-1")) { "expected the SSE in-app queue kept, got ${state.messagesInQueue}" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // The fetch started before the SSE inbox, but the request went out after it, so the response is newer.
+    @Test
+    fun fetchUserMessages_givenSseInboxAfterFetchStartBeforeSend_expectResponseApplied() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val service = RecordingQueueService()
+            // On its own thread: inside the fetch's coroutine, the stream would only start after the fetch.
+            service.beforeFetch = { thread { deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-1")}]")) }.join() }
+            val fetching = queueServedBy(server, service)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.enqueue(pollInbox())
+            fetching.fetchUserMessages()
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
+            assert(inbox == listOf("poll-inbox-1")) { "expected the response's inbox, got $inbox" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // A 304 replays the cached inbox SSE just rewrote, so the local opened status still applies.
+    @Test
+    fun fetchUserMessages_givenSseInboxWhileOlderNotModifiedInFlight_expectOpenedStatusKept() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val unopened = """{"queueId":"inbox-1","sentAt":"2026-11-25T07:07:31.000000Z","opened":false}"""
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.enqueue(MockResponse().setResponseCode(200).setBody(cachedBody(inboxMessages = listOf(unopened))))
+            fetching.fetchUserMessages()
+            SDKComponent.inAppPreferenceStore.saveInboxMessageOpenedStatus("inbox-1", true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[$unopened]"))
+                    return MockResponse().setResponseCode(304)
+                }
+            }
+            fetching.fetchUserMessages()
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId to it.opened }
+            assert(inbox == listOf("inbox-1" to true)) { "expected [(inbox-1, true)], got $inbox" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // A 304 replays the cached inbox while SSE's next inbox event has reached state but not the cache yet.
+    @Test
+    fun fetchUserMessages_givenNotModifiedBetweenSseInboxDispatchAndCacheWrite_expectNewerSseInboxKept() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            var pendingCacheWrite: (() -> Unit)? = null
+            SDKComponent.overrideDependency<GistQueue>(
+                object : GistQueue by fetching {
+                    override fun cacheSseMessages(list: QueueMessageList, messagesJson: String, streamKey: QueueFetchKey) {
+                        val write = { fetching.cacheSseMessages(list, messagesJson, streamKey) }
+                        if (messagesJson.contains("sse-inbox-b")) pendingCacheWrite = write else write()
+                    }
+                }
+            )
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-a")}]"))
+                    deliverSse(ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-b")}]"))
+                    return MockResponse().setResponseCode(304)
+                }
+            }
+            fetching.fetchUserMessages()
+            val write = pendingCacheWrite
+            assert(write != null) { "expected the second SSE inbox's cache write to be held back" }
+            write?.invoke()
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
+            assert(inbox == listOf("sse-inbox-b")) { "expected [sse-inbox-b], got $inbox" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun fetchUserMessages_givenPreviousUsersSseInboxDuringNewUsersFetch_expectNewUsersInbox() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            fetchAsUserBWhileUserAStreamDelivers(
+                server = server,
+                event = ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("inbox-a")}]"),
+                response = MockResponse().setResponseCode(200).setBody(cachedBody(inboxMessages = listOf(inboxMessage("inbox-b"))))
+            )
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
+            assert(inbox == listOf("inbox-b")) { "expected [inbox-b], got $inbox" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    private fun pollInbox() = MockResponse().setResponseCode(200).setBody(cachedBody(inboxMessages = listOf(inboxMessage("poll-inbox-1"))))
+
+    /** SSE delivers `sse-inbox-1` during the request, or before it is sent; then [response] lands. */
+    private fun assertInboxAfterResponse(sseDuringRequest: Boolean, response: MockResponse, expected: List<String>) {
+        val server = MockWebServer()
+        server.start()
+        try {
+            identify("user-a")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            val sseInbox = ServerEvent(ServerEvent.INBOX_MESSAGES, "[${inboxMessage("sse-inbox-1")}]")
+            if (!sseDuringRequest) deliverSse(sseInbox)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (sseDuringRequest) deliverSse(sseInbox)
+                    return response
+                }
+            }
+            fetching.fetchUserMessages()
+
+            val inbox = manager.getCurrentState().inboxMessages.map { it.queueId }
+            assert(inbox == expected) { "expected inbox $expected in memory, got $inbox" }
+            assert(server.requestCount == 1) { "expected one fetch, got ${server.requestCount}" }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    /** user-a's stream delivers [event] after Reset and identify(user-b), while user-b's fetch, answered with [response], is in flight. */
+    private fun fetchAsUserBWhileUserAStreamDelivers(server: MockWebServer, event: ServerEvent, response: MockResponse) {
+        dispatch(InAppMessagingAction.Reset)
+        identify("user-a")
+        val release = CompletableDeferred<Unit>()
+        coEvery { sseService.connectSse(any(), any(), any()) } returns flow {
+            release.await()
+            emit(event)
+        }
+        SDKComponent.sseConnectionManager.startConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        dispatch(InAppMessagingAction.Reset)
+        identify("user-b")
+        val fetching = queueServedBy(server)
+        SDKComponent.overrideDependency<GistQueue>(fetching)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.complete(Unit)
+                flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+                return response
+            }
+        }
+        try {
+            fetching.fetchUserMessages()
+        } finally {
+            SDKComponent.sseConnectionManager.stopConnection()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        }
+    }
+
     /** A new [Queue] whose own HTTP client talks to [server]; the cache key still comes from the environment. */
     private fun queueServedBy(server: MockWebServer, service: RecordingQueueService = RecordingQueueService()): Queue {
         val queue = Queue(queueServiceOverride = service)
@@ -702,9 +908,12 @@ class QueueResponseCacheTest : IntegrationTest() {
     private class RecordingQueueService : GistQueueService {
         lateinit var delegate: GistQueueService
         var lastResponse: retrofit2.Response<QueueMessagesResponse>? = null
+        var beforeFetch: () -> Unit = {}
 
-        override suspend fun fetchMessagesForUser(body: Any, sessionId: String) =
-            runBlocking { delegate.fetchMessagesForUser(body, sessionId) }.also { lastResponse = it }
+        override suspend fun fetchMessagesForUser(body: Any, sessionId: String): retrofit2.Response<QueueMessagesResponse> {
+            beforeFetch()
+            return runBlocking { delegate.fetchMessagesForUser(body, sessionId) }.also { lastResponse = it }
+        }
 
         override suspend fun logMessageView(messageId: String, sessionId: String) = Unit
         override suspend fun logUserMessageView(queueId: String, sessionId: String) = Unit

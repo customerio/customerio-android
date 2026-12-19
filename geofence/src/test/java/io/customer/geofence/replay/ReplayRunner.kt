@@ -108,7 +108,10 @@ internal class ReplayRunner(
                     // The closing pump runs the old coroutines' cancellation, which withdraws
                     // their held answers.
                     if (gate.suspended) resumeRuntime()
-                    if (processStarted) runtime = reenterProcess()
+                    if (processStarted) {
+                        locationModule.onProcessRestarted()
+                        runtime = reenterProcess()
+                    }
                     processStarted = true
                 }
 

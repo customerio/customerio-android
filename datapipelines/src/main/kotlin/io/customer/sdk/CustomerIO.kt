@@ -197,7 +197,8 @@ class CustomerIO private constructor(
         // Add plugin to filter events based on SDK configuration
         analytics.add(ScreenFilterPlugin(moduleConfig.screenViewUse))
         analytics.add(IdentifyContextPlugin(SDKComponent.identifyHookRegistry, logger))
-        analytics.add(ApplicationLifecyclePlugin())
+        // Without lifecycle events there is no Application Backgrounded to flush on, so the process lifecycle's stop is used
+        analytics.add(ApplicationLifecyclePlugin(flushOnProcessStop = !moduleConfig.trackApplicationLifecycleEvents))
 
         // Register this instance as DataPipeline so modules can send track events directly
         SDKComponent.registerDependency<DataPipeline> { this }

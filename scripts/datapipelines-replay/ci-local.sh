@@ -14,8 +14,8 @@
 #   --harness-ref   default: origin/main
 #   --out           default: a new directory under $TMPDIR
 # Env passed to the tests: REPLAY_REPS (default 5, the nightly's), REPLAY_PROCESSES (runs at once, each
-# in its own JVM; default the performance cores).
-# Exit: 1 on a setup failure or a failing self-test; otherwise the gate's: 0 green (warnings allowed),
+# in its own JVM; default the performance cores), REPLAY_SKIP_PIN_CHECK=1 (see run.sh).
+# Exit: 1 on a setup failure (the Segment pin doesn't match the harness's included) or a failing self-test; otherwise the gate's: 0 green (warnings allowed),
 # 1 unexpected results, 2 nothing ran, a scenario is missing or the run wrote no manifest.
 set -u
 cd "$(dirname "$0")/../.."
@@ -43,13 +43,15 @@ harness=$(mktemp -d "${TMPDIR:-/tmp}/datapipelines-harness.XXXXXX")
 # The export is a throwaway copy of the harness at $sha
 trap 'rm -rf "$harness"' EXIT
 git -C "$repo" archive "$sha" scenarios/datapipelines known-failures/datapipelines \
-  tools/datapipelines_gate.py tools/grade_datapipelines.py | tar -x -C "$harness"
+  tools/datapipelines_gate.py tools/grade_datapipelines.py tools/segment_pin_check.py guards/segment-pins.json \
+  | tar -x -C "$harness"
 count=$(find "$harness/scenarios/datapipelines" -maxdepth 1 -name '*.scenario.ndjson' | wc -l | tr -d ' ')
 if [ "$count" -eq 0 ]; then
   echo "::error::Harness setup failed: mobile-replay-harness@$sha has no scenarios/datapipelines/*.scenario.ndjson."
   exit 1
 fi
 echo "Harness @ $sha: $count scenario file(s)."
+check_segment_pin "$harness" || exit 1
 
 # Rows from an earlier run would be graded again
 rm -rf "$out/results"

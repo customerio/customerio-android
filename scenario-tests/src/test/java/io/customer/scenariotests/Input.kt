@@ -76,4 +76,15 @@ sealed interface Input {
     object TokenFetchHung : Input {
         override fun toString(): String = "TokenFetchHung"
     }
+
+    /**
+     * [seconds] pass on the clock the SDK reads ([ReplayClock]) and nowhere else: Segment's timers and
+     * the OS's scheduler don't see them. Android only.
+     */
+    data class TimePasses(val seconds: Int) : Input
+
+    /** Segment's uploads reach a server that reads each one and answers 200, from now on; until then each fails. Android only. */
+    object UploadsSucceed : Input {
+        override fun toString(): String = "UploadsSucceed"
+    }
 }

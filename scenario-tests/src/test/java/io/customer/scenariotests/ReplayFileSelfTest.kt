@@ -170,6 +170,38 @@ class ReplayFileSelfTest {
     }
 
     @Test
+    fun timeAndUploadInputs_expectFedAsOsInputs() {
+        val fileScenario = scenario(
+            """{"k":"when","at":1.0,"ev":"os.time_passes","seconds":25}""",
+            """{"k":"when","at":1.0,"ev":"os.uploads_succeed"}"""
+        )
+        fileScenario.unsupported.shouldBeEmpty()
+        fileScenario.inputs.drop(2).map { it.input } shouldBeEqualTo listOf(Input.TimePasses(25), Input.UploadsSucceed)
+        listOf(
+            """{"k":"when","at":1.0,"ev":"os.time_passes"}""",
+            """{"k":"when","at":1.0,"ev":"os.time_passes","seconds":0}""",
+            """{"k":"when","at":1.0,"ev":"os.time_passes","seconds":"soon"}"""
+        ).forEach { line -> assertThrows(IllegalArgumentException::class.java) { scenario(line) } }
+    }
+
+    @Test
+    fun uploadGateThen_expectAWhyAndOnlyTheVerdictsFields() {
+        val background = """{"k":"when","at":1.0,"ev":"os.app_backgrounded"}"""
+        scenario(background, """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","queued":4,"allowed":1}""")
+        scenario(background, """{"k":"then","at":1.0,"ev":"upload.gate","why":"healthy"}""")
+        listOf(
+            """{"k":"then","at":1.0,"ev":"upload.gate","allowed":1}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","event":"e1"}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","carried":[]}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"backof"}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","allowed":1.0}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","queued":"one"}""",
+            """{"k":"then","at":1.0,"ev":"upload.gate","why":"retry","allowed":-1}""",
+            """{"k":"then","at":1.0,"ev":"sdk.flush","why":"app_backgrounded"}"""
+        ).forEach { line -> assertThrows(IllegalArgumentException::class.java) { scenario(background, line) } }
+    }
+
+    @Test
     fun inputThisSuiteCannotFeed_expectKeptUnsupportedInItsGroup() {
         val osToken = """{"k":"when","at":1.0,"ev":"os.push_token","token":"a1a1a1a1"}"""
         val registered = """{"k":"then","at":1.0,"ev":"segment.track","event":"Device Created or Updated","token":"a1a1a1a1"}"""

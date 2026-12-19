@@ -6,8 +6,10 @@ import io.customer.sdk.core.util.Logger
 /**
  * One record of the run, in emission order: a marker the runner put in before feeding an input
  * (`io=marker`), a line of the SDK's hand-off log (`io=in`, `io=out`), an HTTP request the SDK
- * sent (`io=out`, `http.<method>`), an identity read's record (`io=out`, [IDENTITY]), or an upload
- * attempt the runner's listener reset (`io=net`, neither an output nor part of the stream's hash).
+ * sent (`io=out`, `http.<method>`), an identity read's record (`io=out`, [IDENTITY]), a decision the
+ * SDK logged that isn't a hand-off (`io=decision`: [FLUSH_REQUEST], [UPLOAD_GATE]), or an upload
+ * attempt the runner's listener reset (`io=net`). Decisions and upload attempts are neither outputs
+ * nor part of the stream's hash.
  */
 data class Emitted(val index: Int, val ev: String, val io: String, val fields: Map<String, String>) {
     /** What the SDK sends out or answers: a call into Segment, an HTTP request, an identity read. */
@@ -20,6 +22,7 @@ data class Emitted(val index: Int, val ev: String, val io: String, val fields: M
     companion object {
         const val MARKER = "marker"
         const val NET = "net"
+        const val DECISION = "decision"
     }
 }
 
@@ -30,9 +33,26 @@ const val HTTP_PREFIX = "http."
 const val IDENTITY = "sdk.identity"
 
 /**
+ * The SDK's decision to flush Segment's queue because the app went to the background
+ * (`ApplicationLifecyclePlugin`, on Application Backgrounded): the hand-off log's
+ * `ev=sdk.flush io=decision why=app_backgrounded`. The grader's I5 checks it. The plugin runs inside
+ * Segment's event processing, so the record can come just after the runner saw time settle; it isn't
+ * reported as late output.
+ */
+const val FLUSH_REQUEST = "sdk.flush"
+
+/**
+ * The upload gate's verdict each time Segment's flush reads the queue: the hand-off log's
+ * `ev=upload.gate io=decision queued=<n> allowed=<n> why=healthy|backoff|retry|empty`. It runs on
+ * Segment's threads, whenever Segment flushes, so it isn't reported as late output either. The
+ * harness's I6 grades it in the steps whose `then` lines state a verdict ([ScenarioVocabulary.decisions]).
+ */
+const val UPLOAD_GATE = "upload.gate"
+
+/**
  * The SDK logger for the run, and the run's record stream: the runner's input markers, the hand-off
- * log's lines ([LogTail]) and the requests the network stand-in received, in the order they
- * happen. Other log lines are dropped.
+ * log's lines ([LogTail]: inputs, hand-offs and decisions) and the requests the network stand-in
+ * received, in the order they happen. Other log lines are dropped.
  */
 class HandOffCapture : Logger {
     override var logLevel: CioLogLevel = CioLogLevel.DEBUG
@@ -79,9 +99,9 @@ class HandOffCapture : Logger {
         emitted += Emitted(emitted.size, IDENTITY, "out", fields)
     }
 
-    /** An upload attempt Segment made, which the listener reset. */
-    fun uploadAttempt() = synchronized(lock) {
-        emitted += Emitted(emitted.size, "upload.attempt", Emitted.NET, emptyMap())
+    /** An upload attempt Segment made: reset by the listener, or with [answered] the status it got ([UploadListener.answers]). */
+    fun uploadAttempt(answered: Int? = null) = synchronized(lock) {
+        emitted += Emitted(emitted.size, "upload.attempt", Emitted.NET, answered?.let { mapOf("answered" to it.toString()) } ?: emptyMap())
     }
 
     fun emittedSnapshot(): List<Emitted> = synchronized(lock) { emitted.toList() }

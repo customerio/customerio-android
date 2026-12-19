@@ -204,7 +204,7 @@ class ParityInterceptor : RequestFactory() {
  * A connection that never opens a socket: the body Segment writes is kept, and the first look at
  * the response hands the request to [answer].
  */
-private class InterceptedConnection(
+internal class InterceptedConnection(
     url: URL,
     private val answer: (method: String, url: URL, body: ByteArray, gzip: Boolean) -> Int
 ) : HttpURLConnection(url) {

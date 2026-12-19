@@ -6,6 +6,7 @@ import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.JUnitTest
+import io.customer.datapipelines.testutils.stubs.FakeProcessStops
 import io.customer.datapipelines.testutils.utils.decisionLines
 import io.customer.sdk.util.EventNames
 import io.mockk.every
@@ -108,5 +109,85 @@ class ApplicationLifecyclePluginTest : JUnitTest() {
         }
 
         lines shouldBeEqualTo emptyList()
+    }
+
+    // Lifecycle events off: the process lifecycle's stop is the trigger
+
+    private val backgrounded = TrackEvent(event = EventNames.APPLICATION_BACKGROUNDED, properties = emptyJsonObject)
+
+    private fun setupFlushOnProcessStop(): Pair<ApplicationLifecyclePlugin, FakeProcessStops> {
+        every { mockAnalytics.enabled } returns true
+        val processStops = FakeProcessStops()
+        val plugin = ApplicationLifecyclePlugin(flushOnProcessStop = true, processStops = processStops)
+        plugin.setup(mockAnalytics)
+        return plugin to processStops
+    }
+
+    @Test
+    fun processStop_givenFlushOnProcessStop_expectOneFlushPerBackground() {
+        val (_, processStops) = setupFlushOnProcessStop()
+
+        processStops.moveToBackground()
+        verify(exactly = 1) { mockAnalytics.flush() }
+
+        processStops.moveToBackground()
+        verify(exactly = 2) { mockAnalytics.flush() }
+    }
+
+    @Test
+    fun track_givenFlushOnProcessStopAndApplicationBackgrounded_expectNoSecondFlush() {
+        val (plugin, processStops) = setupFlushOnProcessStop()
+
+        // An app that tracks the event itself still gets a single flush for the background
+        val result = plugin.track(backgrounded)
+        processStops.moveToBackground()
+
+        verify(exactly = 1) { mockAnalytics.flush() }
+        result shouldBeEqualTo backgrounded
+    }
+
+    @Test
+    fun setup_givenFlushOnApplicationBackgrounded_expectProcessLifecycleNotObserved() {
+        val processStops = FakeProcessStops()
+        val plugin = ApplicationLifecyclePlugin(flushOnProcessStop = false, processStops = processStops)
+
+        plugin.setup(mockAnalytics)
+        processStops.moveToBackground()
+
+        processStops.observerCount shouldBeEqualTo 0
+        verify(exactly = 0) { mockAnalytics.flush() }
+    }
+
+    @Test
+    fun processStop_givenFlushOnProcessStopAndLogTailOn_expectFlushDecisionLineBeforeTheFlush() {
+        val (_, processStops) = setupFlushOnProcessStop()
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            every { mockAnalytics.flush() } answers { onFlush() }
+            processStops.moveToBackground()
+        }
+
+        lines shouldBeEqualTo listOf("SDK decision || ev=sdk.flush io=decision why=app_backgrounded", "flush")
+    }
+
+    @Test
+    fun processStop_givenAnalyticsDisabled_expectNoFlush() {
+        val (_, processStops) = setupFlushOnProcessStop()
+        every { mockAnalytics.enabled } returns false
+
+        processStops.moveToBackground()
+
+        verify(exactly = 0) { mockAnalytics.flush() }
+    }
+
+    @Test
+    fun shutdown_givenFlushOnProcessStop_expectProcessLifecycleNoLongerObserved() {
+        val (plugin, processStops) = setupFlushOnProcessStop()
+
+        plugin.shutdown()
+        processStops.moveToBackground()
+
+        processStops.observerCount shouldBeEqualTo 0
+        verify(exactly = 0) { mockAnalytics.flush() }
     }
 }

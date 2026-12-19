@@ -21,6 +21,7 @@ import io.customer.messaginginapp.gist.data.sse.SseService
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.InAppMessagingState
+import io.customer.messaginginapp.state.ModalMessageState
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
@@ -29,6 +30,7 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -683,6 +685,79 @@ class QueueResponseCacheTest : IntegrationTest() {
             }
         } finally {
             server.shutdown()
+        }
+    }
+
+    // After reset and identify, user-a's late in-app `messages` event must not replace user-b's queue or drop user-b's 200.
+    @Test
+    fun fetchUserMessages_givenPreviousUsersSseInAppDuringNewUsersFetch_expectNewUsersQueueInMemory() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            fetchAsUserBWhileUserAStreamDelivers(
+                server = server,
+                event = ServerEvent(ServerEvent.MESSAGES, "[${inAppMessage("a-1")}]"),
+                response = MockResponse().setResponseCode(200).setBody(cachedBody(inAppMessages = listOf(inAppMessage("new-b"))))
+            )
+
+            val state = manager.getCurrentState()
+            val queued = state.messagesInQueue.map { it.queueId }
+            assert(queued == listOf("new-b")) {
+                "expected user-b's [new-b] in memory, got $queued (userId=${state.userId}, sseMessageRevision=${state.sseMessageRevision})"
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    // Same race with a modal that has no route rule: user-a's message must not start loading for user-b.
+    @Test
+    fun fetchUserMessages_givenPreviousUsersSseModalDuringNewUsersFetch_expectNotLoadedForNewUser() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            fetchAsUserBWhileUserAStreamDelivers(
+                server = server,
+                event = ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"message-a-2","queueId":"a-2","properties":{"gist":{}}}]"""),
+                response = MockResponse().setResponseCode(200).setBody(cachedBody())
+            )
+
+            val state = manager.getCurrentState()
+            assert(state.modalMessageState == ModalMessageState.Initial) {
+                "expected user-a's a-2 not to load for ${state.userId}, modal state is ${state.modalMessageState}"
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    /** user-a's stream delivers [event] after Reset and identify(user-b), while user-b's fetch, answered with [response], is in flight. */
+    private fun fetchAsUserBWhileUserAStreamDelivers(server: MockWebServer, event: ServerEvent, response: MockResponse) {
+        dispatch(InAppMessagingAction.Reset)
+        identify("user-a")
+        val release = CompletableDeferred<Unit>()
+        coEvery { sseService.connectSse(any(), any(), any()) } returns flow {
+            release.await()
+            emit(event)
+        }
+        SDKComponent.sseConnectionManager.startConnection()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        dispatch(InAppMessagingAction.Reset)
+        identify("user-b")
+        val fetching = queueServedBy(server)
+        SDKComponent.overrideDependency<GistQueue>(fetching)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                release.complete(Unit)
+                flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+                return response
+            }
+        }
+        try {
+            fetching.fetchUserMessages()
+        } finally {
+            SDKComponent.sseConnectionManager.stopConnection()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
         }
     }
 

@@ -2,6 +2,7 @@ package io.customer.messagingpush
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.os.Bundle
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.extensions.assertCalledNever
@@ -9,6 +10,7 @@ import io.customer.commontest.extensions.attachToSDKComponent
 import io.customer.messagingpush.di.liveNotificationStore
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
 import io.customer.messagingpush.livenotification.LiveNotificationBranding
+import io.customer.messagingpush.livenotification.LiveNotificationDismissReceiver
 import io.customer.messagingpush.livenotification.LiveNotificationType
 import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.testutils.core.IntegrationTest
@@ -24,6 +26,7 @@ import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /**
@@ -89,7 +92,8 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     private fun invoke(
         handler: LiveNotificationHandler,
         bypassOrderGuard: Boolean = false,
-        isSuperseded: () -> Boolean = { false }
+        isSuperseded: () -> Boolean = { false },
+        manager: NotificationManager = notificationManager
     ) {
         handler.handle(
             context = contextMock,
@@ -98,7 +102,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
             smallIcon = 0,
             tintColor = null,
             channelId = channelId,
-            notificationManager = notificationManager,
+            notificationManager = manager,
             bypassOrderGuard = bypassOrderGuard,
             isSuperseded = isSuperseded
         )
@@ -647,11 +651,13 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         // ended (simulated here). A subsequent server `end` for the same id must be dropped
         // so it can't re-show the notification the user already cleared.
         val activityId = "dismissed-then-end"
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 50L)))
         SDKComponent.liveNotificationStore.markEnded(activityId)
 
         invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 100L)))
 
-        verify(exactly = 0) {
+        // Only the start posted.
+        verify(exactly = 1) {
             notificationManager.notify(activityId, any<Int>(), any<Notification>())
         }
     }
@@ -726,54 +732,53 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         }
     }
 
+    private val realNotificationManager: NotificationManager
+        get() = contextMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun shownIds(): List<String> = realNotificationManager.activeNotifications.map { it.tag }
+
     @Test
-    fun handle_givenEndAfterExpiry_cancelsWithoutPosting() {
+    fun handle_givenEndAfterExpiry_removesTheNotificationAndKeepsItGone() {
         val activityId = "late-end"
-        val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
-        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L, expiresAt = nowSeconds() + 3600)))
+        val shown = newBundle(activityId = activityId, event = "start", timestamp = 100L, expiresAt = nowSeconds() + 3600)
+        invoke(handlerFor(shown), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo listOf(activityId)
 
-        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = nowSeconds() - 1)))
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = nowSeconds() - 1)),
+            manager = realNotificationManager
+        )
+        // No final state: the notification is simply gone.
+        shownIds() shouldBeEqualTo emptyList()
 
-        // The start posted; the end only removed it, with no terminal state shown.
-        verify(exactly = 1) { notificationManager.notify(activityId, any<Int>(), any<Notification>()) }
-        verify(exactly = 1) { notificationManager.cancel(activityId, expectedNotifId) }
+        // The end recorded the terminal state, so a later update can't bring it back.
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo emptyList()
     }
 
     @Test
-    fun handle_givenEndAfterExpiry_suppressesALaterUpdate() {
-        val activityId = "late-end-then-update"
-        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L)))
-        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = nowSeconds() - 1)))
-
-        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)))
-
-        // The end recorded the terminal state, so the update can't bring the activity back.
-        verify(exactly = 1) { notificationManager.notify(activityId, any<Int>(), any<Notification>()) }
-    }
-
-    // --- End for an instance this phone never showed ---
-
-    @Test
-    fun handle_givenEndForNeverShownInstance_cancelsAndPostsNothing() {
-        // A start the server sent but the phone never got (offline, FCM dropped it). The end
-        // has nothing to close, so it must not create a notification out of nothing.
+    fun handle_givenEndForNeverShownInstance_showsNothingAndSuppressesALaterStart() {
+        // A start the server sent but the phone never got (offline, FCM dropped it). The end has
+        // nothing to close, so it must not create a notification out of nothing, and the start
+        // arriving after it (delayed delivery) belongs to an activity that is already over.
         val activityId = "never-shown"
-        val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
 
-        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 100L)))
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo emptyList()
 
-        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
-        verify(exactly = 1) { notificationManager.cancel(activityId, expectedNotifId) }
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L)), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo emptyList()
     }
 
     @Test
-    fun handle_givenEndForNeverShownInstance_suppressesALaterStart() {
-        // The start arrives after its end (delayed delivery): the activity is already over.
-        val activityId = "never-shown-then-start"
-        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)))
+    fun handle_givenExpiresAt_deleteIntentCarriesTheExpiry() {
+        // The dismiss receiver needs the expiry to tell Android's timeout from a user swipe.
+        val posted = capturePosted()
+        val expiresAt = nowSeconds() + 3600
 
-        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L)))
+        invoke(handlerFor(newBundle(activityId = "expiry-on-dismiss", expiresAt = expiresAt)))
 
-        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
+        val deleteIntent = Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
+        deleteIntent.getLongExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRES_AT_MS, -1) shouldBeEqualTo expiresAt * 1000
     }
 }

@@ -41,14 +41,7 @@ internal class LiveNotificationHandler(
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
 
-        /**
-         * The activity's absolute expiry in Unix seconds, sent as a string like [TIMESTAMP_KEY].
-         * Optional: services builds before it existed don't send it, and then nothing expires.
-         *
-         * Known limits: Android has no notification timeout before API 26, so on API 24 and 25
-         * a notification stays until its `end` (late starts and updates are still dropped).
-         * Devices on SDK versions without this field keep the old behavior.
-         */
+        /** The activity's expiry in Unix seconds, as a string like [TIMESTAMP_KEY]. Optional. */
         const val EXPIRES_AT_KEY = "expires_at"
         const val PAYLOAD_KEY = "payload"
 
@@ -198,12 +191,9 @@ internal class LiveNotificationHandler(
                     )
                     return
                 }
-                // An end with nothing to close shows nothing: one for an activity this phone never
-                // showed (every post records the activity type, so no record means its start never
-                // arrived or rendered nothing), or one that arrives after the activity expired. The
-                // terminal marker above keeps a late start or update for it away. The cancel removes
-                // whatever is still posted under this id, such as a notification whose record the
-                // store's week-long trim already dropped.
+                // Nothing to show for an end after expiry, or for an activity this device never
+                // showed (every post records its type). Cancel anyway in case a notification whose
+                // record the store's week-long trim dropped is still posted.
                 if (isExpired || store.activityType(activityId) == null) {
                     SDKComponent.logger.debug(
                         "Live notification '$activityId' ended " +
@@ -314,7 +304,7 @@ internal class LiveNotificationHandler(
         val pendingIntent = createIntentForNotificationClick(context, notifId, parsedPayload)
         // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
         // A terminal `end` notification must not, or swiping it would report a second end.
-        val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType)
+        val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType, expiresAtMs)
 
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
@@ -460,11 +450,13 @@ internal class LiveNotificationHandler(
         context: Context,
         requestCode: Int,
         activityId: String,
-        activityType: String
+        activityType: String,
+        expiresAtMs: Long?
     ): PendingIntent {
         val intent = Intent(context, LiveNotificationDismissReceiver::class.java).apply {
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_ID, activityId)
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_TYPE, activityType)
+            expiresAtMs?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRES_AT_MS, it) }
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(context, requestCode, intent, flags)

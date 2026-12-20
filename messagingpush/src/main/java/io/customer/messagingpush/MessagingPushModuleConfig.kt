@@ -108,6 +108,12 @@ class MessagingPushModuleConfig private constructor(
          * SDK deliberately does not declare it on the app's behalf. Without it,
          * live notifications still post as standard ongoing notifications.
          *
+         * When Customer.io sends an activity's expiry, the SDK removes the notification at
+         * that time, drops a start or update that arrives after it, and doesn't report an
+         * `end` for a notification Android removed at its expiry. Android has no notification
+         * timeout before 8.0 (API 26), so on API 24 and 25 a notification stays until its
+         * `end`. Devices on SDK versions without this keep showing an activity until its `end`.
+         *
          * @param types built-in activity types to enable.
          */
         fun enableLiveNotificationTypes(vararg types: LiveNotificationType): Builder {

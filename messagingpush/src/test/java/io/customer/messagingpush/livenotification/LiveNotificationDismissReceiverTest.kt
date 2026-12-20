@@ -36,10 +36,11 @@ internal class LiveNotificationDismissReceiverTest : IntegrationTest() {
         )
     }
 
-    private fun dismiss(activityId: String, activityType: String? = type) {
+    private fun dismiss(activityId: String, activityType: String? = type, expiresAtMs: Long? = null) {
         val intent = Intent().apply {
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_ID, activityId)
             activityType?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_TYPE, it) }
+            expiresAtMs?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRES_AT_MS, it) }
         }
         LiveNotificationDismissReceiver().onReceive(contextMock, intent)
     }
@@ -97,5 +98,27 @@ internal class LiveNotificationDismissReceiverTest : IntegrationTest() {
 
         verify(exactly = 0) { lifecycleClient.reportEnd(any(), any(), any(), any()) }
         SDKComponent.liveNotificationStore.isEnded("act-1").shouldBeTrue()
+    }
+
+    @Test
+    fun onReceive_givenExpiryPassed_marksEndedWithoutReporting() {
+        // Android fires the delete intent when the notification's expiry timeout removes it.
+        // Services rejects an end for an expired activity and records it as undeliverable, so
+        // reporting it would put a false failure in the customer's delivery history.
+        SDKComponent.android().globalPreferenceStore.saveDeviceToken("fcm-tok", null)
+
+        dismiss("act-1", expiresAtMs = System.currentTimeMillis() - 1)
+
+        verify(exactly = 0) { lifecycleClient.reportEnd(any(), any(), any(), any()) }
+        SDKComponent.liveNotificationStore.isEnded("act-1").shouldBeTrue()
+    }
+
+    @Test
+    fun onReceive_givenSwipeBeforeExpiry_reportsEnd() {
+        SDKComponent.android().globalPreferenceStore.saveDeviceToken("fcm-tok", null)
+
+        dismiss("act-1", expiresAtMs = System.currentTimeMillis() + 60_000)
+
+        verify(exactly = 1) { lifecycleClient.reportEnd("act-1", type, "fcm-tok", any()) }
     }
 }

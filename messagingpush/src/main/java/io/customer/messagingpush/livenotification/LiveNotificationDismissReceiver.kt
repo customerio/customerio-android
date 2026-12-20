@@ -35,6 +35,17 @@ class LiveNotificationDismissReceiver : BroadcastReceiver() {
             return
         }
 
+        // Android also fires this intent when the notification's expiry timeout removes it. The
+        // activity is already over on the server by then, and services records an end for an
+        // expired activity as an undeliverable delivery, so an end after expiry isn't reported.
+        val expiresAtMs = intent.getLongExtra(EXTRA_EXPIRES_AT_MS, 0L)
+        if (expiresAtMs > 0 && System.currentTimeMillis() >= expiresAtMs) {
+            SDKComponent.logger.debug(
+                "Live notification '$activityId' was removed at its expiry; not reporting an end event."
+            )
+            return
+        }
+
         // Lifecycle events require a registered device token and are never retried, so a
         // dismissal without one stays local: the activity is terminal on the device, but
         // Customer.io never learns the notification was cleared.
@@ -66,5 +77,6 @@ class LiveNotificationDismissReceiver : BroadcastReceiver() {
     internal companion object {
         internal const val EXTRA_ACTIVITY_ID = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_ID"
         internal const val EXTRA_ACTIVITY_TYPE = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_TYPE"
+        internal const val EXTRA_EXPIRES_AT_MS = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_EXPIRES_AT_MS"
     }
 }

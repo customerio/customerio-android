@@ -177,11 +177,12 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
     }
 
     @Test
-    fun serverPush_callbackSeesExpiresAtAndItsNotificationGetsNoTimeout() {
+    fun serverPush_callbackSeesExpiresAtAndKeepsItsOwnTimeout() {
         // The SDK doesn't touch an app-rendered notification's timeout: the app reads the
         // activity's expiry from the extras and applies it itself.
         val seen = slot<CustomerIOParsedPushPayload>()
-        val custom = appNotification("App rendered")
+        val custom = NotificationCompat.Builder(contextMock, "channel").setSmallIcon(0)
+            .setTimeoutAfter(123_000L).build()
         attach(
             object : CustomerIOLiveNotificationsCallback {
                 override fun createLiveNotification(
@@ -202,7 +203,7 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         invoke(b)
 
         seen.captured.extras.getString("expires_at") shouldBeEqualTo "4102444800"
-        posted.captured.timeoutAfter shouldBeEqualTo 0L
+        posted.captured.timeoutAfter shouldBeEqualTo 123_000L
     }
 
     @Test

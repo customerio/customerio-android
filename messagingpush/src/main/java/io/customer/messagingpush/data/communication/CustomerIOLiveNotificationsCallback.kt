@@ -37,7 +37,16 @@ interface CustomerIOLiveNotificationsCallback {
      * On `end` this is called again to render the terminal, non-ongoing state;
      * returning `null` there cancels the notification instead. A terminal
      * notification deliberately carries no dismiss intent, so swiping it away does
-     * not report a second `end`.
+     * not report a second `end`. An `end` for an activity this device never showed, or
+     * one that arrives after the activity expired, does not call this: the SDK removes
+     * the notification and shows no final state.
+     *
+     * Expiry: server-sent payloads may carry `expires_at` in
+     * [CustomerIOParsedPushPayload.extras], the activity's expiry as a Unix time in
+     * seconds. The SDK drops a start or update that arrives after it, and gives its
+     * built-in templates a timeout so Android removes them at that time. It does not
+     * change a notification returned from here: to remove it at the expiry, call
+     * `setTimeoutAfter` with the time left (Android 8.0, API 26, and later).
      *
      * Called on a background thread. Throwing from here is caught and logged by
      * the SDK, but the notification is then dropped — prefer returning `null`.

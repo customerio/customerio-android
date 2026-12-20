@@ -24,6 +24,7 @@ import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Tests for [LiveNotificationHandler] focused on envelope parsing and dispatch:
@@ -40,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
  * the per-template render tests. Here we only assert the dispatch contract.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 internal class LiveNotificationHandlerTest : IntegrationTest() {
 
     private val notificationManager: NotificationManager = mockk(relaxed = true)
@@ -68,13 +70,15 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
             put("status", "Status")
             put("title", "Status")
         },
-        timestamp: Long? = null
+        timestamp: Long? = null,
+        expiresAt: Long? = null
     ): Bundle {
         val bundle = Bundle()
         if (activityId != null) bundle.putString(LiveNotificationHandler.CIO_INSTANCE_ID_KEY, activityId)
         if (event != null) bundle.putString(LiveNotificationHandler.EVENT_KEY, event)
         if (activityType != null) bundle.putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
         if (timestamp != null) bundle.putString(LiveNotificationHandler.TIMESTAMP_KEY, timestamp.toString())
+        if (expiresAt != null) bundle.putString(LiveNotificationHandler.EXPIRES_AT_KEY, expiresAt.toString())
         // Template fields ride flattened at the top level, as the backend delivers them.
         for (key in data.keys()) bundle.putString(key, data.get(key).toString())
         return bundle
@@ -110,6 +114,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         LiveNotificationHandler.EVENT_KEY shouldBeEqualTo "event"
         LiveNotificationHandler.NOTIFICATION_TYPE_KEY shouldBeEqualTo "notification_type"
         LiveNotificationHandler.TIMESTAMP_KEY shouldBeEqualTo "timestamp"
+        LiveNotificationHandler.EXPIRES_AT_KEY shouldBeEqualTo "expires_at"
     }
 
     // --- Happy-path dispatch ---
@@ -396,13 +401,14 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     fun handle_givenEventEnd_postsEndStateAndLeavesVisible() {
         val activityId = "ending-activity"
         val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start")))
         val bundle = newBundle(activityId = activityId, event = "end")
 
         invoke(handlerFor(bundle))
 
-        // The end-state is posted and must REMAIN visible for the user to swipe away — the SDK
+        // The start and the end-state are posted, and the end-state must REMAIN visible for the user to swipe away — the SDK
         // never auto-removes an ended activity (matching iOS, which leaves it on screen).
-        verify(exactly = 1) {
+        verify(exactly = 2) {
             notificationManager.notify(activityId, expectedNotifId, any<Notification>())
         }
         assertCalledNever {
@@ -415,6 +421,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         val activityId = "ending-dismissible"
         val posted = slot<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start")))
         val bundle = newBundle(activityId = activityId, event = "end")
 
         invoke(handlerFor(bundle))
@@ -430,11 +437,13 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         // to show, so the prior (ongoing) notification is cancelled rather than left stuck.
         val activityId = "empty-end"
         val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start")))
 
         invoke(handlerFor(newBundle(activityId = activityId, event = "end", data = JSONObject())))
 
         verify(exactly = 1) { notificationManager.cancel(activityId, expectedNotifId) }
-        assertCalledNever {
+        // Only the start posted.
+        verify(exactly = 1) {
             notificationManager.notify(any<String>(), any<Int>(), any<Notification>())
         }
     }
@@ -446,6 +455,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         val posted = slot<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
 
+        invoke(handlerFor(newBundle(activityId = "end-no-delete", event = "start")))
         invoke(handlerFor(newBundle(activityId = "end-no-delete", event = "end")))
 
         posted.captured.deleteIntent.shouldBeNull()
@@ -644,5 +654,126 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         verify(exactly = 0) {
             notificationManager.notify(activityId, any<Int>(), any<Notification>())
         }
+    }
+
+    // --- Expiry (`expires_at`) ---
+
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
+
+    private fun capturePosted(): io.mockk.CapturingSlot<Notification> {
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        return posted
+    }
+
+    // The lowest level with a timeout and the highest Robolectric runs on Java 17. API 36
+    // (the promoted builder) needs Java 21, which neither this machine nor CI uses.
+    @Test
+    @Config(sdk = [26, 35])
+    fun handle_givenExpiresAtOneHourAway_timesOutAfterAboutAnHour() {
+        val posted = capturePosted()
+
+        invoke(handlerFor(newBundle(activityId = "expiring", expiresAt = nowSeconds() + 3600)))
+
+        // The system removes the notification at the activity's expiry: an hour, less the
+        // second the wire format rounds away and however long the render took.
+        val timeoutMs = posted.captured.timeoutAfter
+        (timeoutMs in 3_590_000L..3_600_000L) shouldBeEqualTo true
+    }
+
+    @Test
+    @Config(sdk = [26, 35])
+    fun handle_givenNoExpiresAt_setsNoTimeout() {
+        val posted = capturePosted()
+
+        invoke(handlerFor(newBundle(activityId = "no-expiry")))
+
+        // 0 is the system's "never time out": an older services build keeps today's behavior.
+        posted.captured.timeoutAfter shouldBeEqualTo 0L
+    }
+
+    @Test
+    @Config(sdk = [24, 25])
+    fun handle_givenExpiresAtBelowApi26_stillPosts() {
+        // Android has no notification timeout before API 26; the field must not stop the post.
+        invoke(handlerFor(newBundle(activityId = "old-device", expiresAt = nowSeconds() + 3600)))
+
+        verify(exactly = 1) {
+            notificationManager.notify("old-device", any<Int>(), any<Notification>())
+        }
+    }
+
+    @Test
+    fun handle_givenStartAfterExpiry_isDiscarded() {
+        invoke(handlerFor(newBundle(activityId = "late-start", event = "start", expiresAt = nowSeconds() - 1)))
+
+        assertCalledNever {
+            notificationManager.notify(any<String>(), any<Int>(), any<Notification>())
+        }
+    }
+
+    @Test
+    fun handle_givenUpdateAfterExpiry_isDiscarded() {
+        val activityId = "late-update"
+        val expiresAt = nowSeconds() + 3600
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L, expiresAt = expiresAt)))
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 200L, expiresAt = nowSeconds() - 1)))
+
+        // Only the start posted.
+        verify(exactly = 1) {
+            notificationManager.notify(activityId, any<Int>(), any<Notification>())
+        }
+    }
+
+    @Test
+    fun handle_givenEndAfterExpiry_cancelsWithoutPosting() {
+        val activityId = "late-end"
+        val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L, expiresAt = nowSeconds() + 3600)))
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = nowSeconds() - 1)))
+
+        // The start posted; the end only removed it, with no terminal state shown.
+        verify(exactly = 1) { notificationManager.notify(activityId, any<Int>(), any<Notification>()) }
+        verify(exactly = 1) { notificationManager.cancel(activityId, expectedNotifId) }
+    }
+
+    @Test
+    fun handle_givenEndAfterExpiry_suppressesALaterUpdate() {
+        val activityId = "late-end-then-update"
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L)))
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = nowSeconds() - 1)))
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)))
+
+        // The end recorded the terminal state, so the update can't bring the activity back.
+        verify(exactly = 1) { notificationManager.notify(activityId, any<Int>(), any<Notification>()) }
+    }
+
+    // --- End for an instance this phone never showed ---
+
+    @Test
+    fun handle_givenEndForNeverShownInstance_cancelsAndPostsNothing() {
+        // A start the server sent but the phone never got (offline, FCM dropped it). The end
+        // has nothing to close, so it must not create a notification out of nothing.
+        val activityId = "never-shown"
+        val expectedNotifId = activityId.hashCode() and 0x7FFFFFFF
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 100L)))
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
+        verify(exactly = 1) { notificationManager.cancel(activityId, expectedNotifId) }
+    }
+
+    @Test
+    fun handle_givenEndForNeverShownInstance_suppressesALaterStart() {
+        // The start arrives after its end (delayed delivery): the activity is already over.
+        val activityId = "never-shown-then-start"
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)))
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "start", timestamp = 100L)))
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
     }
 }

@@ -21,6 +21,7 @@ import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.livenotification.template.TemplateRenderResult
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -39,6 +40,16 @@ internal class LiveNotificationHandler(
         const val EVENT_KEY = "event"
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
+
+        /**
+         * The activity's absolute expiry in Unix seconds, sent as a string like [TIMESTAMP_KEY].
+         * Optional: services builds before it existed don't send it, and then nothing expires.
+         *
+         * Known limits: Android has no notification timeout before API 26, so on API 24 and 25
+         * a notification stays until its `end` (late starts and updates are still dropped).
+         * Devices on SDK versions without this field keep the old behavior.
+         */
+        const val EXPIRES_AT_KEY = "expires_at"
         const val PAYLOAD_KEY = "payload"
 
         private const val EVENT_END = "end"
@@ -52,6 +63,7 @@ internal class LiveNotificationHandler(
             EVENT_KEY,
             NOTIFICATION_TYPE_KEY,
             TIMESTAMP_KEY,
+            EXPIRES_AT_KEY,
             PAYLOAD_KEY,
             PushTrackingUtil.DELIVERY_ID_KEY,
             PushTrackingUtil.DELIVERY_TOKEN_KEY
@@ -163,6 +175,14 @@ internal class LiveNotificationHandler(
 
         val store = SDKComponent.liveNotificationStore
         val timestamp = bundle.getString(TIMESTAMP_KEY)?.toLongOrNull()
+        // Expiry is a server contract: only server pushes carry it. A local render's bundle is
+        // built from host attributes, so a host field that happens to share the name is ignored.
+        val expiresAtMs = if (bypassOrderGuard) {
+            null
+        } else {
+            bundle.getString(EXPIRES_AT_KEY)?.toLongOrNull()?.let { TimeUnit.SECONDS.toMillis(it) }
+        }
+        val isExpired = expiresAtMs != null && expiresAtMs <= System.currentTimeMillis()
 
         // Terminal / out-of-order guard for server pushes. Local renders are host-ordered
         // and governed by LiveNotificationManager, so they bypass this entirely.
@@ -176,6 +196,21 @@ internal class LiveNotificationHandler(
                     SDKComponent.logger.debug(
                         "Dropping duplicate/late end for already-ended live notification '$activityId'."
                     )
+                    return
+                }
+                // An end with nothing to close shows nothing: one for an activity this phone never
+                // showed (every post records the activity type, so no record means its start never
+                // arrived or rendered nothing), or one that arrives after the activity expired. The
+                // terminal marker above keeps a late start or update for it away. The cancel removes
+                // whatever is still posted under this id, such as a notification whose record the
+                // store's week-long trim already dropped.
+                if (isExpired || store.activityType(activityId) == null) {
+                    SDKComponent.logger.debug(
+                        "Live notification '$activityId' ended " +
+                            (if (isExpired) "after its expiry" else "before this device showed it") +
+                            "; removing it without a final state."
+                    )
+                    notificationManager.cancel(activityId, notificationId(activityId))
                     return
                 }
             } else if (store.isEnded(activityId)) {
@@ -200,6 +235,15 @@ internal class LiveNotificationHandler(
             // already cleared. `end` is exempt: it renders precisely because it just went terminal.
             SDKComponent.logger.debug(
                 "Dropping local render for ended live notification '$activityId'."
+            )
+            return
+        }
+
+        if (isExpired && !isEnd) {
+            // The activity is over on the server, so a start or update that arrives late (a
+            // phone that was offline, a delayed FCM delivery) would show a stale activity.
+            SDKComponent.logger.debug(
+                "Dropping $event for live notification '$activityId': it arrived after the activity expired."
             )
             return
         }
@@ -277,7 +321,19 @@ internal class LiveNotificationHandler(
             ?.createLiveNotification(parsedPayload, context)
             ?.withDefaultIntents(pendingIntent, deletePendingIntent)
         val notification = appNotification ?: result?.let {
-            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd)
+            buildSdkNotification(
+                context = context,
+                channelId = channelId,
+                effectiveSmallIcon = effectiveSmallIcon,
+                result = it,
+                pendingIntent = pendingIntent,
+                deletePendingIntent = deletePendingIntent,
+                ongoing = !isEnd,
+                // Measured now, after the render work, so a slow logo download doesn't extend
+                // the notification past the activity's expiry. At least 1 ms: the system reads
+                // 0 as "no timeout".
+                timeoutAfterMs = expiresAtMs?.let { (it - System.currentTimeMillis()).coerceAtLeast(1) }
+            )
         }
 
         // A logout/reset may have landed while the branding logo downloaded or the app
@@ -345,7 +401,8 @@ internal class LiveNotificationHandler(
         result: TemplateRenderResult,
         pendingIntent: PendingIntent,
         deletePendingIntent: PendingIntent?,
-        ongoing: Boolean
+        ongoing: Boolean,
+        timeoutAfterMs: Long?
     ): Notification = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
             Api36LiveNotificationBuilder.build(
@@ -369,7 +426,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }
@@ -391,7 +449,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }

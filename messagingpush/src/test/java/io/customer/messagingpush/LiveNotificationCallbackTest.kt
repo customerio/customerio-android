@@ -139,6 +139,8 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         // one stuck and non-dismissible.
         attach(callback = null)
         val expectedNotifId = "act-cb".hashCode() and 0x7FFFFFFF
+        // An earlier render showed it (an end for a never-shown instance is covered elsewhere).
+        SDKComponent.liveNotificationStore.setActivityType("act-cb", customType)
 
         invoke(bundle(customType, event = "end"))
 
@@ -172,6 +174,35 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
 
         seen.captured.extras.getString("driverName") shouldBeEqualTo "Ada"
         seen.captured.extras.getString("status") shouldBeEqualTo "On the way"
+    }
+
+    @Test
+    fun serverPush_callbackSeesExpiresAtAndItsNotificationGetsNoTimeout() {
+        // The SDK doesn't touch an app-rendered notification's timeout: the app reads the
+        // activity's expiry from the extras and applies it itself.
+        val seen = slot<CustomerIOParsedPushPayload>()
+        val custom = appNotification("App rendered")
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(
+                    payload: CustomerIOParsedPushPayload,
+                    context: Context
+                ): Notification {
+                    seen.captured = payload
+                    return custom
+                }
+            }
+        )
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        val b = bundle(customType).apply {
+            putString(LiveNotificationHandler.EXPIRES_AT_KEY, "4102444800")
+        }
+
+        invoke(b)
+
+        seen.captured.extras.getString("expires_at") shouldBeEqualTo "4102444800"
+        posted.captured.timeoutAfter shouldBeEqualTo 0L
     }
 
     @Test
@@ -338,6 +369,8 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
             }
         )
         val expectedNotifId = "act-cb".hashCode() and 0x7FFFFFFF
+        // An earlier render showed it, so the end reaches the renderer.
+        SDKComponent.liveNotificationStore.setActivityType("act-cb", customType)
 
         invoke(bundle(customType, event = "end"))
 

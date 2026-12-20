@@ -83,7 +83,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         if (event != null) bundle.putString(LiveNotificationHandler.EVENT_KEY, event)
         if (activityType != null) bundle.putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
         if (timestamp != null) bundle.putString(LiveNotificationHandler.TIMESTAMP_KEY, timestamp.toString())
-        if (expiresAt != null) bundle.putString(LiveNotificationHandler.EXPIRES_AT_KEY, expiresAt.toString())
+        if (expiresAt != null) bundle.putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, expiresAt.toString())
         // Template fields ride flattened at the top level, as the backend delivers them.
         for (key in data.keys()) bundle.putString(key, data.get(key).toString())
         return bundle
@@ -120,7 +120,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         LiveNotificationHandler.EVENT_KEY shouldBeEqualTo "event"
         LiveNotificationHandler.NOTIFICATION_TYPE_KEY shouldBeEqualTo "notification_type"
         LiveNotificationHandler.TIMESTAMP_KEY shouldBeEqualTo "timestamp"
-        LiveNotificationHandler.EXPIRES_AT_KEY shouldBeEqualTo "expires_at"
+        LiveNotificationHandler.CIO_EXPIRES_AT_KEY shouldBeEqualTo "cioExpiresAt"
     }
 
     // --- Happy-path dispatch ---
@@ -664,7 +664,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         }
     }
 
-    // --- Expiry (`expires_at`) ---
+    // --- Expiry (`cioExpiresAt`) ---
 
     private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 

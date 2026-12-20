@@ -41,7 +41,7 @@ interface CustomerIOLiveNotificationsCallback {
      * one that arrives after the activity expired, does not call this: the SDK removes
      * the notification and shows no final state.
      *
-     * Expiry: server-sent payloads may carry `expires_at` in
+     * Expiry: server-sent payloads may carry `cioExpiresAt` in
      * [CustomerIOParsedPushPayload.extras], the activity's expiry as a Unix time in
      * seconds. The SDK drops a start or update that arrives after it, and gives its
      * built-in templates a timeout so Android removes them at that time. It does not

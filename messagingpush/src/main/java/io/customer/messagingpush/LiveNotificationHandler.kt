@@ -45,9 +45,10 @@ internal class LiveNotificationHandler(
         /**
          * The activity's expiry in Unix seconds, as a string like [TIMESTAMP_KEY]. Optional, but
          * once an activity has one, every push for it must carry it: a push without it renders
-         * with no timeout and no expiry for the dismiss receiver.
+         * with no timeout and no expiry for the dismiss receiver. Prefixed like
+         * [CIO_INSTANCE_ID_KEY] so it can't collide with the customer's own payload fields.
          */
-        const val EXPIRES_AT_KEY = "expires_at"
+        const val CIO_EXPIRES_AT_KEY = "cioExpiresAt"
         const val PAYLOAD_KEY = "payload"
 
         private const val EVENT_END = "end"
@@ -61,7 +62,7 @@ internal class LiveNotificationHandler(
             EVENT_KEY,
             NOTIFICATION_TYPE_KEY,
             TIMESTAMP_KEY,
-            EXPIRES_AT_KEY,
+            CIO_EXPIRES_AT_KEY,
             PAYLOAD_KEY,
             PushTrackingUtil.DELIVERY_ID_KEY,
             PushTrackingUtil.DELIVERY_TOKEN_KEY
@@ -178,7 +179,7 @@ internal class LiveNotificationHandler(
         val expiresAtMs = if (bypassOrderGuard) {
             null
         } else {
-            bundle.getString(EXPIRES_AT_KEY)?.toLongOrNull()?.let { TimeUnit.SECONDS.toMillis(it) }
+            bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()?.let { TimeUnit.SECONDS.toMillis(it) }
         }
         val isExpired = expiresAtMs != null && expiresAtMs <= System.currentTimeMillis()
 

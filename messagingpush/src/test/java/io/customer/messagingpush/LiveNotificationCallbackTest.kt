@@ -197,12 +197,12 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         val posted = slot<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
         val b = bundle(customType).apply {
-            putString(LiveNotificationHandler.EXPIRES_AT_KEY, "4102444800")
+            putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, "4102444800")
         }
 
         invoke(b)
 
-        seen.captured.extras.getString("expires_at") shouldBeEqualTo "4102444800"
+        seen.captured.extras.getString("cioExpiresAt") shouldBeEqualTo "4102444800"
         posted.captured.timeoutAfter shouldBeEqualTo 123_000L
     }
 

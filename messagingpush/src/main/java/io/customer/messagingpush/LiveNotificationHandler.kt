@@ -307,34 +307,36 @@ internal class LiveNotificationHandler(
             activityId = activityId
         )
         val pendingIntent = createIntentForNotificationClick(context, notifId, parsedPayload)
-        // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
-        // A terminal `end` notification must not, or swiping it would report a second end.
-        val expiryDeadlineElapsedMs = expiresAtMs?.let { SystemClock.elapsedRealtime() + (it - System.currentTimeMillis()) }
-        val deletePendingIntent = if (isEnd) {
-            null
-        } else {
-            createDeleteIntent(context, notifId, activityId, activityType, expiryDeadlineElapsedMs)
-        }
 
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
             ?.createLiveNotification(parsedPayload, context)
-            ?.withDefaultIntents(pendingIntent, deletePendingIntent)
-        val notification = appNotification ?: result?.let {
-            buildSdkNotification(
-                context = context,
-                channelId = channelId,
-                effectiveSmallIcon = effectiveSmallIcon,
-                result = it,
-                pendingIntent = pendingIntent,
-                deletePendingIntent = deletePendingIntent,
-                ongoing = !isEnd,
-                // Measured now, after the render work, so a slow logo download doesn't extend
-                // the notification past the activity's expiry. At least 1 ms: the system reads
-                // 0 as "no timeout".
-                timeoutAfterMs = expiresAtMs?.let { (it - System.currentTimeMillis()).coerceAtLeast(1) }
-            )
+
+        // Measured once, after the render work, so a slow render doesn't carry the notification
+        // past the expiry and the timeout and the dismiss receiver's deadline name the same
+        // instant. At least 1 ms: the system reads 0 as "no timeout".
+        val timeLeftMs = expiresAtMs?.let { (it - System.currentTimeMillis()).coerceAtLeast(1) }
+        // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
+        // A terminal `end` notification must not, or swiping it would report a second end.
+        val deletePendingIntent = if (isEnd) {
+            null
+        } else {
+            val expiryDeadline = timeLeftMs?.let { SystemClock.elapsedRealtime() + it }
+            createDeleteIntent(context, notifId, activityId, activityType, expiryDeadline)
         }
+        val notification = appNotification?.withDefaultIntents(pendingIntent, deletePendingIntent)
+            ?: result?.let {
+                buildSdkNotification(
+                    context = context,
+                    channelId = channelId,
+                    effectiveSmallIcon = effectiveSmallIcon,
+                    result = it,
+                    pendingIntent = pendingIntent,
+                    deletePendingIntent = deletePendingIntent,
+                    ongoing = !isEnd,
+                    timeoutAfterMs = timeLeftMs
+                )
+            }
 
         // A logout/reset may have landed while the branding logo downloaded or the app
         // renderer ran above. If so, drop this render: don't post the notification and don't

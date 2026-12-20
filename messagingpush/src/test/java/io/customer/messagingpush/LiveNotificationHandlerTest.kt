@@ -794,8 +794,8 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
 
         val deleteIntent = Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
         val deadline = deleteIntent.getLongExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, -1)
-        val remaining = deadline - SystemClock.elapsedRealtime()
-        (remaining in 3_590_000L..3_600_000L) shouldBeEqualTo true
+        // The same instant Android's timeout fires at (Robolectric's elapsed clock stands still).
+        deadline shouldBeEqualTo SystemClock.elapsedRealtime() + posted.captured.timeoutAfter
     }
 
     @Test

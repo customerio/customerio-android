@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
@@ -677,14 +679,20 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     @Test
     @Config(sdk = [26, 35])
     fun handle_givenExpiresAtOneHourAway_timesOutAfterAboutAnHour() {
-        val posted = capturePosted()
+        val posted = mutableListOf<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        val expiresAt = nowSeconds() + 3600
 
-        invoke(handlerFor(newBundle(activityId = "expiring", expiresAt = nowSeconds() + 3600)))
+        for ((event, timestamp) in listOf("start" to 100L, "update" to 200L, "end" to 300L)) {
+            invoke(handlerFor(newBundle(activityId = "expiring", event = event, timestamp = timestamp, expiresAt = expiresAt)))
+        }
 
-        // The system removes the notification at the activity's expiry: an hour, less the
-        // second the wire format rounds away and however long the render took.
-        val timeoutMs = posted.captured.timeoutAfter
-        (timeoutMs in 3_590_000L..3_600_000L) shouldBeEqualTo true
+        // Every render times out at the same expiry: an hour, less the second the wire format
+        // rounds away and however long the renders took.
+        posted.size shouldBeEqualTo 3
+        for (notification in posted) {
+            (notification.timeoutAfter in 3_590_000L..3_600_000L) shouldBeEqualTo true
+        }
     }
 
     @Test
@@ -762,6 +770,12 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         // nothing to close, so it must not create a notification out of nothing, and the start
         // arriving after it (delayed delivery) belongs to an activity that is already over.
         val activityId = "never-shown"
+        // Something still posted under the id with no record of it (the store's trim dropped it).
+        realNotificationManager.notify(
+            activityId,
+            LiveNotificationHandler.notificationId(activityId),
+            NotificationCompat.Builder(contextMock, channelId).setSmallIcon(0).build()
+        )
 
         invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)), manager = realNotificationManager)
         shownIds() shouldBeEqualTo emptyList()
@@ -771,14 +785,35 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     }
 
     @Test
-    fun handle_givenExpiresAt_deleteIntentCarriesTheExpiry() {
-        // The dismiss receiver needs the expiry to tell Android's timeout from a user swipe.
+    fun handle_givenExpiresAt_deleteIntentCarriesTheDeadlineOnTheTimeoutsClock() {
+        // Android runs the timeout on elapsed time, so the dismiss receiver must judge "expired" on
+        // the same clock: a wall-clock correction after posting can't turn the timeout into a swipe.
         val posted = capturePosted()
-        val expiresAt = nowSeconds() + 3600
 
-        invoke(handlerFor(newBundle(activityId = "expiry-on-dismiss", expiresAt = expiresAt)))
+        invoke(handlerFor(newBundle(activityId = "expiry-on-dismiss", expiresAt = nowSeconds() + 3600)))
 
         val deleteIntent = Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
-        deleteIntent.getLongExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRES_AT_MS, -1) shouldBeEqualTo expiresAt * 1000
+        val deadline = deleteIntent.getLongExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, -1)
+        val remaining = deadline - SystemClock.elapsedRealtime()
+        (remaining in 3_590_000L..3_600_000L) shouldBeEqualTo true
+    }
+
+    @Test
+    fun handle_givenExpiryPassesWhileRendering_doesNotPost() {
+        // A slow render (a branding logo download, an app renderer) can finish after the expiry.
+        // Posting then would show an activity that is already over, with nothing to remove it on
+        // API 24 and 25.
+        val expiresAt = nowSeconds() + 1
+
+        invoke(
+            handlerFor(newBundle(activityId = "expires-mid-render", expiresAt = expiresAt)),
+            // Runs right before the post: hold the render until the expiry has passed.
+            isSuperseded = {
+                while (System.currentTimeMillis() <= expiresAt * 1000) Thread.sleep(50)
+                false
+            }
+        )
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
     }
 }

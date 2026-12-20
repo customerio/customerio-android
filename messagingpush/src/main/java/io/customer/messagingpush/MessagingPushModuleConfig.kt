@@ -113,6 +113,8 @@ class MessagingPushModuleConfig private constructor(
          * `end` for a notification Android removed at its expiry. Android has no notification
          * timeout before 8.0 (API 26), so on API 24 and 25 a notification stays until its
          * `end`. Devices on SDK versions without this keep showing an activity until its `end`.
+         * The expiry is read against the device clock, so a device whose clock is wrong removes
+         * the notification correspondingly early or late.
          *
          * @param types built-in activity types to enable.
          */

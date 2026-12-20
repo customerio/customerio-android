@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
@@ -41,7 +42,11 @@ internal class LiveNotificationHandler(
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
 
-        /** The activity's expiry in Unix seconds, as a string like [TIMESTAMP_KEY]. Optional. */
+        /**
+         * The activity's expiry in Unix seconds, as a string like [TIMESTAMP_KEY]. Optional, but
+         * once an activity has one, every push for it must carry it: a push without it renders
+         * with no timeout and no expiry for the dismiss receiver.
+         */
         const val EXPIRES_AT_KEY = "expires_at"
         const val PAYLOAD_KEY = "payload"
 
@@ -304,7 +309,12 @@ internal class LiveNotificationHandler(
         val pendingIntent = createIntentForNotificationClick(context, notifId, parsedPayload)
         // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
         // A terminal `end` notification must not, or swiping it would report a second end.
-        val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType, expiresAtMs)
+        val expiryDeadlineElapsedMs = expiresAtMs?.let { SystemClock.elapsedRealtime() + (it - System.currentTimeMillis()) }
+        val deletePendingIntent = if (isEnd) {
+            null
+        } else {
+            createDeleteIntent(context, notifId, activityId, activityType, expiryDeadlineElapsedMs)
+        }
 
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
@@ -334,6 +344,14 @@ internal class LiveNotificationHandler(
             SDKComponent.logger.debug(
                 "Live notification render for '$activityId' was superseded by a reset; dropping."
             )
+            return
+        }
+
+        // The render work above can outlast the expiry. Posting now would show an activity that is
+        // already over (and nothing removes it on API 24 and 25), so treat it as arriving late.
+        if (expiresAtMs != null && expiresAtMs <= System.currentTimeMillis()) {
+            SDKComponent.logger.debug("Live notification '$activityId' expired while rendering; not posting.")
+            if (isEnd) notificationManager.cancel(activityId, notifId)
             return
         }
 
@@ -451,12 +469,12 @@ internal class LiveNotificationHandler(
         requestCode: Int,
         activityId: String,
         activityType: String,
-        expiresAtMs: Long?
+        expiryDeadlineElapsedMs: Long?
     ): PendingIntent {
         val intent = Intent(context, LiveNotificationDismissReceiver::class.java).apply {
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_ID, activityId)
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_TYPE, activityType)
-            expiresAtMs?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRES_AT_MS, it) }
+            expiryDeadlineElapsedMs?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, it) }
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(context, requestCode, intent, flags)

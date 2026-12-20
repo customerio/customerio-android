@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.BroadcastReceiver.PendingResult
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import io.customer.messagingpush.di.liveNotificationLifecycleClient
 import io.customer.messagingpush.di.liveNotificationStore
 import io.customer.sdk.core.di.SDKComponent
@@ -38,8 +39,10 @@ class LiveNotificationDismissReceiver : BroadcastReceiver() {
         // Android also fires this intent when the notification's expiry timeout removes it. The
         // activity is already over on the server by then, and services records an end for an
         // expired activity as an undeliverable delivery, so an end after expiry isn't reported.
-        val expiresAtMs = intent.getLongExtra(EXTRA_EXPIRES_AT_MS, 0L)
-        if (expiresAtMs > 0 && System.currentTimeMillis() >= expiresAtMs) {
+        // The deadline is on elapsed time, the clock Android runs the timeout on, so a wall-clock
+        // change after posting can't make the timeout look like a swipe.
+        val expiryDeadline = intent.getLongExtra(EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, 0L)
+        if (expiryDeadline > 0 && SystemClock.elapsedRealtime() >= expiryDeadline) {
             SDKComponent.logger.debug(
                 "Live notification '$activityId' was removed at its expiry; not reporting an end event."
             )
@@ -77,6 +80,6 @@ class LiveNotificationDismissReceiver : BroadcastReceiver() {
     internal companion object {
         internal const val EXTRA_ACTIVITY_ID = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_ID"
         internal const val EXTRA_ACTIVITY_TYPE = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_TYPE"
-        internal const val EXTRA_EXPIRES_AT_MS = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_EXPIRES_AT_MS"
+        internal const val EXTRA_EXPIRY_DEADLINE_ELAPSED_MS = "io.customer.messagingpush.EXTRA_LIVE_ACTIVITY_EXPIRY_DEADLINE"
     }
 }

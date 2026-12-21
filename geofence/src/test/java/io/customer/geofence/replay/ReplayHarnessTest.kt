@@ -18,6 +18,27 @@ import org.robolectric.RobolectricTestRunner
 class ReplayHarnessTest : ReplayTestSupport() {
 
     @Test
+    fun replay_givenFixBeforeFirstIdentify_expectIdentifyAnchorsOnDeliveredFix() = runTest {
+        val scenario = ScenarioLoader.load(
+            scenarioFile(
+                header("fix-before-first-identify"),
+                """{"k":"when","at":0,"ev":"process.start"}""",
+                """{"k":"when","at":0.1,"ev":"module.init","launch":"app_start"}""",
+                // The location module delivers a fix, and stores it, before anyone has logged in.
+                """{"k":"when","at":1,"ev":"location.fix","lat":10,"lon":20,"prov":"bus"}""",
+                """{"k":"when","at":2,"ev":"identity.changed","ok":true}""",
+                """{"k":"given","at":3,"ev":"fixture.api.fetch","ok":true,"body":[${fenceAtDevice("A")}]}"""
+            )
+        )
+
+        val result = runner().run(scenario)
+
+        result.unsupported shouldBeEqualTo emptyList()
+        // Identify syncs from the stored fix, as on a device, so the fences register.
+        replayLogger.emitted().count { it.ev == "registration.applied" } shouldBeEqualTo 1
+    }
+
+    @Test
     fun replay_givenPendingRefreshAtProcessDeath_expectLaterFixDoesNotSpendDeadIntent() = runTest {
         val scenario = ScenarioLoader.load(
             scenarioFile(

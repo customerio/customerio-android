@@ -303,8 +303,7 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
         next(
             InAppMessagingAction.ProcessMessageQueue(
                 messages = notShownMessages,
-                isSseSnapshot = action.isSseSnapshot,
-                streamKey = action.streamKey
+                isSseSnapshot = action.isSseSnapshot
             )
         )
 

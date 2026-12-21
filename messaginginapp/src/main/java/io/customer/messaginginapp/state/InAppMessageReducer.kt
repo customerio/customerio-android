@@ -1,6 +1,5 @@
 package io.customer.messaginginapp.state
 
-import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.sdk.core.di.SDKComponent
 import java.util.UUID
 import org.reduxkotlin.Reducer
@@ -58,14 +57,11 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 state.copy(messagesInQueue = state.messagesInQueue.filter { it.isEmbedded }.toSet())
             }
 
-        is InAppMessagingAction.ProcessMessageQueue -> if (action.streamKey != null && action.streamKey != QueueFetchKey.from(state)) {
-            state
-        } else {
+        is InAppMessagingAction.ProcessMessageQueue ->
             state.copy(
                 messagesInQueue = action.messages.toSet(),
                 sseMessageRevision = state.sseMessageRevision + if (action.isSseSnapshot) 1 else 0
             )
-        }
 
         is InAppMessagingAction.ProcessInboxMessages -> {
             // Drop any server-echoed message the user already dismissed locally (eventual

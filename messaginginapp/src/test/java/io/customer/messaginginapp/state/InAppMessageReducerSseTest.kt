@@ -1,7 +1,5 @@
 package io.customer.messaginginapp.state
 
-import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
-import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.testutils.core.JUnitTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -57,50 +55,4 @@ class InAppMessageReducerSseTest : JUnitTest() {
 
         assertFalse(newState.sseEnabled)
     }
-
-    @Test
-    fun testProcessMessageQueue_givenSnapshotFromPreviousUsersStream_thenQueueAndRevisionUnchanged() {
-        val initialState = userBState()
-        val action = snapshotFrom(QueueFetchKey(userToken = "user-a", isAnonymous = false, sessionId = "session-a"))
-
-        val newState = inAppMessagingReducer(initialState, action)
-
-        assertEquals(listOf("b-1"), newState.messagesInQueue.map { it.queueId })
-        assertEquals(2L, newState.sseMessageRevision)
-    }
-
-    @Test
-    fun testProcessMessageQueue_givenSnapshotFromSameUsersStreamBeforeReset_thenQueueAndRevisionUnchanged() {
-        val initialState = userBState()
-        val action = snapshotFrom(QueueFetchKey(userToken = "user-b", isAnonymous = false, sessionId = "session-a"))
-
-        val newState = inAppMessagingReducer(initialState, action)
-
-        assertEquals(listOf("b-1"), newState.messagesInQueue.map { it.queueId })
-        assertEquals(2L, newState.sseMessageRevision)
-    }
-
-    @Test
-    fun testProcessMessageQueue_givenSnapshotFromCurrentStream_thenReplacesQueueAndBumpsRevision() {
-        val initialState = userBState()
-        val action = snapshotFrom(QueueFetchKey.from(initialState))
-
-        val newState = inAppMessagingReducer(initialState, action)
-
-        assertEquals(listOf("snapshot-1"), newState.messagesInQueue.map { it.queueId })
-        assertEquals(3L, newState.sseMessageRevision)
-    }
-
-    private fun userBState() = InAppMessagingState(
-        userId = "user-b",
-        sessionId = "session-b",
-        messagesInQueue = setOf(Message(queueId = "b-1")),
-        sseMessageRevision = 2
-    )
-
-    private fun snapshotFrom(streamKey: QueueFetchKey?) = InAppMessagingAction.ProcessMessageQueue(
-        messages = listOf(Message(queueId = "snapshot-1")),
-        isSseSnapshot = true,
-        streamKey = streamKey
-    )
 }

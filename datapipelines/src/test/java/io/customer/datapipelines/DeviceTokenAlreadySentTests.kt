@@ -224,6 +224,21 @@ class DeviceTokenAlreadySentTests : IntegrationTest() {
     }
 
     @Test
+    fun registerDeviceToken_givenAppForwardsStoredTokenBeforeStartupFetch_expectOneDeviceUpdateAndTypeKept() {
+        // A relaunch: the token and its type are stored, the app forwards the token untyped, then the push module's
+        // startup fetch registers the same token with its type
+        storedToken = TOKEN
+        storedType = DeviceTokenType.FID
+
+        sdkInstance.registerDeviceToken(TOKEN)
+        sdkInstance.registerDeviceToken(TOKEN, DeviceTokenType.FID)
+
+        deviceUpdates shouldHaveSize 1
+        deviceUpdates[0].properties[TOKEN_TYPE_ATTRIBUTE]?.jsonPrimitive?.content shouldBeEqualTo "fid"
+        storedType shouldBeEqualTo DeviceTokenType.FID
+    }
+
+    @Test
     fun registerDeviceToken_givenStoredTokenNotSentInThisProcess_expectDeviceUpdate() {
         // Stored by an earlier launch: this process hasn't sent it, so the first registration refreshes the device
         storedToken = TOKEN

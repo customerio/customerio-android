@@ -607,22 +607,31 @@ class CustomerIO private constructor(
             dataPipelinesLogger.logStoringBlankPushToken()
             return
         }
-        if (isDeviceUpdateAlreadySent(deviceToken, tokenType)) {
+        // An untyped registration of the stored token keeps its stored type, as on iOS: the app forwarding its token
+        // before the push module's startup fetch returns must neither drop the type nor differ from that fetch.
+        val resolvedType = tokenType ?: globalPreferenceStore.getDeviceTokenType().takeIf { registeredDeviceToken == deviceToken }
+        val defaultAttributes = defaultDeviceAttributes()
+        if (isDeviceUpdateAlreadySent(deviceToken, resolvedType, defaultAttributes)) {
             logger.debug("device token $deviceToken was already sent for this profile with the same attributes, skipping")
             return
         }
 
         dataPipelinesLogger.logStoringDevicePushToken(deviceToken, this.userId)
-        globalPreferenceStore.saveDeviceToken(deviceToken, tokenType)
+        globalPreferenceStore.saveDeviceToken(deviceToken, resolvedType)
 
         dataPipelinesLogger.logRegisteringPushToken(deviceToken, this.userId)
-        trackDeviceAttributes(token = deviceToken, tokenType = tokenType)
+        trackDeviceAttributes(token = deviceToken, tokenType = resolvedType, defaultAttributes = defaultAttributes)
     }
+
+    private fun defaultDeviceAttributes(): Map<String, Any?> =
+        if (moduleConfig.autoTrackDeviceAttributes) deviceStore.buildDeviceAttributes() else emptyMap()
 
     private fun trackDeviceAttributes(
         token: String?,
         tokenType: DeviceTokenType?,
-        customAddedAttributes: CustomAttributes = emptyMap()
+        customAddedAttributes: CustomAttributes = emptyMap(),
+        // Built by the caller when it already has them, so the check and the update read the device once
+        defaultAttributes: Map<String, Any?>? = null
     ) {
         if (token.isNullOrBlank()) {
             dataPipelinesLogger.logTrackingDevicesAttributesWithoutValidToken()
@@ -635,9 +644,9 @@ class CustomerIO private constructor(
             deleteDeviceToken(existingDeviceToken)
         }
 
-        val defaultAttributes = if (moduleConfig.autoTrackDeviceAttributes) deviceStore.buildDeviceAttributes() else emptyMap()
-        (defaultAttributes[PUSH_ENABLED_ATTRIBUTE] as? Boolean)?.let { lastSentPushEnabled = it }
-        val attributes = deviceUpdateAttributes(defaultAttributes, tokenType, customAddedAttributes)
+        val defaults = defaultAttributes ?: defaultDeviceAttributes()
+        (defaults[PUSH_ENABLED_ATTRIBUTE] as? Boolean)?.let { lastSentPushEnabled = it }
+        val attributes = deviceUpdateAttributes(defaults, tokenType, customAddedAttributes)
 
         // Update plugin with updated device information
         contextPlugin.deviceToken = token
@@ -669,12 +678,15 @@ class CustomerIO private constructor(
      * Whether registering [deviceToken] would repeat the last device update this process sent for the current profile:
      * same token, same type (or none given, which keeps the known one), and every attribute it would send unchanged.
      */
-    private fun isDeviceUpdateAlreadySent(deviceToken: String, tokenType: DeviceTokenType?): Boolean {
+    private fun isDeviceUpdateAlreadySent(
+        deviceToken: String,
+        tokenType: DeviceTokenType?,
+        defaultAttributes: Map<String, Any?>
+    ): Boolean {
         val sent = lastSentDeviceUpdate ?: return false
         if (sent.token != deviceToken || contextPlugin.deviceToken != deviceToken || registeredDeviceToken != deviceToken) return false
         if (tokenType != null && tokenType != sent.tokenType) return false
 
-        val defaultAttributes = if (moduleConfig.autoTrackDeviceAttributes) deviceStore.buildDeviceAttributes() else emptyMap()
         val attributes = deviceUpdateAttributes(defaultAttributes, sent.tokenType, emptyMap())
         return attributes.all { (key, value) -> sent.attributes.containsKey(key) && sent.attributes[key] == value }
     }

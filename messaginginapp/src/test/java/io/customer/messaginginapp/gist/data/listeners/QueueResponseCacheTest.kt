@@ -21,6 +21,7 @@ import io.customer.messaginginapp.gist.data.sse.SseService
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.InAppMessagingState
+import io.customer.messaginginapp.state.ModalMessageState
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.ScopeProvider
@@ -29,6 +30,7 @@ import io.mockk.mockk
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -680,6 +682,51 @@ class QueueResponseCacheTest : IntegrationTest() {
             assert(replayed.inboxMessages.map { it.queueId } == listOf("sse-inbox-1")) { "expected the SSE inbox kept, got ${replayed.inboxMessages}" }
             assert(replayed.inAppMessages.map { it.queueId } == listOf("sse-queue-1", "broadcast-queue")) {
                 "expected the SSE in-app message and the 200's broadcast, got ${replayed.inAppMessages}"
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun fetchUserMessages_givenPreviousUsersSseMessagesDuringNewUsersFetch_expectNewUsersQueueAndNoModal() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            dispatch(InAppMessagingAction.Reset)
+            identify("user-a")
+            val release = CompletableDeferred<Unit>()
+            coEvery { sseService.connectSse(any(), any(), any()) } returns flow {
+                release.await()
+                emit(ServerEvent(ServerEvent.MESSAGES, """[{"messageId":"message-a-2","queueId":"a-2","properties":{"gist":{}}}]"""))
+            }
+            SDKComponent.sseConnectionManager.startConnection()
+            flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+            dispatch(InAppMessagingAction.Reset)
+            identify("user-b")
+            val fetching = queueServedBy(server)
+            SDKComponent.overrideDependency<GistQueue>(fetching)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    release.complete(Unit)
+                    flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+                    return MockResponse().setResponseCode(200).setBody(cachedBody(inAppMessages = listOf(inAppMessage("new-b"))))
+                }
+            }
+            try {
+                fetching.fetchUserMessages()
+            } finally {
+                SDKComponent.sseConnectionManager.stopConnection()
+                flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+            }
+
+            val state = manager.getCurrentState()
+            val queued = state.messagesInQueue.map { it.queueId }
+            assert(queued == listOf("new-b")) {
+                "expected user-b's [new-b] in memory, got $queued (userId=${state.userId}, sseMessageRevision=${state.sseMessageRevision})"
+            }
+            assert(state.modalMessageState == ModalMessageState.Initial) {
+                "expected user-a's a-2 not to load for ${state.userId}, modal state is ${state.modalMessageState}"
             }
         } finally {
             server.shutdown()

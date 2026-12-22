@@ -12,6 +12,7 @@ import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.mockk
 import io.mockk.verify
 import org.amshove.kluent.shouldBeFalse
+import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldBeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,11 +108,35 @@ internal class LiveNotificationDismissReceiverTest : IntegrationTest() {
         // Services rejects an end for an expired activity and records it as undeliverable, so
         // reporting it would put a false failure in the customer's delivery history.
         SDKComponent.android().globalPreferenceStore.saveDeviceToken("fcm-tok", null)
+        SDKComponent.liveNotificationStore.setExpiresAt("act-1", 1_800_000_000L)
 
         dismiss("act-1", expiryDeadlineElapsedMs = SystemClock.elapsedRealtime() - 1)
 
         verify(exactly = 0) { lifecycleClient.reportEnd(any(), any(), any(), any()) }
         SDKComponent.liveNotificationStore.isEnded("act-1").shouldBeTrue()
+        SDKComponent.liveNotificationStore.expiresAt("act-1").shouldBeNull()
+    }
+
+    @Test
+    fun onReceive_givenNoDeadlineButStoredExpiryPassed_marksEndedWithoutReporting() {
+        // Posted before the server sent an expiry, so its delete intent has no deadline.
+        SDKComponent.android().globalPreferenceStore.saveDeviceToken("fcm-tok", null)
+        SDKComponent.liveNotificationStore.setExpiresAt("act-1", System.currentTimeMillis() / 1000 - 1)
+
+        dismiss("act-1")
+
+        verify(exactly = 0) { lifecycleClient.reportEnd(any(), any(), any(), any()) }
+        SDKComponent.liveNotificationStore.isEnded("act-1").shouldBeTrue()
+    }
+
+    @Test
+    fun onReceive_givenNoDeadlineAndStoredExpiryAhead_reportsEnd() {
+        SDKComponent.android().globalPreferenceStore.saveDeviceToken("fcm-tok", null)
+        SDKComponent.liveNotificationStore.setExpiresAt("act-1", System.currentTimeMillis() / 1000 + 3600)
+
+        dismiss("act-1")
+
+        verify(exactly = 1) { lifecycleClient.reportEnd("act-1", type, "fcm-tok", any()) }
     }
 
     @Test

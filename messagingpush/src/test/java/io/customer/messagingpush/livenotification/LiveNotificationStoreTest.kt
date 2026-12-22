@@ -1,6 +1,8 @@
 package io.customer.messagingpush.livenotification
 
 import io.customer.messagingpush.testutils.core.IntegrationTest
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
@@ -64,6 +66,44 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
 
         store.clearActivityType("act-1")
         store.activityType("act-1").shouldBeNull()
+    }
+
+    @Test
+    fun expiresAt_setGetClear() {
+        store.expiresAt("act-1").shouldBeNull()
+
+        store.setExpiresAt("act-1", 1_800_000_000L)
+        store.expiresAt("act-1") shouldBeEqualTo 1_800_000_000L
+
+        store.clearExpiresAt("act-1")
+        store.expiresAt("act-1").shouldBeNull()
+    }
+
+    @Test
+    fun setExpiresAt_givenEndedActivity_isIgnored() {
+        store.markEnded("act-1")
+
+        store.setExpiresAt("act-1", 1_800_000_000L)
+
+        store.expiresAt("act-1").shouldBeNull()
+    }
+
+    @Test
+    fun expiresAt_isRemovedByTheTrimAndByLogout() {
+        val now = 10_000_000_000L
+        val ttl = 1_000L
+        // The only entry for its id, so the trim can't be relying on another one.
+        store.setExpiresAt("old", 1L, now = now - ttl - 1)
+        store.setExpiresAt("fresh", 2L, now = now - 1)
+
+        store.trimStaleTimestamps(ttlMs = ttl, now = now)
+
+        store.expiresAt("old").shouldBeNull()
+        store.expiresAt("fresh") shouldBeEqualTo 2L
+
+        store.clearAllActivities()
+
+        store.expiresAt("fresh").shouldBeNull()
     }
 
     @Test
@@ -157,6 +197,28 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
         store.isEnded("act-1").shouldBeTrue()
         store.markEnded("act-1").shouldBeFalse()
         store.markEnded("act-1").shouldBeFalse()
+    }
+
+    @Test
+    fun markEnded_givenConcurrentCallers_onlyOneClaimsEachActivity() {
+        // An app's end and an expiring render run on different threads. Both winning would let the
+        // render clear the expiry the app's final render still needs.
+        val callers = 4
+        val pool = Executors.newFixedThreadPool(callers)
+        try {
+            repeat(300) { n ->
+                val barrier = CyclicBarrier(callers)
+                val claims = (1..callers).map {
+                    pool.submit<Boolean> {
+                        barrier.await()
+                        store.markEnded("act-$n")
+                    }
+                }
+                claims.count { it.get() } shouldBeEqualTo 1
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

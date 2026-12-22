@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Persistent live-notification state (dedicated SharedPreferences file):
  * per-`activity_type` registration signatures, per-`activity_id` last-seen
- * timestamps for the out-of-order guard, and per-`activity_id` activity types.
+ * timestamps for the out-of-order guard, activity types and server-sent expiries.
  */
 internal class LiveNotificationStore(context: Context) {
 
@@ -56,10 +56,10 @@ internal class LiveNotificationStore(context: Context) {
     }
 
     /**
-     * Reclaims every per-activity entry (timestamp + activity type + ended marker) whose most
+     * Reclaims every per-activity entry (timestamp + activity type + ended marker + expiry) whose most
      * recent write is older than [ttlMs]. Intended to run on app launch.
      *
-     * All three families are swept, not just `ts:`: a push that arrives without a `timestamp`
+     * Every family is swept, not just `ts:`: a push that arrives without a `timestamp`
      * records an activity type and possibly an ended marker but no timestamp entry, so keying
      * reclamation off `ts:` alone would leak those entries forever and keep inflating
      * [trackedActivityIds]. An id is only dropped once *all* of its present entries have aged
@@ -88,6 +88,8 @@ internal class LiveNotificationStore(context: Context) {
                     record(key.removePrefix(TS_PREFIX), raw?.substringAfterLast('|')?.toLongOrNull())
                 key.startsWith(TYPE_PREFIX) ->
                     record(key.removePrefix(TYPE_PREFIX), raw?.writeTimeOrNull())
+                key.startsWith(EXPIRY_PREFIX) ->
+                    record(key.removePrefix(EXPIRY_PREFIX), raw?.writeTimeOrNull())
                 key.startsWith(END_PREFIX) ->
                     record(key.removePrefix(END_PREFIX), raw?.toLongOrNull())
             }
@@ -98,11 +100,7 @@ internal class LiveNotificationStore(context: Context) {
             .keys
         if (staleActivityIds.isNotEmpty()) {
             prefs.edit {
-                staleActivityIds.forEach {
-                    remove(TS_PREFIX + it)
-                    remove(TYPE_PREFIX + it)
-                    remove(END_PREFIX + it)
-                }
+                for (id in staleActivityIds) ACTIVITY_PREFIXES.forEach { remove(it + id) }
             }
         }
     }
@@ -121,8 +119,10 @@ internal class LiveNotificationStore(context: Context) {
      * Marks [activityId] terminal, returning `true` only if this call set it (i.e.
      * it was not already ended). Callers use the return value to report `end` at
      * most once per id. The marker is never cleared per-id; it is reclaimed by
-     * [trimStaleTimestamps] (TTL) and [clearAllActivities] (logout).
+     * [trimStaleTimestamps] (TTL) and [clearAllActivities] (logout). Synchronized so two
+     * threads can't both claim it.
      */
+    @Synchronized
     fun markEnded(activityId: String, now: Long = System.currentTimeMillis()): Boolean {
         if (prefs.contains(END_PREFIX + activityId)) return false
         prefs.edit { putString(END_PREFIX + activityId, now.toString()) }
@@ -148,6 +148,23 @@ internal class LiveNotificationStore(context: Context) {
         prefs.edit { remove(TYPE_PREFIX + activityId) }
     }
 
+    // --- Expiry (per activity_id) ---
+
+    /** The expiry (Unix seconds) the server last sent for [activityId], or null if it sent none. */
+    fun expiresAt(activityId: String): Long? =
+        prefs.getString(EXPIRY_PREFIX + activityId, null)?.substringBefore('|')?.toLongOrNull()
+
+    /** Ignored once [activityId] has ended, as nothing would clear it. */
+    @Synchronized
+    fun setExpiresAt(activityId: String, expiresAt: Long, now: Long = System.currentTimeMillis()) {
+        if (isEnded(activityId)) return
+        prefs.edit { putString(EXPIRY_PREFIX + activityId, "$expiresAt|$now") }
+    }
+
+    fun clearExpiresAt(activityId: String) {
+        prefs.edit { remove(EXPIRY_PREFIX + activityId) }
+    }
+
     /** Every activity id the SDK currently tracks (rendered and not yet ended). */
     fun trackedActivityIds(): Set<String> =
         prefs.all.keys
@@ -155,11 +172,11 @@ internal class LiveNotificationStore(context: Context) {
             .map { it.removePrefix(TYPE_PREFIX) }
             .toSet()
 
-    /** Clears all per-activity state (timestamps + types + ended markers). Used on logout/reset. */
+    /** Clears all per-activity state (timestamps + types + ended markers + expiries). Used on logout/reset. */
     fun clearAllActivities() {
         prefs.edit {
             prefs.all.keys
-                .filter { it.startsWith(TS_PREFIX) || it.startsWith(TYPE_PREFIX) || it.startsWith(END_PREFIX) }
+                .filter { key -> ACTIVITY_PREFIXES.any { key.startsWith(it) } }
                 .forEach { remove(it) }
         }
     }
@@ -177,6 +194,8 @@ internal class LiveNotificationStore(context: Context) {
         private const val TS_PREFIX = "ts:"
         private const val TYPE_PREFIX = "type:"
         private const val END_PREFIX = "end:"
+        private const val EXPIRY_PREFIX = "exp:"
+        private val ACTIVITY_PREFIXES = listOf(TS_PREFIX, TYPE_PREFIX, END_PREFIX, EXPIRY_PREFIX)
 
         // Old built-in namespace, replaced by `io.customer.livenotifications.` — used only by migrate().
         private const val LEGACY_ACTIVITY_TYPE_PREFIX = "io.customer.liveactivities."

@@ -191,12 +191,14 @@ internal class CustomerIOPushNotificationHandler(
                 appMetaData = appMetaData,
                 notificationManager = notificationManager
             )
+            val liveNotificationHandler = LiveNotificationHandler(bundle)
+            liveNotificationHandler.recordServerExpiry()
             // onNotificationComposed is intentionally not called for live notifications.
             // Dispatched rather than run inline: the handler performs a blocking branding-logo
             // download (up to ~20s), which would otherwise hold Firebase's onMessageReceived
             // thread and delay follow-up pushes.
             SDKComponent.liveNotificationManager.renderFromPush(activityId) { isSuperseded ->
-                LiveNotificationHandler(bundle).handle(
+                liveNotificationHandler.handle(
                     context = context,
                     deliveryId = deliveryId,
                     deliveryToken = deliveryToken,

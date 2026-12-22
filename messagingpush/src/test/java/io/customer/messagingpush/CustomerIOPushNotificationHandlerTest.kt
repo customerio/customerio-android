@@ -13,16 +13,27 @@ import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.assertCalledOnce
+import io.customer.commontest.extensions.attachToSDKComponent
 import io.customer.commontest.extensions.random
 import io.customer.messagingpush.activity.NotificationClickReceiverActivity
 import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
+import io.customer.messagingpush.di.liveNotificationManager
 import io.customer.messagingpush.extensions.parcelable
+import io.customer.messagingpush.livenotification.LiveNotificationType
+import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.logger.PushNotificationLogger
 import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.messagingpush.util.NotificationChannelCreator
+import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.advanceUntilIdle
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldNotBeNull
 import org.junit.Assert.assertEquals
@@ -145,6 +156,51 @@ internal class CustomerIOPushNotificationHandlerTest : IntegrationTest() {
         pushNotificationHandler.handleMessage(contextMock, false)
 
         assertCalledNever { mockPushLogger.logShowingPushNotification(any()) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun handleMessage_givenAppEndsWhileTheFirstExpiryIsQueued_finalStateStillTimesOut() {
+        // Renders are queued, so the app can end the activity before the push that brought its first
+        // expiry has rendered. That render is then dropped, and the final one still needs the expiry.
+        val scheduler = TestCoroutineScheduler()
+        val deferred = StandardTestDispatcher(scheduler)
+        SDKComponent.overrideDependency<DispatchersProvider>(
+            object : DispatchersProvider {
+                override val background: CoroutineDispatcher = deferred
+                override val main: CoroutineDispatcher = deferred
+                override val default: CoroutineDispatcher = deferred
+            }
+        )
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder().enableLiveNotificationTypes(LiveNotificationType.SEGMENTS).build()
+        ).attachToSDKComponent()
+        val liveNotifications = SDKComponent.liveNotificationManager
+        liveNotifications.start("act-1", TemplateRegistry.SEGMENTS, emptyMap(), mapOf("status" to "Preparing"))
+        scheduler.advanceUntilIdle()
+        val message = RemoteMessage.Builder("destination").setData(
+            mapOf(
+                "CIO-Delivery-ID" to "delivery-id",
+                "CIO-Delivery-Token" to "delivery-token",
+                "cioInstanceId" to "act-1",
+                "event" to "update",
+                "notification_type" to TemplateRegistry.SEGMENTS,
+                "status" to "On the way",
+                "cioExpiresAt" to (System.currentTimeMillis() / 1000 + 3600).toString()
+            )
+        ).build()
+
+        CustomerIOPushNotificationHandler(lazyOf(mockk(relaxed = true)), message, NotificationChannelCreator())
+            .handleMessage(contextMock, true)
+        liveNotifications.end("act-1")
+        scheduler.advanceUntilIdle()
+
+        val manager = contextMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val finalState = Shadows.shadowOf(manager).allNotifications.single()
+        // The end state, which the user can swipe away.
+        assertFalse(finalState.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        // About an hour: this goes through the real clock.
+        assertTrue(finalState.timeoutAfter in 3_500_000L..3_600_000L)
     }
 
     @Test

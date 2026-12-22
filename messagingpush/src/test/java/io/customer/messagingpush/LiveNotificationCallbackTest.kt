@@ -68,7 +68,7 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
     }
 
-    private fun invoke(b: Bundle) = LiveNotificationHandler(b).handle(
+    private fun invoke(b: Bundle) = LiveNotificationHandler(b).apply { recordServerExpiry() }.handle(
         context = contextMock,
         deliveryId = "d",
         deliveryToken = "t",
@@ -208,6 +208,53 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
 
         seen.captured.extras.getString("cioExpiresAt") shouldBeEqualTo "4102444800"
         posted.captured.timeoutAfter shouldBeEqualTo 123_000L
+    }
+
+    @Test
+    fun localUpdate_afterServerExpiry_callbackSeesExpiresAt() {
+        // The app applies its own timeout, so without the expiry its local update would post a
+        // notification that never times out.
+        val seen = mutableListOf<CustomerIOParsedPushPayload>()
+        val renderer = mockk<CustomerIOLiveNotificationsCallback>()
+        every { renderer.createLiveNotification(capture(seen), any()) } returns appNotification("App rendered")
+        attach(renderer)
+        invoke(bundle(customType).apply { putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, "4102444800") })
+
+        LiveNotificationHandler(bundle(customType, event = "update")).handle(
+            context = contextMock,
+            deliveryId = null,
+            deliveryToken = null,
+            smallIcon = 0,
+            tintColor = null,
+            channelId = "channel",
+            notificationManager = notificationManager,
+            bypassOrderGuard = true
+        )
+
+        // The server's start, then the local update.
+        seen.map { it.extras.getString("cioExpiresAt") } shouldBeEqualTo listOf("4102444800", "4102444800")
+    }
+
+    @Test
+    fun localStart_withAHostFieldNamedLikeTheExpiry_callbackDoesNotSeeIt() {
+        // Only the server sets the expiry, so an app renderer must not be handed the host's field as one.
+        val seen = slot<CustomerIOParsedPushPayload>()
+        val renderer = mockk<CustomerIOLiveNotificationsCallback>()
+        every { renderer.createLiveNotification(capture(seen), any()) } returns appNotification("App rendered")
+        attach(renderer)
+
+        LiveNotificationHandler(bundle(customType).apply { putString("cioExpiresAt", "4102444800") }).handle(
+            context = contextMock,
+            deliveryId = null,
+            deliveryToken = null,
+            smallIcon = 0,
+            tintColor = null,
+            channelId = "channel",
+            notificationManager = notificationManager,
+            bypassOrderGuard = true
+        )
+
+        seen.captured.extras.containsKey("cioExpiresAt") shouldBeEqualTo false
     }
 
     @Test

@@ -72,6 +72,20 @@ internal class LiveNotificationHandler(
         )
     }
 
+    /** The expiry this push carries, or null. */
+    private val pushedExpiresAt: Long?
+        get() = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
+
+    /**
+     * Stores the expiry a server push carries. Called when the push arrives rather than when it
+     * renders: renders are queued, and the app can end the activity before this one runs. It also
+     * counts when the push's content turns out to be out of order, since it belongs to the activity.
+     */
+    fun recordServerExpiry() {
+        val activityId = bundle.getString(CIO_INSTANCE_ID_KEY) ?: return
+        pushedExpiresAt?.let { SDKComponent.liveNotificationStore.setExpiresAt(activityId, it) }
+    }
+
     /**
      * Renders and posts the live notification described by the bundle.
      *
@@ -178,16 +192,24 @@ internal class LiveNotificationHandler(
         val store = SDKComponent.liveNotificationStore
         val clock = SDKComponent.clock
         val timestamp = bundle.getString(TIMESTAMP_KEY)?.toLongOrNull()
-        // Expiry is a server contract: only server pushes carry it. A local render's bundle is
-        // built from host attributes, so a host field that happens to share the name is ignored.
-        val expiresAtMs = if (bypassOrderGuard) {
-            null
-        } else {
-            bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()?.let { TimeUnit.SECONDS.toMillis(it) }
-        }
+        // Expiry is a server contract. A local render's bundle is built from host attributes, so a
+        // host field that happens to share the name is ignored, and the render uses the expiry the
+        // server last sent for the activity.
+        val expiresAt = if (bypassOrderGuard) store.expiresAt(activityId) else pushedExpiresAt
+        val expiresAtMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) }
         val isExpired = expiresAtMs != null && expiresAtMs <= clock.currentTimeMillis()
 
-        // Terminal / out-of-order guard for server pushes. Local renders are host-ordered
+        // The activity is over on the server. Whatever is still showing goes too: Android won't
+        // time it out if it was posted before the server sent an expiry, or on API 24 and 25.
+        fun endAtExpiry() {
+            // An end has already claimed this. For anything else, losing the claim means the app ended
+            // the activity meanwhile, and its queued final render still needs the expiry.
+            if (!isEnd && !store.markEnded(activityId)) return
+            store.clearExpiresAt(activityId)
+            notificationManager.cancel(activityId, notificationId(activityId))
+        }
+
+        // Terminal guard for server pushes. Local renders are host-ordered
         // and governed by LiveNotificationManager, so they bypass this entirely.
         if (!bypassOrderGuard) {
             if (isEnd) {
@@ -210,6 +232,7 @@ internal class LiveNotificationHandler(
                             (if (isExpired) "after its expiry" else "before this device showed it") +
                             "; removing it without a final state."
                     )
+                    store.clearExpiresAt(activityId)
                     notificationManager.cancel(activityId, notificationId(activityId))
                     return
                 }
@@ -217,16 +240,6 @@ internal class LiveNotificationHandler(
                 // A non-end event for an ended id (delayed/duplicate start or update) is stale.
                 SDKComponent.logger.debug("Dropping event for ended live notification '$activityId'.")
                 return
-            } else {
-                // Services emits whole-second timestamps, so an in-order start+update can
-                // share a second; reject only strictly-older pushes.
-                val lastSeen = store.lastTimestamp(activityId)
-                if (timestamp != null && lastSeen != null && timestamp < lastSeen) {
-                    SDKComponent.logger.debug(
-                        "Dropping out-of-order/duplicate live notification for '$activityId' (timestamp $timestamp < $lastSeen)."
-                    )
-                    return
-                }
             }
         } else if (!isEnd && store.isEnded(activityId)) {
             // Local start/update renders are queued, so the activity can go terminal between
@@ -239,13 +252,31 @@ internal class LiveNotificationHandler(
             return
         }
 
-        if (isExpired && !isEnd) {
-            // The activity is over on the server, so a start or update that arrives late (a
-            // phone that was offline, a delayed FCM delivery) would show a stale activity.
+        if (isExpired) {
+            // Showing a start or update that arrives late (a phone that was offline, a delayed FCM
+            // delivery) would show a stale activity.
             SDKComponent.logger.debug(
                 "Dropping $event for live notification '$activityId': it arrived after the activity expired."
             )
+            endAtExpiry()
             return
+        }
+
+        // The final render, so nothing needs the stored expiry after it.
+        if (isEnd) store.clearExpiresAt(activityId)
+
+        // After the expiry check: the expiry belongs to the activity, so it counts even when this
+        // push's content is stale.
+        if (!bypassOrderGuard && !isEnd) {
+            // Services emits whole-second timestamps, so an in-order start+update can
+            // share a second; reject only strictly-older pushes.
+            val lastSeen = store.lastTimestamp(activityId)
+            if (timestamp != null && lastSeen != null && timestamp < lastSeen) {
+                SDKComponent.logger.debug(
+                    "Dropping out-of-order/duplicate live notification for '$activityId' (timestamp $timestamp < $lastSeen)."
+                )
+                return
+            }
         }
 
         // Advances the high-water mark on BOTH paths: a local render must also bump it
@@ -303,7 +334,7 @@ internal class LiveNotificationHandler(
 
         bundle.putInt(CustomerIOPushNotificationHandler.NOTIFICATION_REQUEST_CODE, notifId)
         val parsedPayload = CustomerIOParsedPushPayload(
-            extras = flattenedExtras(bundle, data),
+            extras = flattenedExtras(bundle, data, expiresAt),
             deepLink = result?.deepLink ?: bundle.getString(CustomerIOPushNotificationHandler.DEEP_LINK_KEY),
             cioDeliveryId = deliveryId.orEmpty(),
             cioDeliveryToken = deliveryToken.orEmpty(),
@@ -330,12 +361,11 @@ internal class LiveNotificationHandler(
         // Measured once, after the render work, so the timeout and the dismiss receiver's deadline
         // name the same instant. The render can outlast the expiry, and posting then would show an
         // activity that is already over (and nothing removes it on API 24 and 25), so treat it as
-        // arriving late. Checked before the click and delete intents are created, because
-        // creating them also updates the ones on the notification already shown.
+        // arriving late.
         val timeLeftMs = expiresAtMs?.let { it - clock.currentTimeMillis() }
         if (timeLeftMs != null && timeLeftMs <= 0) {
             SDKComponent.logger.debug("Live notification '$activityId' expired while rendering; not posting.")
-            if (isEnd) notificationManager.cancel(activityId, notifId)
+            endAtExpiry()
             return
         }
 
@@ -527,13 +557,15 @@ internal class LiveNotificationHandler(
      * is not what [io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback]
      * promises. Envelope keys already in the bundle win, so nothing the SDK owns is overwritten.
      */
-    private fun flattenedExtras(bundle: Bundle, data: JSONObject): Bundle = Bundle(bundle).apply {
+    private fun flattenedExtras(bundle: Bundle, data: JSONObject, expiresAt: Long?): Bundle = Bundle(bundle).apply {
         remove(PAYLOAD_KEY)
         for (key in data.keys()) {
             if (containsKey(key)) continue
             val value = data.opt(key) ?: continue
             putString(key, value.toString())
         }
+        // Only the server's expiry, so an app renderer can't take a host field of that name for one.
+        if (expiresAt != null) putString(CIO_EXPIRES_AT_KEY, expiresAt.toString()) else remove(CIO_EXPIRES_AT_KEY)
     }
 
     private fun extractData(bundle: Bundle): JSONObject {

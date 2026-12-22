@@ -12,11 +12,8 @@ import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
-import io.customer.messagingpush.activity.NotificationClickReceiverActivity
 import io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback
-import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
-import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
 import io.customer.messagingpush.livenotification.LiveNotificationBranding
 import io.customer.messagingpush.livenotification.LiveNotificationDismissReceiver
@@ -54,7 +51,6 @@ import org.robolectric.annotation.Config
  * the per-template render tests. Here we only assert the dispatch contract.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
 internal class LiveNotificationHandlerTest : IntegrationTest() {
 
     private val notificationManager: NotificationManager = mockk(relaxed = true)
@@ -105,6 +101,8 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         isSuperseded: () -> Boolean = { false },
         manager: NotificationManager = notificationManager
     ) {
+        // As CustomerIOPushNotificationHandler does when a push arrives.
+        if (!bypassOrderGuard) handler.recordServerExpiry()
         handler.handle(
             context = contextMock,
             deliveryId = "delivery-id-1",
@@ -695,6 +693,19 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
 
     private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 
+    /** The time the handler reads once [controlClock] is called. */
+    private var clockMs = 0L
+
+    private fun controlClock(startSeconds: Long) {
+        clockMs = startSeconds * 1000
+        SDKComponent.overrideDependency<Clock>(
+            mockk {
+                every { currentTimeMillis() } answers { clockMs }
+                every { elapsedRealtime() } answers { clockMs }
+            }
+        )
+    }
+
     private fun capturePosted(): io.mockk.CapturingSlot<Notification> {
         val posted = slot<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
@@ -705,21 +716,40 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     // (the promoted builder) needs Java 21, which neither this machine nor CI uses.
     @Test
     @Config(sdk = [26, 35])
-    fun handle_givenExpiresAtOneHourAway_timesOutAfterAboutAnHour() {
+    fun handle_givenExpiresAt_everyRenderTimesOutAtThatInstant() {
         val posted = mutableListOf<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
-        val expiresAt = nowSeconds() + 3600
+        val start = nowSeconds()
+        controlClock(start)
 
         for ((event, timestamp) in listOf("start" to 100L, "update" to 200L, "end" to 300L)) {
-            invoke(handlerFor(newBundle(activityId = "expiring", event = event, timestamp = timestamp, expiresAt = expiresAt)))
+            invoke(handlerFor(newBundle(activityId = "expiring", event = event, timestamp = timestamp, expiresAt = start + 3600)))
+            clockMs += 60_000
         }
 
-        // Every render times out at the same expiry: an hour, less the second the wire format
-        // rounds away and however long the renders took.
-        posted.size shouldBeEqualTo 3
-        for (notification in posted) {
-            (notification.timeoutAfter in 3_590_000L..3_600_000L) shouldBeEqualTo true
-        }
+        // Each render is a minute later, so its time left is a minute shorter.
+        posted.map { it.timeoutAfter } shouldBeEqualTo listOf(3_600_000L, 3_540_000L, 3_480_000L)
+    }
+
+    @Test
+    @Config(sdk = [26, 35])
+    fun handle_givenLocalUpdateAfterServerExpiry_keepsTheTimeout() {
+        // An app can update an activity the server also pushes to. The app's update carries no
+        // expiry, and Android replaces the old timeout with whatever the new notification has.
+        val activityId = "local-after-server"
+        val posted = capturePosted()
+        val start = nowSeconds()
+        controlClock(start)
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L)), bypassOrderGuard = true)
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 200L, expiresAt = start + 3600)))
+        clockMs += 60_000
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)), bypassOrderGuard = true)
+
+        posted.captured.timeoutAfter shouldBeEqualTo 3_540_000L
+        // The dismiss receiver must still recognise the timeout, or it would report it as a swipe.
+        Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
+            .getLongExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, -1) shouldBeEqualTo (start + 3600) * 1000
     }
 
     @Test
@@ -731,6 +761,136 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
 
         // 0 is the system's "never time out": an older services build keeps today's behavior.
         posted.captured.timeoutAfter shouldBeEqualTo 0L
+    }
+
+    @Test
+    fun handle_givenLocalEndAfterServerExpiry_finalStateKeepsTheTimeoutAndClearsTheExpiry() {
+        val activityId = "local-end-after-server"
+        val posted = capturePosted()
+        val start = nowSeconds()
+        controlClock(start)
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L, expiresAt = start + 3600)))
+        clockMs += 60_000
+        // LiveNotificationManager.end marks it ended before queueing the final render.
+        SDKComponent.liveNotificationStore.markEnded(activityId)
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)), bypassOrderGuard = true)
+
+        posted.captured.timeoutAfter shouldBeEqualTo 3_540_000L
+        SDKComponent.liveNotificationStore.expiresAt(activityId).shouldBeNull()
+    }
+
+    @Test
+    fun handle_givenServerEnd_clearsTheExpiry() {
+        val activityId = "server-end"
+        val expiresAt = nowSeconds() + 3600
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L, expiresAt = expiresAt)))
+        SDKComponent.liveNotificationStore.expiresAt(activityId) shouldBeEqualTo expiresAt
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = expiresAt)))
+
+        SDKComponent.liveNotificationStore.expiresAt(activityId).shouldBeNull()
+    }
+
+    @Test
+    fun handle_givenFirstExpiryArrivesLate_removesTheUntimedNotification() {
+        // Started locally, so it was posted with no timeout, and the first push to carry the expiry
+        // is already past it. Dropping only the push would leave the notification up for good.
+        val activityId = "untimed-local-start"
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L)), bypassOrderGuard = true, manager = realNotificationManager)
+        shownIds() shouldBeEqualTo listOf(activityId)
+
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 200L, expiresAt = nowSeconds() - 1)),
+            manager = realNotificationManager
+        )
+        shownIds() shouldBeEqualTo emptyList()
+
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)),
+            bypassOrderGuard = true,
+            manager = realNotificationManager
+        )
+        shownIds() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun handle_givenFirstExpiryOnAnOutOfOrderPush_dropsItsContentButKeepsTheExpiry() {
+        // A local update moved the activity past a delayed push. The push's content is stale, but
+        // the expiry belongs to the activity, so it still counts.
+        val activityId = "out-of-order-expiry"
+        val posted = capturePosted()
+        val start = nowSeconds()
+        controlClock(start)
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 200L)), bypassOrderGuard = true)
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 100L, expiresAt = start + 3600)))
+        verify(exactly = 1) { notificationManager.notify(activityId, any<Int>(), any<Notification>()) }
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)), bypassOrderGuard = true)
+        posted.captured.timeoutAfter shouldBeEqualTo 3_600_000L
+    }
+
+    @Test
+    fun handle_givenPastExpiryOnAnOutOfOrderPush_removesTheNotification() {
+        val activityId = "out-of-order-expired"
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 200L)), bypassOrderGuard = true, manager = realNotificationManager)
+        shownIds() shouldBeEqualTo listOf(activityId)
+
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 100L, expiresAt = nowSeconds() - 1)),
+            manager = realNotificationManager
+        )
+
+        shownIds() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun handle_givenLocalUpdatePastTheServersExpiry_removesTheNotification() {
+        // Reachable where Android has no timeout (API 24 and 25), or before it has fired.
+        val activityId = "local-past-expiry"
+        val start = nowSeconds()
+        controlClock(start)
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L, expiresAt = start + 3600)), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo listOf(activityId)
+        clockMs = (start + 3600) * 1000
+
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 200L)),
+            bypassOrderGuard = true,
+            manager = realNotificationManager
+        )
+
+        shownIds() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun handle_givenServerEndLosesToALocalEnd_finalStateKeepsTheTimeout() {
+        // The app ended the activity while a server end was queued: the manager has claimed the end,
+        // the server end is dropped, and the local final render runs after it.
+        val activityId = "both-end"
+        val posted = capturePosted()
+        val start = nowSeconds()
+        controlClock(start)
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L, expiresAt = start + 3600)))
+        SDKComponent.liveNotificationStore.markEnded(activityId)
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L, expiresAt = start + 3600)))
+        clockMs += 60_000
+
+        invoke(handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 300L)), bypassOrderGuard = true)
+
+        posted.captured.timeoutAfter shouldBeEqualTo 3_540_000L
+    }
+
+    @Test
+    fun handle_givenHostAttributeNamedLikeTheExpiry_setsNoTimeout() {
+        // No server push has sent an expiry, so the host's own field must not become one.
+        val posted = capturePosted()
+
+        invoke(handlerFor(newBundle(activityId = "host-field", expiresAt = nowSeconds() + 3600)), bypassOrderGuard = true)
+
+        posted.captured.timeoutAfter shouldBeEqualTo 0L
+        SDKComponent.liveNotificationStore.expiresAt("host-field").shouldBeNull()
     }
 
     @Test
@@ -785,6 +945,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         )
         // No final state: the notification is simply gone.
         shownIds() shouldBeEqualTo emptyList()
+        SDKComponent.liveNotificationStore.expiresAt(activityId).shouldBeNull()
 
         // The end recorded the terminal state, so a later update can't bring it back.
         invoke(handlerFor(newBundle(activityId = activityId, event = "update", timestamp = 300L)), manager = realNotificationManager)
@@ -826,20 +987,20 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     }
 
     /**
-     * Renders [bundle] on a clock the test controls, with an app renderer that runs past
+     * Renders [bundle] on the controlled clock, with an app renderer that runs past
      * [expiresAt] and then falls back to the built-in template.
      */
-    private fun renderPastExpiry(bundle: Bundle, expiresAt: Long) {
-        var now = (expiresAt - 10) * 1000
-        SDKComponent.overrideDependency<Clock>(
-            mockk {
-                every { currentTimeMillis() } answers { now }
-                every { elapsedRealtime() } answers { now }
-            }
-        )
+    private fun renderPastExpiry(
+        bundle: Bundle,
+        expiresAt: Long,
+        manager: NotificationManager = notificationManager,
+        duringRender: () -> Unit = {}
+    ) {
+        controlClock(expiresAt - 10)
         val renderer = mockk<CustomerIOLiveNotificationsCallback>()
         every { renderer.createLiveNotification(any(), any()) } answers {
-            now = expiresAt * 1000
+            clockMs = expiresAt * 1000
+            duringRender()
             null
         }
         ModuleMessagingPushFCM(
@@ -849,7 +1010,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
                 .build()
         ).attachToSDKComponent()
 
-        invoke(handlerFor(bundle))
+        invoke(handlerFor(bundle), manager = manager)
 
         // The push got as far as rendering, so it wasn't dropped on arrival.
         verify(exactly = 1) { renderer.createLiveNotification(any(), any()) }
@@ -867,26 +1028,43 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     }
 
     @Test
-    fun handle_givenUpdateExpiresWhileRendering_leavesTheShownNotificationsIntentsAlone() {
-        // Android keeps one click and one delete intent per notification id, so building them for an
-        // update that is then dropped would change where a tap on the shown notification goes and
-        // whether a swipe is reported.
-        fun content(link: String) = JSONObject().put("status", "Status").put("link", link)
-        val activityId = "dropped-update"
-        val posted = capturePosted()
-        // Started before services sent an expiry, so its delete intent carries no deadline.
-        invoke(handlerFor(newBundle(activityId = activityId, data = content("app://shown"), timestamp = 100L)))
-
+    fun handle_givenLocalEndClaimedWhileAnUpdateExpires_finalStateIsNotPostedWithoutATimeout() {
+        // The app ends the activity while a slow update is rendering. The update then finds the
+        // expiry has passed, but the end is already claimed and its final render still needs it.
+        val activityId = "end-during-expiring-update"
         val expiresAt = nowSeconds() + 3600
         renderPastExpiry(
-            newBundle(activityId = activityId, event = "update", data = content("app://dropped"), timestamp = 200L, expiresAt = expiresAt),
-            expiresAt
+            newBundle(activityId = activityId, event = "update", timestamp = 100L, expiresAt = expiresAt),
+            expiresAt,
+            manager = realNotificationManager,
+            duringRender = { SDKComponent.liveNotificationStore.markEnded(activityId) }
         )
 
-        val clickIntent = Shadows.shadowOf(posted.captured.contentIntent).savedIntent
-        clickIntent.extras?.parcelable<CustomerIOParsedPushPayload>(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)
-            ?.deepLink shouldBeEqualTo "app://shown"
-        val deleteIntent = Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
-        deleteIntent.hasExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS) shouldBeEqualTo false
+        invoke(
+            handlerFor(newBundle(activityId = activityId, event = "end", timestamp = 200L)),
+            bypassOrderGuard = true,
+            manager = realNotificationManager
+        )
+
+        shownIds() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun handle_givenUpdateExpiresWhileRendering_removesTheShownNotification() {
+        // The notification was posted before the server sent an expiry, so Android won't time it out.
+        val activityId = "expires-mid-update"
+        invoke(handlerFor(newBundle(activityId = activityId, timestamp = 100L)), manager = realNotificationManager)
+        shownIds() shouldBeEqualTo listOf(activityId)
+        val expiresAt = nowSeconds() + 3600
+
+        renderPastExpiry(
+            newBundle(activityId = activityId, event = "update", timestamp = 200L, expiresAt = expiresAt),
+            expiresAt,
+            manager = realNotificationManager
+        )
+
+        shownIds() shouldBeEqualTo emptyList()
+        SDKComponent.liveNotificationStore.isEnded(activityId) shouldBeEqualTo true
+        SDKComponent.liveNotificationStore.expiresAt(activityId).shouldBeNull()
     }
 }

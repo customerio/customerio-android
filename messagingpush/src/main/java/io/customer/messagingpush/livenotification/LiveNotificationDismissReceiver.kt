@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush.livenotification
 
 import android.content.BroadcastReceiver
@@ -5,9 +7,11 @@ import android.content.BroadcastReceiver.PendingResult
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.di.liveNotificationLifecycleClient
 import io.customer.messagingpush.di.liveNotificationStore
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.di.setupAndroidComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -35,14 +39,22 @@ class LiveNotificationDismissReceiver : BroadcastReceiver() {
             )
             return
         }
+        val storedExpiresAt = SDKComponent.liveNotificationStore.expiresAt(activityId)
+        SDKComponent.liveNotificationStore.clearExpiresAt(activityId)
 
         // Android also fires this intent when the notification's expiry timeout removes it. The
         // activity is already over on the server by then, and services records an end for an
         // expired activity as an undeliverable delivery, so an end after expiry isn't reported.
         // The deadline is on elapsed time, the clock Android runs the timeout on, so a wall-clock
-        // change after posting can't make the timeout look like a swipe.
+        // change after posting can't make the timeout look like a swipe. A notification posted before
+        // the server sent an expiry has no deadline, so the stored expiry decides.
         val expiryDeadline = intent.getLongExtra(EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, 0L)
-        if (expiryDeadline > 0 && SystemClock.elapsedRealtime() >= expiryDeadline) {
+        val isExpired = if (expiryDeadline > 0) {
+            SystemClock.elapsedRealtime() >= expiryDeadline
+        } else {
+            storedExpiresAt != null && storedExpiresAt <= SDKComponent.clock.currentTimeSeconds()
+        }
+        if (isExpired) {
             SDKComponent.logger.debug(
                 "Live notification '$activityId' was removed at its expiry; not reporting an end event."
             )

@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldBeTrue
 import org.amshove.kluent.shouldNotBeEmpty
 import org.junit.Test
@@ -112,10 +113,13 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
         saveToken()
         // The SDK records the type when it renders the activity; the host ends with just the id.
         SDKComponent.liveNotificationStore.setActivityType("act-1", type)
+        SDKComponent.liveNotificationStore.setExpiresAt("act-1", System.currentTimeMillis() / 1000 + 3600)
 
         manager.end("act-1")
 
         verify { lifecycleClient.reportEnd("act-1", type, "fcm-tok") }
+        // Nothing cached to render, so no final render clears the expiry.
+        SDKComponent.liveNotificationStore.expiresAt("act-1").shouldBeNull()
     }
 
     @Test
@@ -130,6 +134,19 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
         // later logout can still cancel an ended-but-still-visible notification.
         store.isEnded("act-1").shouldBeTrue()
         store.activityType("act-1") shouldBeEqualTo type
+    }
+
+    @Test
+    fun end_afterTheServersExpiry_doesNotReport() {
+        // Services rejects an end for an expired activity and records it as undeliverable.
+        saveToken()
+        SDKComponent.liveNotificationStore.setActivityType("act-1", type)
+        SDKComponent.liveNotificationStore.setExpiresAt("act-1", System.currentTimeMillis() / 1000 - 1)
+
+        manager.end("act-1")
+
+        verify(exactly = 0) { lifecycleClient.reportEnd(any(), any(), any()) }
+        SDKComponent.liveNotificationStore.isEnded("act-1").shouldBeTrue()
     }
 
     @Test

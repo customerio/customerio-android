@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush
 
 import android.app.Notification
@@ -6,10 +8,15 @@ import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
+import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback
+import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
+import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.livenotification.LiveNotificationAsset
 import io.customer.messagingpush.livenotification.LiveNotificationBranding
 import io.customer.messagingpush.livenotification.LiveNotificationDismissReceiver
@@ -17,6 +24,7 @@ import io.customer.messagingpush.livenotification.LiveNotificationType
 import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -307,6 +315,25 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
             handlerFor(newBundle(activityId = activityId, timestamp = 100L)),
             bypassOrderGuard = true,
             isSuperseded = { true }
+        )
+
+        assertCalledNever {
+            notificationManager.notify(any<String>(), any<Int>(), any<Notification>())
+        }
+        SDKComponent.liveNotificationStore.activityType(activityId).shouldBeNull()
+        SDKComponent.liveNotificationStore.lastTimestamp(activityId).shouldBeNull()
+    }
+
+    @Test
+    fun handle_givenResetWhileBuildingTheNotification_dropsRenderWithoutNotifyingOrStoring() {
+        // The logout lands after the check that follows the render work, while the notification
+        // is being built. Posting would bring back the previous user's notification.
+        val activityId = "live-act-1"
+        var resetLanded = false
+
+        invoke(
+            handlerFor(newBundle(activityId = activityId, timestamp = 100L)),
+            isSuperseded = { resetLanded.also { resetLanded = true } }
         )
 
         assertCalledNever {
@@ -798,22 +825,68 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         deadline shouldBeEqualTo SystemClock.elapsedRealtime() + posted.captured.timeoutAfter
     }
 
-    @Test
-    fun handle_givenExpiryPassesWhileRendering_doesNotPost() {
-        // A slow render (a branding logo download, an app renderer) can finish after the expiry.
-        // Posting then would show an activity that is already over, with nothing to remove it on
-        // API 24 and 25.
-        val expiresAt = nowSeconds() + 1
-
-        invoke(
-            handlerFor(newBundle(activityId = "expires-mid-render", expiresAt = expiresAt)),
-            // Runs right before the post: hold the render until the expiry has passed.
-            isSuperseded = {
-                while (System.currentTimeMillis() <= expiresAt * 1000) Thread.sleep(50)
-                false
+    /**
+     * Renders [bundle] on a clock the test controls, with an app renderer that runs past
+     * [expiresAt] and then falls back to the built-in template.
+     */
+    private fun renderPastExpiry(bundle: Bundle, expiresAt: Long) {
+        var now = (expiresAt - 10) * 1000
+        SDKComponent.overrideDependency<Clock>(
+            mockk {
+                every { currentTimeMillis() } answers { now }
+                every { elapsedRealtime() } answers { now }
             }
         )
+        val renderer = mockk<CustomerIOLiveNotificationsCallback>()
+        every { renderer.createLiveNotification(any(), any()) } answers {
+            now = expiresAt * 1000
+            null
+        }
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder()
+                .enableLiveNotificationTypes(LiveNotificationType.SEGMENTS)
+                .setLiveNotificationCallback(renderer)
+                .build()
+        ).attachToSDKComponent()
+
+        invoke(handlerFor(bundle))
+
+        // The push got as far as rendering, so it wasn't dropped on arrival.
+        verify(exactly = 1) { renderer.createLiveNotification(any(), any()) }
+    }
+
+    @Test
+    fun handle_givenExpiryPassesWhileRendering_doesNotPost() {
+        // Posting then would show an activity that is already over, with nothing to remove it on
+        // API 24 and 25.
+        val expiresAt = nowSeconds() + 3600
+
+        renderPastExpiry(newBundle(activityId = "expires-mid-render", expiresAt = expiresAt), expiresAt)
 
         assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
+    }
+
+    @Test
+    fun handle_givenUpdateExpiresWhileRendering_leavesTheShownNotificationsIntentsAlone() {
+        // Android keeps one click and one delete intent per notification id, so building them for an
+        // update that is then dropped would change where a tap on the shown notification goes and
+        // whether a swipe is reported.
+        fun content(link: String) = JSONObject().put("status", "Status").put("link", link)
+        val activityId = "dropped-update"
+        val posted = capturePosted()
+        // Started before services sent an expiry, so its delete intent carries no deadline.
+        invoke(handlerFor(newBundle(activityId = activityId, data = content("app://shown"), timestamp = 100L)))
+
+        val expiresAt = nowSeconds() + 3600
+        renderPastExpiry(
+            newBundle(activityId = activityId, event = "update", data = content("app://dropped"), timestamp = 200L, expiresAt = expiresAt),
+            expiresAt
+        )
+
+        val clickIntent = Shadows.shadowOf(posted.captured.contentIntent).savedIntent
+        clickIntent.extras?.parcelable<CustomerIOParsedPushPayload>(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)
+            ?.deepLink shouldBeEqualTo "app://shown"
+        val deleteIntent = Shadows.shadowOf(posted.captured.deleteIntent).savedIntent
+        deleteIntent.hasExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS) shouldBeEqualTo false
     }
 }

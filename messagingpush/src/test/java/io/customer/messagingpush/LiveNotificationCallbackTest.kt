@@ -9,9 +9,12 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
+import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
+import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.livenotification.LiveNotificationDismissReceiver
 import io.customer.messagingpush.livenotification.LiveNotificationType
 import io.customer.messagingpush.testutils.core.IntegrationTest
@@ -26,6 +29,7 @@ import org.amshove.kluent.shouldNotBeNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 
 /**
  * Covers the host-app render override ([CustomerIOLiveNotificationsCallback]) and
@@ -239,6 +243,35 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         invoke(bundle(customType))
 
         posted.captured.contentIntent shouldBeEqualTo ownIntent
+    }
+
+    @Test
+    fun appRenderedNotification_usingTheSdkClickReceiver_keepsItsOwnDeepLink() {
+        // Same receiver and request code as the SDK's click intent, so Android treats both as one
+        // PendingIntent and building the SDK's would replace the app's link.
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(payload: CustomerIOParsedPushPayload, context: Context): Notification =
+                    NotificationCompat.Builder(context, "channel")
+                        .setSmallIcon(0)
+                        .setContentIntent(
+                            createIntentForNotificationClick(
+                                context,
+                                LiveNotificationHandler.notificationId("act-cb"),
+                                payload.copy(deepLink = "app://custom")
+                            )
+                        )
+                        .build()
+            }
+        )
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        invoke(bundle(customType).apply { putString("link", "app://server") })
+
+        val clickIntent = Shadows.shadowOf(posted.captured.contentIntent).savedIntent
+        clickIntent.extras?.parcelable<CustomerIOParsedPushPayload>(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)
+            ?.deepLink shouldBeEqualTo "app://custom"
     }
 
     @Test

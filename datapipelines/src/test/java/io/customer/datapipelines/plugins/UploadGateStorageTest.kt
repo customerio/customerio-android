@@ -2,6 +2,7 @@ package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Storage
 import io.customer.commontest.core.JUnit5Test
+import io.customer.datapipelines.testutils.utils.decisionLines
 import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
@@ -212,5 +213,55 @@ class UploadGateStorageTest : JUnit5Test() {
 
         restarted.read(Storage.Constants.Events) shouldBeEqualTo "f2,f3"
         savedCounts shouldBeEqualTo listOf(3, 0)
+    }
+
+    @Test
+    fun read_givenLogTailOn_expectOneDecisionLinePerQueueReadWithWhy() {
+        val lines = decisionLines(logTailOn = true) {
+            flushSees() // nothing queued
+            queue += listOf("f1", "f2")
+            flushSees() // healthy: every file
+            flushSees() // neither left the queue: a failure, so the backoff starts
+            now += 29_999
+            flushSees() // still backing off
+            now += 1
+            flushSees() // backoff over: one file
+            queue.remove("f1")
+            flushSees() // it uploaded: healthy again
+            gate.read(Storage.Constants.UserId) // another key: no line
+        }
+
+        lines shouldBeEqualTo listOf(
+            "SDK decision || ev=upload.gate io=decision queued=0 allowed=0 why=empty",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=2 why=healthy",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=0 why=backoff",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=0 why=backoff",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=1 why=retry",
+            "SDK decision || ev=upload.gate io=decision queued=1 allowed=1 why=healthy"
+        )
+    }
+
+    @Test
+    fun read_givenFailingWithAnEmptyQueue_expectWhyEmpty() {
+        queue += "f1"
+        failOnce()
+        queue.clear()
+
+        val lines = decisionLines(logTailOn = true) { flushSees() }
+
+        lines shouldBeEqualTo listOf("SDK decision || ev=upload.gate io=decision queued=0 allowed=0 why=empty")
+    }
+
+    @Test
+    fun read_givenLogTailOff_expectNoDecisionLine() {
+        queue += listOf("f1", "f2")
+
+        val lines = decisionLines(logTailOn = false) {
+            failOnce()
+            now += 30_000
+            flushSees()
+        }
+
+        lines shouldBeEqualTo emptyList()
     }
 }

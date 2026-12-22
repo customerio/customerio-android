@@ -28,7 +28,8 @@ internal sealed class InAppMessagingAction {
         val messages: List<Message>,
         val shouldReconcileInlineMessages: Boolean = true,
         val isSseSnapshot: Boolean = false,
-        val expectedSseRevision: Long? = null
+        val expectedSseRevision: Long? = null,
+        val streamKey: QueueFetchKey? = null
     ) : InAppMessagingAction()
 
     /**

@@ -30,6 +30,7 @@ internal class ReplayRunner(
     private val restoreBoot: (Runtime) -> Unit,
     private val identity: MutableIdentity,
     private val freshFix: ReplayPolygonFreshFixSource,
+    private val locationModule: ReplayLocationServices,
     private val assertDelivery: (ScenarioRecord) -> String? = { "delivery.queued has no outbox assertion seam" }
 ) {
     /** Process-local consumers change on relaunch; the recorded clock and OS ports do not. */
@@ -107,7 +108,10 @@ internal class ReplayRunner(
                     // The closing pump runs the old coroutines' cancellation, which withdraws
                     // their held answers.
                     if (gate.suspended) resumeRuntime()
-                    if (processStarted) runtime = reenterProcess()
+                    if (processStarted) {
+                        locationModule.onProcessRestarted()
+                        runtime = reenterProcess()
+                    }
                     processStarted = true
                 }
 
@@ -154,6 +158,7 @@ internal class ReplayRunner(
                         identifyUser(runtime)
                     } else {
                         identity.userId = null
+                        locationModule.onSignedOut()
                         runtime.services.onUserSignedOut()
                     }
                 }
@@ -166,6 +171,7 @@ internal class ReplayRunner(
                         // Only `prov=bus` is a fix the Location module delivered. Other sources are
                         // reads the SDK made, and feeding one back would invent a location update.
                         if (record.string("prov") == ARRIVAL_FIX_SOURCE) {
+                            locationModule.onFixDelivered(lat, lon)
                             runtime.services.onLocationAcquired(lat, lon)
                         }
                     }

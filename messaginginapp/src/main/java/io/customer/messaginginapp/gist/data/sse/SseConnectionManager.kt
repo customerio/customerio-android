@@ -256,7 +256,8 @@ internal class SseConnectionManager(
                             InAppMessagingAction.ProcessMessageQueue(
                                 messages = messages.filterNot { it.isMessageAnonymous() } +
                                     anonymousMessageManager.getEligibleAnonymousMessages(),
-                                isSseSnapshot = true
+                                isSseSnapshot = true,
+                                streamKey = streamKey
                             )
                         )
                         gistQueue.cacheSseMessages(QueueMessageList.IN_APP, event.data, streamKey)

@@ -7,6 +7,7 @@ import com.segment.analytics.kotlin.core.platform.EventPipeline
 import com.segment.analytics.kotlin.core.platform.plugins.logger.log
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
 import io.customer.datapipelines.di.uploadFailureStore
+import io.customer.datapipelines.handoff.DataPipelinesLogTail
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
@@ -87,6 +88,15 @@ internal class UploadGateStorage(
             // Saved as failed before the retry, so a process killed before the next flush keeps it
             files.isNotEmpty() -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
             else -> emptyList()
+        }
+        DataPipelinesLogTail.decision("upload.gate") {
+            val why = when {
+                files.isEmpty() -> "empty"
+                consecutiveFailures == 0 -> "healthy"
+                allowed.isEmpty() -> "backoff"
+                else -> "retry"
+            }
+            listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to why)
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now

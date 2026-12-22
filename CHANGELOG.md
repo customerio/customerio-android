@@ -1,3 +1,9 @@
+## [5.4.0](https://github.com/customerio/customerio-android/compare/5.3.0...5.4.0) (2026-12-22)
+
+### Features
+
+* **push:** show push carousels as multi-card notifications ([#1015](https://github.com/customerio/customerio-android/issues/1015)) ([4da867b](https://github.com/customerio/customerio-android/commit/4da867b672a231eaa78ce1f276113834bc7fc4d4))
+
 ## [5.3.0](https://github.com/customerio/customerio-android/compare/5.2.0...5.3.0) (2026-12-11)
 
 5.2.1 was tagged but never reached Maven Central, so its fix ships here.

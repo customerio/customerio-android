@@ -19,7 +19,9 @@ import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.logger.PushNotificationLogger
+import io.customer.messagingpush.testutils.centerQuadrants
 import io.customer.messagingpush.testutils.core.IntegrationTest
+import io.customer.messagingpush.testutils.orientedImage
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
@@ -189,5 +191,33 @@ internal class CustomerIOPushNotificationHandlerTest : IntegrationTest() {
         assertEquals(Color.BLUE, icon.getPixel(icon.width / 2, icon.height / 2))
         assertEquals(picture.width, picture.height * 2)
         assertFalse(picture.isRecycled)
+    }
+
+    @Test
+    fun handleMessage_whenRichPushPhotoIsStoredSideways_thenPostsUprightPictureAndLargeIcon() {
+        // A portrait camera photo: stored 2:1 on its side, with EXIF orientation 6 (turn 90 degrees clockwise).
+        val imageFile = temporaryFolder.newFile("sideways-photo.jpg").apply { writeBytes(orientedImage(960, orientation = 6)) }
+        val message = RemoteMessage.Builder("destination").setData(
+            mapOf(
+                "CIO-Delivery-ID" to "delivery-id",
+                "CIO-Delivery-Token" to "delivery-token",
+                "title" to "Title",
+                "body" to "Body",
+                "image" to imageFile.toURI().toURL().toString()
+            )
+        ).build()
+        val handler = CustomerIOPushNotificationHandler(lazyOf(mockk(relaxed = true)), message, NotificationChannelCreator())
+
+        handler.handleMessage(contextMock, true)
+
+        val manager = contextMock.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = Shadows.shadowOf(manager).allNotifications.single()
+        val picture = notification.extras.parcelable<Bitmap>(Notification.EXTRA_PICTURE)
+        picture.shouldNotBeNull()
+        val icon = (notification.getLargeIcon().loadDrawable(contextMock) as BitmapDrawable).bitmap
+        val upright = listOf(Color.BLUE, Color.RED, Color.WHITE, Color.GREEN)
+        assertEquals(picture.width * 2, picture.height)
+        assertEquals(upright, picture.centerQuadrants())
+        assertEquals(upright, icon.centerQuadrants())
     }
 }

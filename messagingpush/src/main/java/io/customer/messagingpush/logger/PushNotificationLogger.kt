@@ -205,6 +205,22 @@ internal class PushNotificationLogger(private val logger: Logger) {
         )
     }
 
+    fun logShowingPushCarouselFallback(reason: String) {
+        logger.info(tag = TAG, message = "Showing the push carousel's fallback push: $reason")
+    }
+
+    fun logPushCarouselCardsLeftOut(count: Int) {
+        logger.info(tag = TAG, message = "Leaving $count card(s) out of the push carousel: their images didn't download in time or decode")
+    }
+
+    fun logPushCarouselPostFailed(error: Exception) {
+        logger.error(tag = TAG, message = "Couldn't post the push carousel: ${error.message}", throwable = error)
+    }
+
+    fun logPushCarouselUpdateFailed(error: Exception) {
+        logger.error(tag = TAG, message = "Push carousel update failed: ${error.message}", throwable = error)
+    }
+
     fun logReceivedEmptyPushMessage() {
         logger.debug(
             tag = TAG,

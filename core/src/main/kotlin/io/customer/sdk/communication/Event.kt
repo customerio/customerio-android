@@ -46,6 +46,14 @@ sealed class Event {
         val deviceToken: String
     ) : Event()
 
+    /** A tap on one card of a push carousel. It is the delivery's `opened`, naming the card that was tapped. */
+    @InternalCustomerIOApi
+    data class TrackPushCarouselCardOpenedEvent(
+        val deliveryId: String,
+        val deviceToken: String,
+        val cardId: String
+    ) : Event()
+
     data class TrackInAppMetricEvent(
         val deliveryID: String,
         val event: Metric,

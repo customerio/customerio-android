@@ -1,6 +1,7 @@
 package io.customer.messaginginapp.state
 
 import io.customer.messaginginapp.gist.GistEnvironment
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
@@ -29,7 +30,8 @@ internal sealed class InAppMessagingAction {
         val messages: List<Message>,
         val shouldReconcileInlineMessages: Boolean = true,
         val isSseSnapshot: Boolean = false,
-        val expectedSseRevision: Long? = null
+        val expectedSseRevision: Long? = null,
+        val streamKey: QueueFetchKey? = null
     ) : InAppMessagingAction()
 
     /**

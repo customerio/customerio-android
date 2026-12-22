@@ -261,9 +261,16 @@ internal class ReplayRegistrar(private val gate: ReplayBoundaryGate) : GeofenceR
 }
 
 /**
- * A requested fix arrives later as a `location.fix` stimulus, so requests are only counted. Replayed
- * fixes never set [lastKnown]: only the host app calls `setLastKnownLocation`, so it would give the
- * SDK an anchor production lacks.
+ * A requested fix arrives later as a `location.fix` stimulus, so requests are only counted. A
+ * delivered fix sets [lastKnown] before geofence hears of it, and a sign-out clears it, as
+ * `LocationTracker` does (`onLocationReceived` stores before publishing; `resetContext` runs before
+ * `ResetEvent`). A relaunch clears it, as a silent geofence fix is never persisted.
+ *
+ * Known gap: a tracked fix (the host's `requestLocationUpdate`, in the default MANUAL mode) is
+ * persisted, and `getLastKnownLocation` restores it after a relaunch. A replayed fix can't say which
+ * kind it was, so a drive that relaunches after a tracked fix and then identifies would have an
+ * anchor on the device and none here. No corpus drive relaunches yet; once one does, the capture
+ * should record whether the fix was saved.
  */
 internal class ReplayLocationServices : LocationServices {
     var silentRequestCount = 0
@@ -276,12 +283,27 @@ internal class ReplayLocationServices : LocationServices {
         lastKnown = null
     }
 
+    /** A new process: the location module's memory is gone (see the known gap above). */
+    fun onProcessRestarted() {
+        lastKnown = null
+    }
+
     @OptIn(InternalCustomerIOApi::class)
     override fun requestLocationUpdateSilently() {
         silentRequestCount++
     }
 
     override fun getLastKnownLocation(): LocationCoordinates? = lastKnown
+
+    /** The location module storing a fix it is about to publish. */
+    fun onFixDelivered(latitude: Double, longitude: Double) {
+        lastKnown = LocationCoordinates(latitude = latitude, longitude = longitude)
+    }
+
+    /** The location module's reset, which `clearIdentify` runs before geofence hears of the sign-out. */
+    fun onSignedOut() {
+        lastKnown = null
+    }
 
     override fun setLastKnownLocation(latitude: Double, longitude: Double) {
         lastKnown = LocationCoordinates(latitude = latitude, longitude = longitude)

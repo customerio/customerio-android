@@ -1,3 +1,9 @@
+## [5.4.2](https://github.com/customerio/customerio-android/compare/5.4.1...5.4.2) (2026-12-23)
+
+### Bug Fixes
+
+* skip a token registration that repeats the last device update ([#1032](https://github.com/customerio/customerio-android/issues/1032)) ([d871479](https://github.com/customerio/customerio-android/commit/d871479b8f1ae923e1813d1ed4794a85f6e0c9c8))
+
 ## [5.4.1](https://github.com/customerio/customerio-android/compare/5.4.0...5.4.1) (2026-12-23)
 
 ### Bug Fixes

@@ -1,3 +1,9 @@
+## [5.4.1](https://github.com/customerio/customerio-android/compare/5.4.0...5.4.1) (2026-12-23)
+
+### Bug Fixes
+
+* flush on background when lifecycle events are off ([#1031](https://github.com/customerio/customerio-android/issues/1031)) ([d6e9d82](https://github.com/customerio/customerio-android/commit/d6e9d82b2c4040f569d8dea10cf9764571574ab1))
+
 ## [5.4.0](https://github.com/customerio/customerio-android/compare/5.3.0...5.4.0) (2026-12-22)
 
 ### Features

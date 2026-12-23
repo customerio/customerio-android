@@ -64,18 +64,32 @@ internal class BitmapDownloaderTest : IntegrationTest() {
     }
 
     @Test
-    fun squareIcon_whenImageIsWide_thenKeepsCenterPixelsAndSourceBitmap() {
+    fun cropCenter_whenImageIsWiderThanSquareTarget_thenKeepsCenterPixelsAndSourceBitmap() {
         val source = Bitmap.createBitmap(256, 128, Bitmap.Config.ARGB_8888)
         source.eraseColor(Color.RED)
         Canvas(source).drawRect(64f, 0f, 192f, 128f, Paint().apply { color = Color.BLUE })
 
-        val result = BitmapDownloader.squareIcon(source, 64)
+        val result = BitmapDownloader.cropCenter(source, 64, 64)
 
         assertEquals(64, result.width)
         assertEquals(64, result.height)
         assertEquals(Color.BLUE, result.getPixel(0, 0))
         assertEquals(Color.BLUE, result.getPixel(63, 63))
         org.junit.Assert.assertFalse(source.isRecycled)
+    }
+
+    @Test
+    fun cropCenter_whenSmallImageIsTallerThanTarget_thenKeepsTheMiddleBandWithoutUpscaling() {
+        val source = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        source.eraseColor(Color.RED)
+        Canvas(source).drawRect(0f, 100f, 400f, 300f, Paint().apply { color = Color.BLUE })
+
+        val result = BitmapDownloader.cropCenter(source, 960, 480)
+
+        assertEquals(400, result.width)
+        assertEquals(200, result.height)
+        assertEquals(Color.BLUE, result.getPixel(0, 0))
+        assertEquals(Color.BLUE, result.getPixel(399, 199))
     }
 
     @Test
@@ -104,12 +118,22 @@ internal class BitmapDownloaderTest : IntegrationTest() {
     }
 
     @Test
-    fun calculateSquareSampleSize_whenImageHasExtremeAspectRatio_thenBoundsDecodedPixels() {
-        val sample = BitmapDownloader.calculateSquareSampleSize(50_000, 1000, 192)
+    fun calculateCropSampleSize_whenImageHasExtremeAspectRatio_thenBoundsDecodedPixels() {
+        val sample = BitmapDownloader.calculateCropSampleSize(50_000, 1000, 192, 192)
         val width = (50_000L + sample - 1) / sample
         val height = (1000L + sample - 1) / sample
 
         org.junit.Assert.assertTrue(width * height <= 1_048_576)
+    }
+
+    @Test
+    fun downloadToFile_whenItStartsAfterTheDeadline_thenLeavesTheFileAsItIs() {
+        val file = temporaryFolder.newFile("card-0").apply { writeText("a later download's image") }
+
+        val downloaded = BitmapDownloader.downloadToFile("https://example.com/card.png", file, deadline = System.nanoTime() - 1)
+
+        assertEquals(false, downloaded)
+        assertEquals("a later download's image", file.readText())
     }
 
     @Test
@@ -120,6 +144,44 @@ internal class BitmapDownloaderTest : IntegrationTest() {
 
         assertEquals(64, result?.width)
         assertEquals(64, result?.height)
+    }
+
+    @Test
+    fun decodeFile_whenLargeSquarePortraitOrWideImageIsCenterCropped_thenFillsTheTwoByOneTarget() {
+        val shapes = listOf(1080 to 1080, 1080 to 1920, 3000 to 1000)
+
+        val decoded = shapes.map { (width, height) ->
+            BitmapDownloader.decodeFile(imageFile(width, height), 960, 480, centerCrop = true)?.let { it.width to it.height }
+        }
+
+        assertEquals(List(shapes.size) { 960 to 480 }, decoded)
+    }
+
+    @Test
+    fun decodeFile_whenTwoByOneImageIsCenterCropped_thenDecodesToTheSameSizeAsThePlainDecode() {
+        val file = imageFile(1920, 960)
+
+        val cropped = BitmapDownloader.decodeFile(file, 960, 480, centerCrop = true)
+        val plain = BitmapDownloader.decodeFile(file, 960, 480)
+
+        assertEquals(960, cropped?.width)
+        assertEquals(480, cropped?.height)
+        assertEquals(plain?.width, cropped?.width)
+        assertEquals(plain?.height, cropped?.height)
+    }
+
+    @Test
+    fun decodeFile_whenAnyShapeIsCenterCropped_thenNeverExceedsTheTarget() {
+        val shapes = listOf(1 to 1, 959 to 481, 961 to 479, 1001 to 1000, 1919 to 961, 4096 to 64, 64 to 4096)
+
+        shapes.forEach { (width, height) ->
+            val result = BitmapDownloader.decodeFile(imageFile(width, height), 960, 480, centerCrop = true)
+
+            org.junit.Assert.assertTrue(
+                "$width x $height decoded to ${result?.width} x ${result?.height}",
+                result != null && result.width <= 960 && result.height <= 480
+            )
+        }
     }
 
     @Test
@@ -167,6 +229,9 @@ internal class BitmapDownloaderTest : IntegrationTest() {
             writer.join(1_000)
         }
     }
+
+    private fun imageFile(width: Int, height: Int) =
+        temporaryFolder.newFile().apply { writeBytes(compressedImage(width, height)) }
 
     private fun compressedImage(width: Int = 1024, height: Int = 1024): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

@@ -2,7 +2,6 @@ package io.customer.messagingpush.livenotification.template
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import androidx.annotation.DrawableRes
@@ -22,17 +21,18 @@ import kotlin.math.roundToInt
 internal object TemplateAssets {
 
     private const val URL_CACHE_DIR = "cio_live_notification_assets"
-    private const val MAX_REMOTE_ICON_DP = 64
+    private const val MAX_ICON_DP = 64
 
     fun toBitmap(context: Context, asset: LiveNotificationAsset): Bitmap? =
         try {
+            // The logo is only drawn as the large icon, so app-supplied images are cut to that square, as remote ones are.
+            val iconSize = iconSize(context)
             when (asset) {
                 is LiveNotificationAsset.Drawable -> drawableResToBitmap(context, asset.resId)
-                is LiveNotificationAsset.Bytes -> BitmapFactory.decodeByteArray(asset.data, 0, asset.data.size)
-                is LiveNotificationAsset.Resource ->
-                    context.contentResolver.openInputStream(asset.uri).use { stream ->
-                        stream?.let { BitmapFactory.decodeStream(it) }
-                    }
+                is LiveNotificationAsset.Bytes -> BitmapDownloader.decodeSampled(asset.data, iconSize, iconSize, centerCrop = true)
+                is LiveNotificationAsset.Resource -> context.contentResolver.openInputStream(asset.uri)?.use { input ->
+                    BitmapDownloader.decodeStream(input, iconSize, iconSize, centerCrop = true)
+                }
                 is LiveNotificationAsset.RemoteUrl -> downloadCached(context, asset.url)
             }
         } catch (e: Exception) {
@@ -62,8 +62,8 @@ internal object TemplateAssets {
     /** Downloads [url], caching the scaled bitmap on disk to avoid re-fetching. */
     private fun downloadCached(context: Context, url: String): Bitmap? {
         val cacheDir = File(context.cacheDir, URL_CACHE_DIR).apply { mkdirs() }
-        val maxSize = (MAX_REMOTE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-        val cacheFile = File(cacheDir, sha256("v3:$maxSize:$url"))
+        val maxSize = iconSize(context)
+        val cacheFile = File(cacheDir, sha256("v4:$maxSize:$url"))
         if (cacheFile.exists()) {
             BitmapDownloader.decodeFile(cacheFile, maxSize, maxSize)?.let { return it }
         }
@@ -73,12 +73,16 @@ internal object TemplateAssets {
             if (saved) {
                 File(cacheDir, sha256(url)).delete()
                 File(cacheDir, sha256("v2:$maxSize:$url")).delete()
+                File(cacheDir, sha256("v3:$maxSize:$url")).delete()
             }
         } catch (e: Exception) {
             SDKComponent.logger.debug("Failed to cache live notification image '$url': ${e.message}")
         }
         return bitmap
     }
+
+    private fun iconSize(context: Context): Int =
+        (MAX_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
 
     private fun writeCache(file: File, bitmap: Bitmap): Boolean {
         val temporary = File.createTempFile("cio_live_", ".tmp", file.parentFile)

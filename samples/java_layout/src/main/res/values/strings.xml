@@ -189,6 +189,16 @@
     <string name="inbox_delete_cancel">Cancel</string>
     <string name="inbox_message_deleted">Message deleted</string>
 
+    <!-- Push Carousel Demo -->
+    <string name="push_carousel_demo">Push Carousel Demo</string>
+    <string name="label_push_carousel_demo_activity">PushCarouselDemoActivity</string>
+    <string name="push_carousel_demo_hint">Each button sends a push through the SDK. Expand the carousel, use the arrows to move between cards, and tap a card to open its link.</string>
+    <string name="push_carousel_send_carousel">Send a 3-card carousel</string>
+    <string name="push_carousel_send_large_carousel">Send a 5-card carousel with large photos</string>
+    <string name="push_carousel_send_invalid_carousel">Send an invalid carousel (fallback)</string>
+    <string name="push_carousel_send_carousel_with_broken_card">Send a 3-card carousel with one broken image</string>
+    <string name="push_carousel_send_broken_image_carousel">Send a carousel with a broken image (fallback)</string>
+
     <!-- Live Notification Demo -->
     <string name="live_notification_demo">Live Notification Demo</string>
     <string name="label_live_notification_demo_activity">LiveNotificationDemoActivity</string>

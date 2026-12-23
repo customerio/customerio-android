@@ -1,0 +1,229 @@
+{
+  "name": "http_image",
+  "description": "Services requires https images. The SDKs don't check an image's scheme, so they keep the card until its image loads, which an http image does only where the platform allows it. Where it doesn't, one card is left and the SDK shows the fallback.",
+  "carousel": {
+    "v": 1,
+    "cards": [
+      {
+        "id": "p-1",
+        "image": "https://cdn.example.com/carousels/card-1.png"
+      },
+      {
+        "id": "p-2",
+        "image": "http://cdn.example.com/carousels/card-2.png"
+      }
+    ]
+  },
+  "services_error_paths": [
+    "cards[1].image"
+  ],
+  "sdk_expect": "carousel",
+  "sdk_cards": [
+    "p-1",
+    "p-2"
+  ],
+  "routes": {
+    "android_fcm": {
+      "expect": "fallback",
+      "fallback_reason": "invalid",
+      "size": 351,
+      "request": {
+        "message": {
+          "android": {
+            "priority": "normal"
+          },
+          "data": {
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+            "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "body": "Three picks for you",
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks",
+            "title": "This week's picks"
+          }
+        }
+      },
+      "device": {
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "body": "Three picks for you",
+        "image": "https://cdn.example.com/carousels/fallback.png",
+        "link": "app://picks",
+        "title": "This week's picks"
+      },
+      "sdk_input": {
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "body": "Three picks for you",
+        "cio_carousel": "{\"v\":1,\"cards\":[{\"id\":\"p-1\",\"image\":\"https://cdn.example.com/carousels/card-1.png\"},{\"id\":\"p-2\",\"image\":\"http://cdn.example.com/carousels/card-2.png\"}]}",
+        "image": "https://cdn.example.com/carousels/fallback.png",
+        "link": "app://picks",
+        "title": "This week's picks"
+      }
+    },
+    "ios_apns": {
+      "expect": "fallback",
+      "fallback_reason": "invalid",
+      "size": 362,
+      "request": {
+        "CIO": {
+          "push": {
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
+          }
+        },
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "aps": {
+          "alert": {
+            "body": "Three picks for you",
+            "title": "This week's picks"
+          },
+          "mutable-content": 1,
+          "sound": "default"
+        }
+      },
+      "device": {
+        "CIO": {
+          "push": {
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
+          }
+        },
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "aps": {
+          "alert": {
+            "body": "Three picks for you",
+            "title": "This week's picks"
+          },
+          "mutable-content": 1,
+          "sound": "default"
+        }
+      },
+      "sdk_input": {
+        "CIO": {
+          "push": {
+            "carousel": {
+              "v": 1,
+              "cards": [
+                {
+                  "id": "p-1",
+                  "image": "https://cdn.example.com/carousels/card-1.png"
+                },
+                {
+                  "id": "p-2",
+                  "image": "http://cdn.example.com/carousels/card-2.png"
+                }
+              ]
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
+          }
+        },
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "aps": {
+          "alert": {
+            "body": "Three picks for you",
+            "title": "This week's picks"
+          },
+          "category": "io.customer.push.carousel.v1",
+          "mutable-content": 1,
+          "sound": "default"
+        }
+      }
+    },
+    "ios_fcm": {
+      "expect": "fallback",
+      "fallback_reason": "invalid",
+      "size": 592,
+      "request": {
+        "message": {
+          "apns": {
+            "headers": {
+              "apns-priority": "10"
+            },
+            "payload": {
+              "CIO": {
+                "push": {
+                  "image": "https://cdn.example.com/carousels/fallback.png",
+                  "link": "app://picks"
+                }
+              },
+              "aps": {
+                "alert": {
+                  "body": "Three picks for you",
+                  "title": "This week's picks"
+                },
+                "mutable-content": 1,
+                "sound": "default"
+              }
+            }
+          },
+          "data": {
+            "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+            "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      },
+      "device": {
+        "CIO": {
+          "push": {
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
+          }
+        },
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "aps": {
+          "alert": {
+            "body": "Three picks for you",
+            "title": "This week's picks"
+          },
+          "mutable-content": 1,
+          "sound": "default"
+        },
+        "gcm.message_id": "1765432109876543",
+        "google.c.a.e": "1",
+        "google.c.fid": "cIoFixtureFid000000001",
+        "google.c.sender.id": "123456789012"
+      },
+      "sdk_input": {
+        "CIO": {
+          "push": {
+            "carousel": {
+              "v": 1,
+              "cards": [
+                {
+                  "id": "p-1",
+                  "image": "https://cdn.example.com/carousels/card-1.png"
+                },
+                {
+                  "id": "p-2",
+                  "image": "http://cdn.example.com/carousels/card-2.png"
+                }
+              ]
+            },
+            "image": "https://cdn.example.com/carousels/fallback.png",
+            "link": "app://picks"
+          }
+        },
+        "CIO-Delivery-ID": "dgTAxAcBBbHR-dYD4sgFZml4dHVyZS11dWlkLTAwMQ==",
+        "CIO-Delivery-Token": "fixture-fcm-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "aps": {
+          "alert": {
+            "body": "Three picks for you",
+            "title": "This week's picks"
+          },
+          "category": "io.customer.push.carousel.v1",
+          "mutable-content": 1,
+          "sound": "default"
+        },
+        "gcm.message_id": "1765432109876543",
+        "google.c.a.e": "1",
+        "google.c.fid": "cIoFixtureFid000000001",
+        "google.c.sender.id": "123456789012"
+      }
+    }
+  }
+}

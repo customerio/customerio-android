@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cio_push_carousel_previous">Previous card</string>
+    <string name="cio_push_carousel_next">Next card</string>
+    <string name="cio_push_carousel_indicator">%1$d / %2$d</string>
+    <string name="cio_push_carousel_indicator_description">Card %1$d of %2$d</string>
+    <string name="cio_push_carousel_indicator_description_with_push_title">%1$s, card %2$d of %3$d</string>
+    <!-- Leaves room for the title and subtitle at the largest font under Android's 256dp cap on an expanded custom view. -->
+    <dimen name="cio_push_carousel_image_max_height">150dp</dimen>
+    <!-- Android's minimum touch target. The circle drawn inside is 36dp. -->
+    <dimen name="cio_push_carousel_arrow_size">48dp</dimen>
+</resources>

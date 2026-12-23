@@ -9,6 +9,8 @@ import io.customer.datapipelines.handoff.SegmentGateway
 import io.customer.datapipelines.network.UserJwtUploads
 import io.customer.datapipelines.plugins.UploadFailureStore
 import io.customer.datapipelines.plugins.UploadFailureStoreImpl
+import io.customer.datapipelines.util.ProcessLifecycleStops
+import io.customer.datapipelines.util.ProcessStops
 import io.customer.sdk.DataPipelinesLogger
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.extensions.getOrNull
@@ -59,3 +61,7 @@ internal val SDKComponent.userJwtUploads: UserJwtUploads
 
 internal val SDKComponent.uploadFailureStore: UploadFailureStore
     get() = singleton<UploadFailureStore> { UploadFailureStoreImpl(android().applicationContext) }
+
+// The app process moving to the background; JVM tests replace it, as the process lifecycle needs the main looper
+internal val SDKComponent.processStops: ProcessStops
+    get() = singleton<ProcessStops> { ProcessLifecycleStops() }

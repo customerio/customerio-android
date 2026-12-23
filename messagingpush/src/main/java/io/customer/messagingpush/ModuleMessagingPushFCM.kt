@@ -6,6 +6,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.carousel.PushCarousel
+import io.customer.messagingpush.carousel.PushCarouselSelection
+import io.customer.messagingpush.data.communication.CustomerIOPushNotificationCallback
+import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.fcmTokenProvider
 import io.customer.messagingpush.di.liveNotificationManager
 import io.customer.messagingpush.di.liveNotificationRegistrar
@@ -147,6 +152,33 @@ class ModuleMessagingPushFCM @JvmOverloads constructor(
     fun endLiveNotification(activityId: String) {
         SDKComponent.liveNotificationManager.end(activityId)
     }
+
+    /**
+     * Reports that the user opened the push [deliveryId] by tapping the push carousel card [cardId]. It's the push's
+     * `opened` metric, with the card's id as its action name.
+     *
+     * Only for an app that turns off [MessagingPushModuleConfig.autoTrackPushEvents]. Otherwise the SDK reports the
+     * open itself, and calling this counts it twice. Get the card from [pushCarouselSelection].
+     *
+     * @param deliveryId the push's [CustomerIOParsedPushPayload.cioDeliveryId].
+     * @param deviceToken the push's [CustomerIOParsedPushPayload.cioDeliveryToken].
+     * @param cardId the tapped card's [PushCarouselSelection.cardId].
+     */
+    fun trackCarouselCardOpened(deliveryId: String, deviceToken: String, cardId: String) {
+        eventBus.publish(Event.TrackPushCarouselCardOpenedEvent(deliveryId = deliveryId, deviceToken = deviceToken, cardId = cardId))
+    }
+
+    /**
+     * The push carousel card the user tapped to open the push with [payload], or null when they opened it some other
+     * way, such as tapping the notification outside the cards.
+     *
+     * [payload] is what the SDK hands your app for a tap: in [CustomerIOPushNotificationCallback.onNotificationClicked],
+     * or in the extras of the activity the SDK opens, under [NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA].
+     * The SDK's own tracking reads the same card. When your app turns off [MessagingPushModuleConfig.autoTrackPushEvents]
+     * and handles the tap itself, open the selection's [PushCarouselSelection.deepLink] and report the open with
+     * [trackCarouselCardOpened].
+     */
+    fun pushCarouselSelection(payload: CustomerIOParsedPushPayload): PushCarouselSelection? = PushCarousel.selection(payload)
 
     private fun subscribeToLifecycleEvents() {
         activityLifecycleCallbacks.subscribe { events ->

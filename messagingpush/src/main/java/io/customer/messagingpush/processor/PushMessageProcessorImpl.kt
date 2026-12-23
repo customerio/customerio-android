@@ -6,6 +6,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.app.TaskStackBuilder
 import io.customer.messagingpush.MessagingPushModuleConfig
 import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.carousel.PushCarousel
 import io.customer.messagingpush.config.PushClickBehavior
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.extensions.parcelable
@@ -154,12 +155,21 @@ internal class PushMessageProcessorImpl(
             return
         }
         pushLogger.logTrackingPushMessageOpened(payload)
+        val carouselCard = PushCarousel.selection(payload)
         eventBus.publish(
-            Event.TrackPushMetricEvent(
-                event = Metric.Opened,
-                deliveryId = payload.cioDeliveryId,
-                deviceToken = payload.cioDeliveryToken
-            )
+            if (carouselCard == null) {
+                Event.TrackPushMetricEvent(
+                    event = Metric.Opened,
+                    deliveryId = payload.cioDeliveryId,
+                    deviceToken = payload.cioDeliveryToken
+                )
+            } else {
+                Event.TrackPushCarouselCardOpenedEvent(
+                    deliveryId = payload.cioDeliveryId,
+                    deviceToken = payload.cioDeliveryToken,
+                    cardId = carouselCard.cardId
+                )
+            }
         )
     }
 

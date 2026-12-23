@@ -1,0 +1,131 @@
+package io.customer.datapipelines.plugins
+
+import android.app.Activity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.segment.analytics.kotlin.core.Analytics
+import com.segment.analytics.kotlin.core.platform.EventPlugin
+import com.segment.analytics.kotlin.core.platform.Plugin
+import io.customer.commontest.config.TestConfig
+import io.customer.datapipelines.testutils.core.IntegrationTest
+import io.customer.datapipelines.testutils.core.testConfiguration
+import io.customer.datapipelines.testutils.utils.decisionLines
+import io.customer.datapipelines.util.ProcessLifecycleStops
+import io.customer.datapipelines.util.ProcessStops
+import io.customer.sdk.CustomerIO
+import io.mockk.every
+import io.mockk.mockk
+import org.amshove.kluent.shouldBeEqualTo
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * The flush when the app goes to the background, through the SDK as an app sets it up and the
+ * process lifecycle's observer it uses on a device ([ProcessLifecycleStops]): one flush per background
+ * whether lifecycle events are on or off. The lifecycle is the test's own, moved as a device's process
+ * lifecycle moves: the process-wide one outlives the test and other tests read its state.
+ */
+@RunWith(RobolectricTestRunner::class)
+class BackgroundFlushIntegrationTest : IntegrationTest() {
+
+    private val processOwner = object : LifecycleOwner {
+        val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+    }
+    private val processLifecycle: LifecycleRegistry get() = processOwner.registry
+
+    private val flush = "flush"
+    private val flushDecision = "SDK decision || ev=sdk.flush io=decision why=app_backgrounded"
+
+    override fun setup(testConfig: TestConfig) {
+        // Each test sets up the SDK with the lifecycle-events setting it covers
+    }
+
+    private fun setupSdk(trackLifecycleEvents: Boolean) {
+        // The process starts in the background
+        processLifecycle.currentState = Lifecycle.State.CREATED
+        super.setup(
+            testConfiguration {
+                diGraph { sdk { overrideDependency<ProcessStops>(ProcessLifecycleStops { processOwner }) } }
+                sdkConfig { trackApplicationLifecycleEvents(trackLifecycleEvents) }
+            }
+        )
+    }
+
+    /** Reports each flush the SDK asks of Segment. */
+    private class FlushRecorder(private val onFlush: () -> Unit) : EventPlugin {
+        override lateinit var analytics: Analytics
+        override val type: Plugin.Type = Plugin.Type.Utility
+        override fun flush() = onFlush()
+    }
+
+    private fun recordFlushes(onFlush: () -> Unit) {
+        analytics.add(FlushRecorder(onFlush))
+    }
+
+    @Test
+    fun background_givenLifecycleEventsOff_expectOneFlushPerBackground() {
+        setupSdk(trackLifecycleEvents = false)
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            recordFlushes(onFlush)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            sdkInstance.track("e1")
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
+
+        lines shouldBeEqualTo listOf(flushDecision, flush, flushDecision, flush)
+    }
+
+    @Test
+    fun foreground_givenLifecycleEventsOff_expectNoFlush() {
+        setupSdk(trackLifecycleEvents = false)
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            recordFlushes(onFlush)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            sdkInstance.track("e1")
+        }
+
+        lines shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun background_givenLifecycleEventsOn_expectOneFlushPerBackground() {
+        setupSdk(trackLifecycleEvents = true)
+        val activity = mockk<Activity>(relaxed = true) { every { isChangingConfigurations } returns false }
+        val lifecycleTracking = analytics.find(AutomaticApplicationLifecycleTrackingPlugin::class)!!
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            recordFlushes(onFlush)
+            repeat(2) {
+                // As a device reports it: the Activity stops, then the process lifecycle follows
+                lifecycleTracking.onActivityStarted(activity)
+                processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                lifecycleTracking.onActivityStopped(activity)
+                processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+        }
+
+        lines shouldBeEqualTo listOf(flushDecision, flush, flushDecision, flush)
+    }
+
+    @Test
+    fun background_givenSdkClearedWithLifecycleEventsOff_expectNoFlush() {
+        setupSdk(trackLifecycleEvents = false)
+
+        val lines = decisionLines(logTailOn = true) { onFlush ->
+            recordFlushes(onFlush)
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            CustomerIO.clearInstance()
+            processLifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        }
+
+        lines shouldBeEqualTo emptyList()
+    }
+}

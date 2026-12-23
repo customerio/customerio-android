@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush
 
 import android.app.Notification
@@ -11,6 +13,7 @@ import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
@@ -21,6 +24,8 @@ import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.livenotification.template.TemplateRenderResult
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.clock
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -39,6 +44,14 @@ internal class LiveNotificationHandler(
         const val EVENT_KEY = "event"
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
+
+        /**
+         * The activity's expiry in Unix seconds, as a string like [TIMESTAMP_KEY]. Optional, but
+         * once an activity has one, every push for it must carry it: a push without it renders
+         * with no timeout and no expiry for the dismiss receiver. Prefixed like
+         * [CIO_INSTANCE_ID_KEY] so it can't collide with the customer's own payload fields.
+         */
+        const val CIO_EXPIRES_AT_KEY = "cioExpiresAt"
         const val PAYLOAD_KEY = "payload"
 
         private const val EVENT_END = "end"
@@ -52,10 +65,25 @@ internal class LiveNotificationHandler(
             EVENT_KEY,
             NOTIFICATION_TYPE_KEY,
             TIMESTAMP_KEY,
+            CIO_EXPIRES_AT_KEY,
             PAYLOAD_KEY,
             PushTrackingUtil.DELIVERY_ID_KEY,
             PushTrackingUtil.DELIVERY_TOKEN_KEY
         )
+    }
+
+    /** The expiry this push carries, or null. */
+    private val pushedExpiresAt: Long?
+        get() = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
+
+    /**
+     * Stores the expiry a server push carries. Called when the push arrives rather than when it
+     * renders: renders are queued, and the app can end the activity before this one runs. It also
+     * counts when the push's content turns out to be out of order, since it belongs to the activity.
+     */
+    fun recordServerExpiry() {
+        val activityId = bundle.getString(CIO_INSTANCE_ID_KEY) ?: return
+        pushedExpiresAt?.let { SDKComponent.liveNotificationStore.setExpiresAt(activityId, it) }
     }
 
     /**
@@ -162,9 +190,26 @@ internal class LiveNotificationHandler(
         val isEnd = event == EVENT_END
 
         val store = SDKComponent.liveNotificationStore
+        val clock = SDKComponent.clock
         val timestamp = bundle.getString(TIMESTAMP_KEY)?.toLongOrNull()
+        // Expiry is a server contract. A local render's bundle is built from host attributes, so a
+        // host field that happens to share the name is ignored, and the render uses the expiry the
+        // server last sent for the activity.
+        val expiresAt = if (bypassOrderGuard) store.expiresAt(activityId) else pushedExpiresAt
+        val expiresAtMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) }
+        val isExpired = expiresAtMs != null && expiresAtMs <= clock.currentTimeMillis()
 
-        // Terminal / out-of-order guard for server pushes. Local renders are host-ordered
+        // The activity is over on the server. Whatever is still showing goes too: Android won't
+        // time it out if it was posted before the server sent an expiry, or on API 24 and 25.
+        fun endAtExpiry() {
+            // An end has already claimed this. For anything else, losing the claim means the app ended
+            // the activity meanwhile, and its queued final render still needs the expiry.
+            if (!isEnd && !store.markEnded(activityId)) return
+            store.clearExpiresAt(activityId)
+            notificationManager.cancel(activityId, notificationId(activityId))
+        }
+
+        // Terminal guard for server pushes. Local renders are host-ordered
         // and governed by LiveNotificationManager, so they bypass this entirely.
         if (!bypassOrderGuard) {
             if (isEnd) {
@@ -178,20 +223,23 @@ internal class LiveNotificationHandler(
                     )
                     return
                 }
+                // Nothing to show for an end after expiry, or for an activity this device never
+                // showed (every post records its type). Cancel anyway in case a notification whose
+                // record the store's week-long trim dropped is still posted.
+                if (isExpired || store.activityType(activityId) == null) {
+                    SDKComponent.logger.debug(
+                        "Live notification '$activityId' ended " +
+                            (if (isExpired) "after its expiry" else "before this device showed it") +
+                            "; removing it without a final state."
+                    )
+                    store.clearExpiresAt(activityId)
+                    notificationManager.cancel(activityId, notificationId(activityId))
+                    return
+                }
             } else if (store.isEnded(activityId)) {
                 // A non-end event for an ended id (delayed/duplicate start or update) is stale.
                 SDKComponent.logger.debug("Dropping event for ended live notification '$activityId'.")
                 return
-            } else {
-                // Services emits whole-second timestamps, so an in-order start+update can
-                // share a second; reject only strictly-older pushes.
-                val lastSeen = store.lastTimestamp(activityId)
-                if (timestamp != null && lastSeen != null && timestamp < lastSeen) {
-                    SDKComponent.logger.debug(
-                        "Dropping out-of-order/duplicate live notification for '$activityId' (timestamp $timestamp < $lastSeen)."
-                    )
-                    return
-                }
             }
         } else if (!isEnd && store.isEnded(activityId)) {
             // Local start/update renders are queued, so the activity can go terminal between
@@ -202,6 +250,33 @@ internal class LiveNotificationHandler(
                 "Dropping local render for ended live notification '$activityId'."
             )
             return
+        }
+
+        if (isExpired) {
+            // Showing a start or update that arrives late (a phone that was offline, a delayed FCM
+            // delivery) would show a stale activity.
+            SDKComponent.logger.debug(
+                "Dropping $event for live notification '$activityId': it arrived after the activity expired."
+            )
+            endAtExpiry()
+            return
+        }
+
+        // The final render, so nothing needs the stored expiry after it.
+        if (isEnd) store.clearExpiresAt(activityId)
+
+        // After the expiry check: the expiry belongs to the activity, so it counts even when this
+        // push's content is stale.
+        if (!bypassOrderGuard && !isEnd) {
+            // Services emits whole-second timestamps, so an in-order start+update can
+            // share a second; reject only strictly-older pushes.
+            val lastSeen = store.lastTimestamp(activityId)
+            if (timestamp != null && lastSeen != null && timestamp < lastSeen) {
+                SDKComponent.logger.debug(
+                    "Dropping out-of-order/duplicate live notification for '$activityId' (timestamp $timestamp < $lastSeen)."
+                )
+                return
+            }
         }
 
         // Advances the high-water mark on BOTH paths: a local render must also bump it
@@ -259,7 +334,7 @@ internal class LiveNotificationHandler(
 
         bundle.putInt(CustomerIOPushNotificationHandler.NOTIFICATION_REQUEST_CODE, notifId)
         val parsedPayload = CustomerIOParsedPushPayload(
-            extras = flattenedExtras(bundle, data),
+            extras = flattenedExtras(bundle, data, expiresAt),
             deepLink = result?.deepLink ?: bundle.getString(CustomerIOPushNotificationHandler.DEEP_LINK_KEY),
             cioDeliveryId = deliveryId.orEmpty(),
             cioDeliveryToken = deliveryToken.orEmpty(),
@@ -267,23 +342,62 @@ internal class LiveNotificationHandler(
             body = result?.body ?: bundle.getString(CustomerIOPushNotificationHandler.BODY_KEY).orEmpty(),
             activityId = activityId
         )
-        val pendingIntent = createIntentForNotificationClick(context, notifId, parsedPayload)
-        // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
-        // A terminal `end` notification must not, or swiping it would report a second end.
-        val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType)
 
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
             ?.createLiveNotification(parsedPayload, context)
-            ?.withDefaultIntents(pendingIntent, deletePendingIntent)
-        val notification = appNotification ?: result?.let {
-            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd)
-        }
 
         // A logout/reset may have landed while the branding logo downloaded or the app
         // renderer ran above. If so, drop this render: don't post the notification and don't
         // write the activity type or the high-water mark back into the store that reset
         // just cleared.
+        if (isSuperseded()) {
+            SDKComponent.logger.debug(
+                "Live notification render for '$activityId' was superseded by a reset; dropping."
+            )
+            return
+        }
+
+        // Measured once, after the render work, so the timeout and the dismiss receiver's deadline
+        // name the same instant. The render can outlast the expiry, and posting then would show an
+        // activity that is already over (and nothing removes it on API 24 and 25), so treat it as
+        // arriving late.
+        val timeLeftMs = expiresAtMs?.let { it - clock.currentTimeMillis() }
+        if (timeLeftMs != null && timeLeftMs <= 0) {
+            SDKComponent.logger.debug("Live notification '$activityId' expired while rendering; not posting.")
+            endAtExpiry()
+            return
+        }
+
+        // Built only when the app didn't set its own: an app intent aimed at the SDK's click receiver
+        // with this request code is the same PendingIntent, and building ours would overwrite it.
+        val pendingIntent = appNotification?.contentIntent
+            ?: createIntentForNotificationClick(context, notifId, parsedPayload)
+        // Only in-progress notifications carry the dismiss intent (user-swipe -> end).
+        // A terminal `end` notification must not, or swiping it would report a second end.
+        val deletePendingIntent = if (isEnd) {
+            null
+        } else {
+            val expiryDeadline = timeLeftMs?.let { clock.elapsedRealtime() + it }
+            appNotification?.deleteIntent
+                ?: createDeleteIntent(context, notifId, activityId, activityType, expiryDeadline)
+        }
+        val notification = appNotification?.withDefaultIntents(pendingIntent, deletePendingIntent)
+            ?: result?.let {
+                buildSdkNotification(
+                    context = context,
+                    channelId = channelId,
+                    effectiveSmallIcon = effectiveSmallIcon,
+                    result = it,
+                    pendingIntent = pendingIntent,
+                    deletePendingIntent = deletePendingIntent,
+                    ongoing = !isEnd,
+                    timeoutAfterMs = timeLeftMs
+                )
+            }
+
+        // Checked again right before committing: a logout that lands while the notification is being
+        // built must not have the previous user's notification posted after it.
         if (isSuperseded()) {
             SDKComponent.logger.debug(
                 "Live notification render for '$activityId' was superseded by a reset; dropping."
@@ -345,7 +459,8 @@ internal class LiveNotificationHandler(
         result: TemplateRenderResult,
         pendingIntent: PendingIntent,
         deletePendingIntent: PendingIntent?,
-        ongoing: Boolean
+        ongoing: Boolean,
+        timeoutAfterMs: Long?
     ): Notification = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
             Api36LiveNotificationBuilder.build(
@@ -369,7 +484,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }
@@ -391,7 +507,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }
@@ -401,11 +518,13 @@ internal class LiveNotificationHandler(
         context: Context,
         requestCode: Int,
         activityId: String,
-        activityType: String
+        activityType: String,
+        expiryDeadlineElapsedMs: Long?
     ): PendingIntent {
         val intent = Intent(context, LiveNotificationDismissReceiver::class.java).apply {
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_ID, activityId)
             putExtra(LiveNotificationDismissReceiver.EXTRA_ACTIVITY_TYPE, activityType)
+            expiryDeadlineElapsedMs?.let { putExtra(LiveNotificationDismissReceiver.EXTRA_EXPIRY_DEADLINE_ELAPSED_MS, it) }
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return PendingIntent.getBroadcast(context, requestCode, intent, flags)
@@ -438,13 +557,15 @@ internal class LiveNotificationHandler(
      * is not what [io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback]
      * promises. Envelope keys already in the bundle win, so nothing the SDK owns is overwritten.
      */
-    private fun flattenedExtras(bundle: Bundle, data: JSONObject): Bundle = Bundle(bundle).apply {
+    private fun flattenedExtras(bundle: Bundle, data: JSONObject, expiresAt: Long?): Bundle = Bundle(bundle).apply {
         remove(PAYLOAD_KEY)
         for (key in data.keys()) {
             if (containsKey(key)) continue
             val value = data.opt(key) ?: continue
             putString(key, value.toString())
         }
+        // Only the server's expiry, so an app renderer can't take a host field of that name for one.
+        if (expiresAt != null) putString(CIO_EXPIRES_AT_KEY, expiresAt.toString()) else remove(CIO_EXPIRES_AT_KEY)
     }
 
     private fun extractData(bundle: Bundle): JSONObject {

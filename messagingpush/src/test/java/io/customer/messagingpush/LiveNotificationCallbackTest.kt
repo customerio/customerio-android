@@ -9,9 +9,12 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
+import io.customer.messagingpush.activity.NotificationClickReceiverActivity
+import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
+import io.customer.messagingpush.extensions.parcelable
 import io.customer.messagingpush.livenotification.LiveNotificationDismissReceiver
 import io.customer.messagingpush.livenotification.LiveNotificationType
 import io.customer.messagingpush.testutils.core.IntegrationTest
@@ -26,6 +29,7 @@ import org.amshove.kluent.shouldNotBeNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 
 /**
  * Covers the host-app render override ([CustomerIOLiveNotificationsCallback]) and
@@ -64,7 +68,7 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
     }
 
-    private fun invoke(b: Bundle) = LiveNotificationHandler(b).handle(
+    private fun invoke(b: Bundle) = LiveNotificationHandler(b).apply { recordServerExpiry() }.handle(
         context = contextMock,
         deliveryId = "d",
         deliveryToken = "t",
@@ -139,6 +143,8 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         // one stuck and non-dismissible.
         attach(callback = null)
         val expectedNotifId = "act-cb".hashCode() and 0x7FFFFFFF
+        // An earlier render showed it (an end for a never-shown instance is covered elsewhere).
+        SDKComponent.liveNotificationStore.setActivityType("act-cb", customType)
 
         invoke(bundle(customType, event = "end"))
 
@@ -175,6 +181,83 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
     }
 
     @Test
+    fun serverPush_callbackSeesExpiresAtAndKeepsItsOwnTimeout() {
+        // The SDK doesn't touch an app-rendered notification's timeout: the app reads the
+        // activity's expiry from the extras and applies it itself.
+        val seen = slot<CustomerIOParsedPushPayload>()
+        val custom = NotificationCompat.Builder(contextMock, "channel").setSmallIcon(0)
+            .setTimeoutAfter(123_000L).build()
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(
+                    payload: CustomerIOParsedPushPayload,
+                    context: Context
+                ): Notification {
+                    seen.captured = payload
+                    return custom
+                }
+            }
+        )
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        val b = bundle(customType).apply {
+            putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, "4102444800")
+        }
+
+        invoke(b)
+
+        seen.captured.extras.getString("cioExpiresAt") shouldBeEqualTo "4102444800"
+        posted.captured.timeoutAfter shouldBeEqualTo 123_000L
+    }
+
+    @Test
+    fun localUpdate_afterServerExpiry_callbackSeesExpiresAt() {
+        // The app applies its own timeout, so without the expiry its local update would post a
+        // notification that never times out.
+        val seen = mutableListOf<CustomerIOParsedPushPayload>()
+        val renderer = mockk<CustomerIOLiveNotificationsCallback>()
+        every { renderer.createLiveNotification(capture(seen), any()) } returns appNotification("App rendered")
+        attach(renderer)
+        invoke(bundle(customType).apply { putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, "4102444800") })
+
+        LiveNotificationHandler(bundle(customType, event = "update")).handle(
+            context = contextMock,
+            deliveryId = null,
+            deliveryToken = null,
+            smallIcon = 0,
+            tintColor = null,
+            channelId = "channel",
+            notificationManager = notificationManager,
+            bypassOrderGuard = true
+        )
+
+        // The server's start, then the local update.
+        seen.map { it.extras.getString("cioExpiresAt") } shouldBeEqualTo listOf("4102444800", "4102444800")
+    }
+
+    @Test
+    fun localStart_withAHostFieldNamedLikeTheExpiry_callbackDoesNotSeeIt() {
+        // Only the server sets the expiry, so an app renderer must not be handed the host's field as one.
+        val seen = slot<CustomerIOParsedPushPayload>()
+        val renderer = mockk<CustomerIOLiveNotificationsCallback>()
+        every { renderer.createLiveNotification(capture(seen), any()) } returns appNotification("App rendered")
+        attach(renderer)
+
+        LiveNotificationHandler(bundle(customType).apply { putString("cioExpiresAt", "4102444800") }).handle(
+            context = contextMock,
+            deliveryId = null,
+            deliveryToken = null,
+            smallIcon = 0,
+            tintColor = null,
+            channelId = "channel",
+            notificationManager = notificationManager,
+            bypassOrderGuard = true
+        )
+
+        seen.captured.extras.containsKey("cioExpiresAt") shouldBeEqualTo false
+    }
+
+    @Test
     fun appRenderedNotification_getsSdkClickAndDismissIntents() {
         // The SDK owns posting and lifecycle for app-rendered notifications, so a callback that
         // returns a bare notification must still be able to open, report `opened` and report a swipe.
@@ -207,6 +290,35 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         invoke(bundle(customType))
 
         posted.captured.contentIntent shouldBeEqualTo ownIntent
+    }
+
+    @Test
+    fun appRenderedNotification_usingTheSdkClickReceiver_keepsItsOwnDeepLink() {
+        // Same receiver and request code as the SDK's click intent, so Android treats both as one
+        // PendingIntent and building the SDK's would replace the app's link.
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(payload: CustomerIOParsedPushPayload, context: Context): Notification =
+                    NotificationCompat.Builder(context, "channel")
+                        .setSmallIcon(0)
+                        .setContentIntent(
+                            createIntentForNotificationClick(
+                                context,
+                                LiveNotificationHandler.notificationId("act-cb"),
+                                payload.copy(deepLink = "app://custom")
+                            )
+                        )
+                        .build()
+            }
+        )
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        invoke(bundle(customType).apply { putString("link", "app://server") })
+
+        val clickIntent = Shadows.shadowOf(posted.captured.contentIntent).savedIntent
+        clickIntent.extras?.parcelable<CustomerIOParsedPushPayload>(NotificationClickReceiverActivity.NOTIFICATION_PAYLOAD_EXTRA)
+            ?.deepLink shouldBeEqualTo "app://custom"
     }
 
     @Test
@@ -338,6 +450,8 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
             }
         )
         val expectedNotifId = "act-cb".hashCode() and 0x7FFFFFFF
+        // An earlier render showed it, so the end reaches the renderer.
+        SDKComponent.liveNotificationStore.setActivityType("act-cb", customType)
 
         invoke(bundle(customType, event = "end"))
 

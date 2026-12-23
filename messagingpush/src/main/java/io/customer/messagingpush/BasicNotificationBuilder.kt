@@ -28,7 +28,9 @@ internal data class BasicNotificationParams(
     val countdownUntil: Long?,
     val largeIcon: Bitmap?,
     val showProgress: Boolean,
-    val ongoing: Boolean = true
+    val ongoing: Boolean = true,
+    /** Milliseconds until the system removes the notification, or null for no timeout. */
+    val timeoutAfterMs: Long? = null
 )
 
 /**
@@ -76,6 +78,9 @@ internal object BasicNotificationBuilder {
         }
         params.pendingIntent?.let { builder.setContentIntent(it) }
         params.deleteIntent?.let { builder.setDeleteIntent(it) }
+        // NotificationCompat applies this on API 26+ and ignores it below, where Android has no
+        // notification timeout.
+        params.timeoutAfterMs?.let { builder.setTimeoutAfter(it) }
 
         return builder.build()
     }

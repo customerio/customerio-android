@@ -183,10 +183,11 @@ class QueueInboxTriggerTest : IntegrationTest() {
             "handleSuccessfulFetch",
             QueueMessagesResponse::class.java,
             Boolean::class.javaPrimitiveType,
-            Long::class.javaPrimitiveType
+            Long::class.javaPrimitiveType,
+            Long::class.javaObjectType
         )
         method.isAccessible = true
-        method.invoke(queue, response, false, 0L)
+        method.invoke(queue, response, false, 0L, null)
         flushCoroutines(scopeProviderStub.inAppLifecycleScope)
 
         // The poll published the mapped inbox messages into the headless store; the visual

@@ -30,6 +30,10 @@ import io.customer.messaginginapp.gist.utilities.ModalMessageParserDefault
 import io.customer.messaginginapp.inbox.NotificationInbox
 import io.customer.messaginginapp.inbox.VisualInbox
 import io.customer.messaginginapp.inbox.data.InboxRepository
+import io.customer.messaginginapp.reservedactions.ModalDisplayHold
+import io.customer.messaginginapp.reservedactions.PushPermissionController
+import io.customer.messaginginapp.reservedactions.ReservedActionRouter
+import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.PendingQueuePassOnResume
 import io.customer.messaginginapp.store.InAppPreferenceStore
@@ -57,6 +61,21 @@ internal val SDKComponent.gistProvider: GistProvider
 
 internal val SDKComponent.inAppPreferenceStore: InAppPreferenceStore
     get() = singleton<InAppPreferenceStore> { InAppPreferenceStoreImpl(android().applicationContext) }
+
+internal val SDKComponent.pushPermissionController: PushPermissionController
+    get() = singleton<PushPermissionController> {
+        PushPermissionController(android().applicationContext, logger) { modalDisplayHold.holdUntilHostResumes() }
+    }
+
+/** Holds modals while a reserved action has the user on the system prompt or the notification settings. */
+internal val SDKComponent.modalDisplayHold: ModalDisplayHold
+    get() = singleton<ModalDisplayHold> {
+        ModalDisplayHold(android().application, logger) { inAppMessagingManager.dispatch(InAppMessagingAction.ReprocessMessageQueue) }
+    }
+
+/** Runs the reserved `customerio://` actions a message's buttons can use. */
+internal val SDKComponent.reservedActionRouter: ReservedActionRouter
+    get() = singleton<ReservedActionRouter> { ReservedActionRouter(pushPermissionController, logger) }
 
 internal val SDKComponent.inAppMessagingManager: InAppMessagingManager
     get() = singleton<InAppMessagingManager> { InAppMessagingManager(inAppMessaging) }

@@ -1,8 +1,10 @@
 package io.customer.messaginginapp.ui.bridge
 
+import android.app.Activity
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebView
+import io.customer.messaginginapp.ui.extensions.findActivity
 
 /**
  * Delegate interface that abstracts host view operations for in-app messages.
@@ -17,6 +19,9 @@ internal interface InAppHostViewDelegate {
     fun removeView(delegate: EngineWebViewDelegate)
     fun createEngineWebViewInstance(): EngineWebViewDelegate
     fun post(action: () -> Unit)
+
+    /** The activity showing the view, or null when its context has none. */
+    fun findActivity(): Activity?
 }
 
 /**
@@ -47,4 +52,6 @@ internal class InAppHostViewDelegateImpl(
     override fun post(action: () -> Unit) {
         view.post(action)
     }
+
+    override fun findActivity(): Activity? = view.context?.findActivity()
 }

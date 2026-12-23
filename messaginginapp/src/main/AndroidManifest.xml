@@ -7,6 +7,12 @@
             android:configChanges="uiMode"
             android:exported="false"
             android:theme="@style/GistActivityTheme" />
+        <activity
+            android:name=".reservedactions.PushPermissionRequestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/GistActivityTheme" />
     </application>
 
 </manifest>

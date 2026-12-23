@@ -248,7 +248,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
     override fun onViewSizeChanged(width: Int, height: Int) {
         logger.debug("GistModelActivity Size changed: $width x $height")
         val params = binding.gistView.layoutParams
-        params.height = height
+        params.height = modalViewHeight(fillScreen = activityMessage?.let(::shouldFillScreen) == true, contentHeight = height)
         runOnUiThread {
             binding.modalGistViewLayout.updateViewLayout(binding.gistView, params)
         }

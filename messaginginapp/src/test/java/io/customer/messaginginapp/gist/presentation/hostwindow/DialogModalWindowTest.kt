@@ -79,9 +79,10 @@ class DialogModalWindowTest : IntegrationTest() {
 
     private fun host(): Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-    private fun message(persistent: Boolean = false, overlayColor: String? = null): Message {
+    private fun message(persistent: Boolean = false, overlayColor: String? = null, fullScreen: Boolean? = null): Message {
         val gist = mutableMapOf<String, Any?>("persistent" to persistent)
         overlayColor?.let { gist["overlayColor"] = it }
+        fullScreen?.let { gist["fullScreen"] = it }
         return Message(messageId = "message-id", queueId = "queue-id", priority = 1, properties = mapOf("gist" to gist))
     }
 
@@ -249,6 +250,32 @@ class DialogModalWindowTest : IntegrationTest() {
         handedToMain.size shouldBeEqualTo 1
         gistView.layoutParams.height shouldBeEqualTo heightBefore
         handedToMain.single().invoke()
+        gistView.layoutParams.height shouldBeEqualTo 640
+    }
+
+    @Test
+    fun onViewSizeChanged_givenFullScreenMessage_expectViewKeepsFillingTheOverlay() {
+        val window = window(message = message(fullScreen = true))
+        window.show()
+        val dialog = ShadowDialog.getLatestDialog()
+        val gistView = dialog.window!!.decorView.findViewById<View>(io.customer.messaginginapp.R.id.gistView)
+
+        window.onViewSizeChanged(width = 300, height = 640)
+        ShadowLooper.idleMainLooper()
+
+        gistView.layoutParams.height shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+    }
+
+    @Test
+    fun onViewSizeChanged_givenFullScreenFlagFalse_expectContentHeight() {
+        val window = window(message = message(fullScreen = false))
+        window.show()
+        val dialog = ShadowDialog.getLatestDialog()
+        val gistView = dialog.window!!.decorView.findViewById<View>(io.customer.messaginginapp.R.id.gistView)
+
+        window.onViewSizeChanged(width = 300, height = 640)
+        ShadowLooper.idleMainLooper()
+
         gistView.layoutParams.height shouldBeEqualTo 640
     }
 

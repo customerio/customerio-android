@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
+import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.System
 import io.customer.datapipelines.di.backgroundFlushScheduler
 import io.customer.datapipelines.di.dataPipelinesLogger
@@ -92,13 +93,25 @@ internal class BackgroundFlushWorker(
         SDKComponent.backgroundFlushScheduler?.onJobStarted()
 
         val isSent = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
-            // Segment keeps events in memory until its settings request returns, then queues them
-            while (analytics.store.currentState(System::class)?.running != true) delay(SETTINGS_POLL_MILLIS)
-            destination.sendQueue()
+            analytics.awaitHeldEvents()
+            // The first connection after the network returns can fail, and Android may run a retry much later
+            destination.sendQueue() || run {
+                delay(SECOND_TRY_DELAY_MILLIS)
+                destination.sendQueue()
+            }
         } ?: false
         logger.logBackgroundFlushFinished(isSent)
         return if (isSent || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
     }
+
+    /** Segment keeps events in memory until its settings request returns, then queues them one by one. */
+    private suspend fun Analytics.awaitHeldEvents() {
+        if (isRunning()) return
+        while (!isRunning()) delay(SETTINGS_POLL_MILLIS)
+        delay(SETTINGS_POLL_MILLIS)
+    }
+
+    private suspend fun Analytics.isRunning(): Boolean = store.currentState(System::class)?.running == true
 
     /** False when an upload failed. In the foreground the periodic flush takes over again, so this stops. */
     private suspend fun CustomerIODestination.sendQueue(): Boolean {
@@ -113,6 +126,7 @@ internal class BackgroundFlushWorker(
     internal companion object {
         const val SEND_TIMEOUT_MILLIS = 45_000L
         const val SETTINGS_POLL_MILLIS = 1_000L
+        const val SECOND_TRY_DELAY_MILLIS = 5_000L
         const val MAX_RETRIES = 2
     }
 }

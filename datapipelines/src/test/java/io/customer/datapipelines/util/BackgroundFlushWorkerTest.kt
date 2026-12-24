@@ -36,6 +36,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     private val scheduler: BackgroundFlushScheduler = mockk(relaxed = true)
     private var now = 1_000L
     private var isConnected = true
+    private var failedConnections = 0
     private var uploadAttempts = 0
     private val uploaded = mutableListOf<String>()
     private var onUploaded: () -> Unit = {}
@@ -55,7 +56,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         givenProcessWithNoScreen()
         every { anyConstructed<HTTPClient>().upload(any()) } answers {
             uploadAttempts++
-            if (!isConnected) throw IOException("no connection")
+            if (!isConnected || failedConnections-- > 0) throw IOException("no connection")
             val body = ByteArrayOutputStream()
             object : Connection(mockk<HttpURLConnection>(relaxed = true), null, body) {
                 override fun close() {
@@ -110,7 +111,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     }
 
     @Test
-    fun doWork_givenUploadFails_expectOneAttemptPerRunAndTwoRetries() = runTest {
+    fun doWork_givenServerUnreachable_expectTwoAttemptsPerRunAndTwoRetries() = runTest {
         sdkInstance.track("e1")
         isConnected = false
 
@@ -118,8 +119,8 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         runJob(runAttemptCount = 1) shouldBeEqualTo Result.retry()
         runJob(runAttemptCount = 2) shouldBeEqualTo Result.success()
 
-        uploadAttempts shouldBeEqualTo 3
-        currentTime shouldBeEqualTo 0
+        uploadAttempts shouldBeEqualTo 6
+        currentTime shouldBeEqualTo 3 * 5_000L
     }
 
     @Test
@@ -133,9 +134,37 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         result shouldBeEqualTo null
 
         analytics.setRunning(true)
-        advanceTimeBy(1_500)
+        advanceTimeBy(2_500)
         result shouldBeEqualTo Result.success()
         uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenHeldEventQueuedJustAfterSettingsReturn_expectItSentInTheSameRun() = runTest {
+        analytics.setRunning(false)
+        var result: Result? = null
+        launch { result = runJob() }
+        advanceTimeBy(20_001)
+
+        analytics.setRunning(true)
+        // The job has just seen Segment running and the queue is still empty
+        advanceTimeBy(1_200)
+        sdkInstance.track("e1")
+        advanceTimeBy(1_000)
+
+        result shouldBeEqualTo Result.success()
+        uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenFirstConnectionFails_expectSentSecondsLaterInTheSameRun() = runTest {
+        sdkInstance.track("e1")
+        failedConnections = 1
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
+        currentTime shouldBeEqualTo 5_000
     }
 
     @Test

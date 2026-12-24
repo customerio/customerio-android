@@ -35,9 +35,16 @@ import org.robolectric.Shadows.shadowOf
 internal class RunMode(
     private val application: Application,
     private val segment: SegmentThreads,
-    private val dispatcher: TestDispatcher = StandardTestDispatcher()
+    private val dispatcher: TestDispatcher = StandardTestDispatcher(),
+    /**
+     * Geofence only: the replay clock's elapsed realtime. With it, a job's initial delay is met
+     * once that clock passes the delay, counted from when the job was first seen enqueued; without it
+     * (data pipelines) delays are never met, as before.
+     */
+    private val delayClock: (() -> Long)? = null
 ) {
     private val released = mutableSetOf<UUID>()
+    private val delayDue = mutableMapOf<UUID, Long>()
     private val inFlight = InFlight()
 
     // Threads that once never went idle (a hung disk, say): later steps don't wait on them again, as
@@ -124,8 +131,22 @@ internal class RunMode(
         val enqueued = WorkManager.getInstance(application).getWorkInfos(WorkQuery.fromStates(WorkInfo.State.ENQUEUED)).get()
         val waiting = enqueued.filter { released.add(it.id) }
         waiting.forEach { driver.setAllConstraintsMet(it.id) }
-        return waiting.isNotEmpty()
+        val clock = delayClock ?: return waiting.isNotEmpty()
+        val now = clock()
+        val enqueuedIds = enqueued.mapTo(mutableSetOf()) { it.id }
+        delayDue.keys.retainAll(enqueuedIds)
+        enqueued.filter { it.initialDelayMillis > 0 }.forEach { delayDue.getOrPut(it.id) { now + it.initialDelayMillis } }
+        val met = delayDue.filterValues { it <= now }.keys.toList()
+        met.forEach { id ->
+            driver.setInitialDelayMet(id)
+            // Met once: a job still enqueued after this waits on something else
+            delayDue[id] = Long.MAX_VALUE
+        }
+        return waiting.isNotEmpty() || met.isNotEmpty()
     }
+
+    /** Geofence only: whether a job's initial delay comes due by [nowMs] on the replay clock, so an otherwise idle step must settle. */
+    fun delayDueBy(nowMs: Long): Boolean = delayDue.values.any { it <= nowMs }
 
     private companion object {
         const val MAX_ROUNDS = 1_000

@@ -1,6 +1,7 @@
 package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Analytics
+import com.segment.analytics.kotlin.core.IdentifyEvent
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.platform.Plugin
@@ -8,15 +9,19 @@ import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.JUnitTest
 import io.customer.datapipelines.testutils.stubs.FakeProcessStops
 import io.customer.datapipelines.testutils.utils.decisionLines
+import io.customer.datapipelines.util.BackgroundFlushScheduler
 import io.customer.sdk.util.EventNames
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ApplicationLifecyclePluginTest : JUnitTest() {
     private lateinit var plugin: ApplicationLifecyclePlugin
     private lateinit var mockAnalytics: Analytics
@@ -189,5 +194,94 @@ class ApplicationLifecyclePluginTest : JUnitTest() {
 
         processStops.observerCount shouldBeEqualTo 0
         verify(exactly = 0) { mockAnalytics.flush() }
+    }
+
+    // Android 15+: a job sends what the flush could not
+
+    private val scheduler: BackgroundFlushScheduler = mockk(relaxed = true)
+
+    private fun setupWithScheduler(
+        flushOnProcessStop: Boolean = false,
+        isAppInForeground: Boolean = false
+    ): Pair<ApplicationLifecyclePlugin, FakeProcessStops> {
+        every { mockAnalytics.enabled } returns true
+        every { mockAnalytics.analyticsScope } returns delegate.testScope
+        every { mockAnalytics.analyticsDispatcher } returns testDispatcher
+        val processStops = FakeProcessStops()
+        val plugin = ApplicationLifecyclePlugin(flushOnProcessStop, processStops, scheduler) { isAppInForeground }
+        plugin.setup(mockAnalytics)
+        return plugin to processStops
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun processStop_givenScheduler_expectOneJobAndOneFlushPerBackground(flushOnProcessStop: Boolean) {
+        val (plugin, processStops) = setupWithScheduler(flushOnProcessStop)
+
+        if (!flushOnProcessStop) plugin.track(backgrounded)
+        processStops.moveToBackground()
+
+        verify(exactly = 1) { scheduler.scheduleOnAppLeft() }
+        verify(exactly = 1) { mockAnalytics.flush() }
+        verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
+    }
+
+    @Test
+    fun processStop_givenScheduler_expectJobScheduledOffTheCallingThread() {
+        val (_, processStops) = setupWithScheduler()
+        val analyticsDispatcher = StandardTestDispatcher(delegate.testScope.testScheduler)
+        every { mockAnalytics.analyticsDispatcher } returns analyticsDispatcher
+
+        processStops.moveToBackground()
+        verify(exactly = 0) { scheduler.scheduleOnAppLeft() }
+
+        analyticsDispatcher.scheduler.runCurrent()
+        verify(exactly = 1) { scheduler.scheduleOnAppLeft() }
+    }
+
+    @Test
+    fun processStop_givenSchedulerAndAnalyticsDisabled_expectNoJob() {
+        val (_, processStops) = setupWithScheduler()
+        every { mockAnalytics.enabled } returns false
+
+        processStops.moveToBackground()
+
+        verify(exactly = 0) { scheduler.scheduleOnAppLeft() }
+    }
+
+    @Test
+    fun track_givenNoScreen_expectJobForTheEvent() {
+        val (plugin, _) = setupWithScheduler(isAppInForeground = false)
+
+        plugin.track(TrackEvent(event = "Custom Event", properties = emptyJsonObject))
+
+        verify(exactly = 1) { scheduler.scheduleForEventWithNoScreen() }
+    }
+
+    @Test
+    fun track_givenNoScreenAndDeviceUpdate_expectNoJob() {
+        val (plugin, _) = setupWithScheduler(isAppInForeground = false)
+
+        plugin.track(TrackEvent(event = EventNames.DEVICE_UPDATE, properties = emptyJsonObject))
+
+        verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
+    }
+
+    @Test
+    fun identify_givenNoScreen_expectNoJob() {
+        val (plugin, _) = setupWithScheduler(isAppInForeground = false)
+
+        plugin.identify(IdentifyEvent(userId = "user", traits = emptyJsonObject))
+
+        verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
+    }
+
+    @Test
+    fun track_givenAppInForeground_expectNoJob() {
+        val (plugin, _) = setupWithScheduler(isAppInForeground = true)
+
+        plugin.track(TrackEvent(event = "Custom Event", properties = emptyJsonObject))
+
+        verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
     }
 }

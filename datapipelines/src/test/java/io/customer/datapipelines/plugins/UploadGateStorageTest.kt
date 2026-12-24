@@ -91,6 +91,34 @@ class UploadGateStorageTest : JUnit5Test() {
     }
 
     @Test
+    fun read_givenIgnoreNextBackoff_expectOneFileOnceThenBackoffAgain() {
+        queue += listOf("f1", "f2")
+        failOnce()
+
+        gate.ignoreNextBackoff = true
+
+        flushSees() shouldBeEqualTo listOf("f1")
+        flushSees() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun lastRead_expectNumberOfReadsAndWhatTheLastOneFound() {
+        gate.lastRead.value shouldBeEqualTo (0 to QueueState.EMPTY)
+
+        queue += listOf("f1", "f2")
+        flushSees()
+        gate.lastRead.value shouldBeEqualTo (1 to QueueState.HEALTHY)
+        flushSees()
+        gate.lastRead.value shouldBeEqualTo (2 to QueueState.BACKOFF)
+        now += backoffs.last()
+        flushSees()
+        gate.lastRead.value shouldBeEqualTo (3 to QueueState.RETRY)
+        queue.clear()
+        flushSees()
+        gate.lastRead.value shouldBeEqualTo (4 to QueueState.EMPTY)
+    }
+
+    @Test
     fun read_givenNextFlushAfterBackoffAlreadyEnded_expectProbeOnThatFlush() {
         queue += listOf("f1", "f2")
         flushSees()

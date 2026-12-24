@@ -1,0 +1,182 @@
+package io.customer.datapipelines.util
+
+import androidx.work.ListenableWorker.Result
+import androidx.work.testing.TestListenableWorkerBuilder
+import com.segment.analytics.kotlin.core.Connection
+import com.segment.analytics.kotlin.core.HTTPClient
+import io.customer.commontest.config.TestConfig
+import io.customer.datapipelines.testutils.core.IntegrationTest
+import io.customer.datapipelines.testutils.core.testConfiguration
+import io.customer.datapipelines.testutils.utils.givenProcessInForeground
+import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
+import io.customer.datapipelines.testutils.utils.setRunning
+import io.customer.sdk.CustomerIO
+import io.customer.sdk.core.util.Clock
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.amshove.kluent.shouldBeEqualTo
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** The job against the SDK as an app sets it up, with only the uploads, the clock and the scheduler replaced. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class BackgroundFlushWorkerTest : IntegrationTest() {
+
+    private val scheduler: BackgroundFlushScheduler = mockk(relaxed = true)
+    private var now = 1_000L
+    private var isConnected = true
+    private var uploadAttempts = 0
+    private val uploaded = mutableListOf<String>()
+    private var onUploaded: () -> Unit = {}
+
+    override fun setup(testConfig: TestConfig) {
+        super.setup(
+            testConfiguration {
+                diGraph {
+                    sdk {
+                        overrideDependency<BackgroundFlushScheduler>(scheduler)
+                        overrideDependency<Clock>(mockk { every { elapsedRealtime() } answers { now } })
+                    }
+                }
+                sdkConfig { autoAddCustomerIODestination(true) }
+            }
+        )
+        givenProcessWithNoScreen()
+        every { anyConstructed<HTTPClient>().upload(any()) } answers {
+            uploadAttempts++
+            if (!isConnected) throw IOException("no connection")
+            val body = ByteArrayOutputStream()
+            object : Connection(mockk<HttpURLConnection>(relaxed = true), null, body) {
+                override fun close() {
+                    uploaded += Regex("\"event\":\"(e\\d+)\"").findAll(body.toString()).map { it.groupValues[1] }
+                    onUploaded()
+                }
+            }
+        }
+    }
+
+    private suspend fun runJob(runAttemptCount: Int = 0): Result =
+        TestListenableWorkerBuilder<BackgroundFlushWorker>(contextMock).setRunAttemptCount(runAttemptCount).build().doWork()
+
+    private fun failFlushes(count: Int) {
+        isConnected = false
+        repeat(count) {
+            analytics.flush()
+            // Past every backoff, so each flush tries again and fails
+            now += 10 * 60_000L
+        }
+        // The next flush counts the last failure and starts its backoff from here
+        analytics.flush()
+        now += 1_000
+        isConnected = true
+        uploadAttempts = 0
+    }
+
+    @Test
+    fun doWork_givenQueuedEvents_expectAllSentAndJobEndsRightAway() = runTest {
+        sdkInstance.track("e1")
+        sdkInstance.track("e2")
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1", "e2")
+        currentTime shouldBeEqualTo 0
+        verify(exactly = 1) { scheduler.onJobStarted() }
+    }
+
+    @Test
+    fun doWork_givenLongUploadBackoffAndConnectionBack_expectEverythingSentAtOnce() = runTest {
+        sdkInstance.track("e1")
+        failFlushes(5)
+        sdkInstance.track("e2")
+        // A flush on its own still waits for the backoff
+        analytics.flush()
+        uploadAttempts shouldBeEqualTo 0
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded.sorted() shouldBeEqualTo listOf("e1", "e2")
+    }
+
+    @Test
+    fun doWork_givenUploadFails_expectOneAttemptPerRunAndTwoRetries() = runTest {
+        sdkInstance.track("e1")
+        isConnected = false
+
+        runJob(runAttemptCount = 0) shouldBeEqualTo Result.retry()
+        runJob(runAttemptCount = 1) shouldBeEqualTo Result.retry()
+        runJob(runAttemptCount = 2) shouldBeEqualTo Result.success()
+
+        uploadAttempts shouldBeEqualTo 3
+        currentTime shouldBeEqualTo 0
+    }
+
+    @Test
+    fun doWork_givenSettingsRequestPending_expectHeldEventsSentOnceItReturns() = runTest {
+        analytics.setRunning(false)
+        sdkInstance.track("e1")
+        var result: Result? = null
+        launch { result = runJob() }
+
+        advanceTimeBy(20_000)
+        result shouldBeEqualTo null
+
+        analytics.setRunning(true)
+        advanceTimeBy(1_500)
+        result shouldBeEqualTo Result.success()
+        uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenSettingsRequestNeverReturns_expectRetryAfterTimeout() = runTest {
+        analytics.setRunning(false)
+
+        runJob() shouldBeEqualTo Result.retry()
+
+        currentTime shouldBeEqualTo 45_000
+    }
+
+    @Test
+    fun doWork_givenEventsRecordedWhileSending_expectThemSentToo() = runTest {
+        sdkInstance.track("e1")
+        onUploaded = { if (uploaded.size == 1) sdkInstance.track("e2") }
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1", "e2")
+    }
+
+    @Test
+    fun doWork_givenAppReopened_expectNoMoreFlushes() = runTest {
+        sdkInstance.track("e1")
+        onUploaded = {
+            givenProcessInForeground()
+            sdkInstance.track("e2")
+        }
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenSdkNotSetUp_expectSuccessWithoutUpload() = runTest {
+        sdkInstance.track("e1")
+        CustomerIO.clearInstance()
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploadAttempts shouldBeEqualTo 0
+    }
+}

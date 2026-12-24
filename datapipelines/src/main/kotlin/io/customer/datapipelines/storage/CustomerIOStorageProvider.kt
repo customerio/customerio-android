@@ -7,6 +7,7 @@ import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.StorageProvider
 import com.segment.analytics.kotlin.core.utilities.FileEventStream
+import java.io.File
 
 /**
  * Segment's `AndroidStorageProvider` with the queued batches in a folder only this SDK uses.
@@ -26,9 +27,15 @@ internal object CustomerIOStorageProvider : StorageProvider {
         val analytics = params[0] as Analytics
         val context = params[1] as Context
         val writeKey = analytics.configuration.writeKey
+        val prefs = context.getSharedPreferences("analytics-android-$writeKey", Context.MODE_PRIVATE)
+        val eventStream = FileEventStream(context.getDir(EVENTS_DIRECTORY, Context.MODE_PRIVATE))
+        // Segment only finishes a batch this process has written to, so an earlier process's open batch would
+        // wait for the next event. Opened here, the first flush sends it.
+        val openBatch = "$writeKey-${prefs.getInt(fileIndexKey(writeKey), 0)}.tmp"
+        runCatching { if (File(eventStream.directory, openBatch).exists()) eventStream.openOrCreate(openBatch) }
         return AndroidStorageImpl(
-            propertiesFile = AndroidKVS(context.getSharedPreferences("analytics-android-$writeKey", Context.MODE_PRIVATE)),
-            eventStream = FileEventStream(context.getDir(EVENTS_DIRECTORY, Context.MODE_PRIVATE)),
+            propertiesFile = AndroidKVS(prefs),
+            eventStream = eventStream,
             store = analytics.store,
             writeKey = writeKey,
             fileIndexKey = fileIndexKey(writeKey),

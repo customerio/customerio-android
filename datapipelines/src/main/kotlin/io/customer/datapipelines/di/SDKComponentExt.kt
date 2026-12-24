@@ -1,5 +1,6 @@
 package io.customer.datapipelines.di
 
+import android.os.Build
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.CoroutineConfiguration
 import com.segment.analytics.kotlin.core.RequestFactory
@@ -8,10 +9,12 @@ import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.handoff.SegmentGateway
 import io.customer.datapipelines.plugins.UploadFailureStore
 import io.customer.datapipelines.plugins.UploadFailureStoreImpl
+import io.customer.datapipelines.util.BackgroundFlushScheduler
 import io.customer.datapipelines.util.ProcessLifecycleStops
 import io.customer.datapipelines.util.ProcessStops
 import io.customer.sdk.DataPipelinesLogger
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.workManagerProvider
 import io.customer.sdk.core.extensions.getOrNull
 import io.customer.sdk.core.extensions.registerDependency
 
@@ -59,3 +62,11 @@ internal val SDKComponent.uploadFailureStore: UploadFailureStore
 // The app process moving to the background; JVM tests replace it, as the process lifecycle needs the main looper
 internal val SDKComponent.processStops: ProcessStops
     get() = singleton<ProcessStops> { ProcessLifecycleStops() }
+
+// Null before Android 15, where an app keeps its network after it is left
+internal val SDKComponent.backgroundFlushScheduler: BackgroundFlushScheduler?
+    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        singleton<BackgroundFlushScheduler> { BackgroundFlushScheduler(workManagerProvider) }
+    } else {
+        null
+    }

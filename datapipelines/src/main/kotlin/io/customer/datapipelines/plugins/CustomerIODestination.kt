@@ -12,7 +12,6 @@ import com.segment.analytics.kotlin.core.Settings
 import com.segment.analytics.kotlin.core.System
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.platform.DestinationPlugin
-import com.segment.analytics.kotlin.core.platform.EventPipeline
 import com.segment.analytics.kotlin.core.platform.Plugin
 import com.segment.analytics.kotlin.core.platform.VersionedPlugin
 import com.segment.analytics.kotlin.core.platform.plugins.DestinationMetadataPlugin
@@ -46,7 +45,7 @@ internal const val CUSTOMER_IO_DATA_PIPELINES = "Customer.io Data Pipelines"
  */
 class CustomerIODestination : DestinationPlugin(), VersionedPlugin, Subscriber {
 
-    private var pipeline: EventPipeline? = null
+    private var pipeline: CustomerIOEventPipeline? = null
     private var flushPolicies: List<FlushPolicy> = emptyList()
     override val key: String = CUSTOMER_IO_DATA_PIPELINES
 
@@ -133,6 +132,10 @@ class CustomerIODestination : DestinationPlugin(), VersionedPlugin, Subscriber {
     override fun flush() {
         pipeline?.flush()
     }
+
+    /** See [CustomerIOEventPipeline.flushAndCheckQueue]. */
+    internal suspend fun flushAndCheckQueue(ignoreBackoff: Boolean = false): QueueState =
+        pipeline?.flushAndCheckQueue(ignoreBackoff) ?: QueueState.EMPTY
 
     override fun version(): String {
         return Constants.LIBRARY_VERSION

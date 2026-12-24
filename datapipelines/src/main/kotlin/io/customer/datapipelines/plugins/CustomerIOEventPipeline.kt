@@ -13,6 +13,8 @@ import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
 import kotlin.math.min
 import kotlin.random.Random
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * Segment's [EventPipeline], with its view of queued batch files gated by [UploadGateStorage]
@@ -27,7 +29,7 @@ internal class CustomerIOEventPipeline(
 ) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost) {
     // Segment 1.25+ reads storage from EventPipeline's constructor, before this class's fields are
     // set, so until then the getter returns Segment's own storage. A plain lazy override throws there.
-    private val gate: Lazy<Storage>? = lazy {
+    private val gate: Lazy<UploadGateStorage>? = lazy {
         val failureStore = SDKComponent.uploadFailureStore
         UploadGateStorage(
             analytics.storage,
@@ -42,7 +44,23 @@ internal class CustomerIOEventPipeline(
 
     override val storage: Storage
         get() = gate?.value ?: super.storage
+
+    /**
+     * Flushes and returns what the flush found queued. A flush starts once the uploads of the one before
+     * it have ended, so the answer also tells how those went. [ignoreBackoff] tries one batch even when the
+     * backoff hasn't ended.
+     */
+    suspend fun flushAndCheckQueue(ignoreBackoff: Boolean): QueueState {
+        val gate = checkNotNull(gate).value
+        if (ignoreBackoff) gate.ignoreNextBackoff = true
+        val (earlierRead, _) = gate.lastRead.value
+        flush()
+        return gate.lastRead.first { (read, _) -> read > earlierRead }.second
+    }
 }
+
+/** What a flush found queued: nothing, batches it sends, batches held by the backoff, or one it retries. */
+internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
 
 /**
  * Forwards everything to [storage] except the list of queued batch files, which the pipeline
@@ -71,6 +89,12 @@ internal class UploadGateStorage(
     private var lastSavedFailures = savedFailures
     private var nextAttemptAtMillis = 0L
 
+    @Volatile
+    var ignoreNextBackoff = false
+
+    /** The number of times the queue was read, and what the last read found. */
+    val lastRead = MutableStateFlow(0 to QueueState.EMPTY)
+
     override fun read(key: Storage.Constants): String? {
         val value = storage.read(key)
         if (key != Storage.Constants.Events) return value
@@ -81,25 +105,26 @@ internal class UploadGateStorage(
         }
 
         val now = clock.elapsedRealtime()
-        val allowed = when {
-            consecutiveFailures == 0 -> files
-            now < nextAttemptAtMillis -> emptyList()
+        val state = when {
+            files.isEmpty() -> QueueState.EMPTY
+            consecutiveFailures == 0 -> QueueState.HEALTHY
+            now < nextAttemptAtMillis && !ignoreNextBackoff -> QueueState.BACKOFF
+            else -> QueueState.RETRY
+        }
+        ignoreNextBackoff = false
+        val allowed = when (state) {
+            QueueState.EMPTY, QueueState.BACKOFF -> emptyList()
+            QueueState.HEALTHY -> files
             // Any queued file, so one batch the server keeps failing can't hold back the rest
             // Saved as failed before the retry, so a process killed before the next flush keeps it
-            files.isNotEmpty() -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
-            else -> emptyList()
+            QueueState.RETRY -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
         }
         DataPipelinesLogTail.decision("upload.gate") {
-            val why = when {
-                files.isEmpty() -> "empty"
-                consecutiveFailures == 0 -> "healthy"
-                allowed.isEmpty() -> "backoff"
-                else -> "retry"
-            }
-            listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to why)
+            listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to state.name.lowercase())
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now
+        lastRead.value = lastRead.value.first + 1 to state
         return allowed.joinToString(",")
     }
 

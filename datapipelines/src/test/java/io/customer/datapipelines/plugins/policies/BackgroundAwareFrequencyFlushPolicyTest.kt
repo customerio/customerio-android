@@ -25,8 +25,8 @@ class BackgroundAwareFrequencyFlushPolicyTest : JUnitTest(dispatcher = StandardT
 
     private val flushIntervalMs = 1000L
 
-    private fun newPolicy() = BackgroundAwareFrequencyFlushPolicy(
-        flushIntervalInMillis = flushIntervalMs,
+    private fun newPolicy(intervalMs: Long = flushIntervalMs) = BackgroundAwareFrequencyFlushPolicy(
+        flushIntervalInMillis = intervalMs,
         foregroundState = mockForegroundState
     )
 
@@ -159,6 +159,36 @@ class BackgroundAwareFrequencyFlushPolicyTest : JUnitTest(dispatcher = StandardT
     @Test
     fun unschedule_calledWithoutSchedule_expectsNoOp() {
         val policy = newPolicy()
+
+        policy.unschedule()
+    }
+
+    @Test
+    fun schedule_givenZeroInterval_expectsNoPeriodicFlush() {
+        coEvery { mockForegroundState.isInForeground() } returns true
+
+        val policy = newPolicy(intervalMs = 0)
+
+        policy.schedule(mockAnalytics)
+        testScope.advanceTimeBy(flushIntervalMs * 3)
+        testScope.runCurrent()
+
+        verify(exactly = 0) { mockAnalytics.flush() }
+
+        policy.unschedule()
+    }
+
+    @Test
+    fun schedule_givenNegativeInterval_expectsNoPeriodicFlush() {
+        coEvery { mockForegroundState.isInForeground() } returns true
+
+        val policy = newPolicy(intervalMs = -1000)
+
+        policy.schedule(mockAnalytics)
+        testScope.advanceTimeBy(flushIntervalMs * 3)
+        testScope.runCurrent()
+
+        verify(exactly = 0) { mockAnalytics.flush() }
 
         policy.unschedule()
     }

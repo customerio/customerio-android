@@ -64,7 +64,7 @@ internal class ApplicationLifecyclePlugin(
         if (!flushOnProcessStop && payload.event == EventNames.APPLICATION_BACKGROUNDED) {
             flushOnBackground()
         } else if (backgroundFlushScheduler != null && payload.event != EventNames.DEVICE_UPDATE && !isInForeground()) {
-            // Device updates and identify calls can wait: most apps repeat both each time a push starts the process
+            // Not for device updates or identify calls, which the SDK or the app can repeat each time a push starts the process
             scheduleJob { scheduleForEventWithNoScreen() }
         }
         return super.track(payload)

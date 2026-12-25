@@ -96,10 +96,15 @@ internal class BackgroundFlushWorker(
         // The app was opened before the job started. There the periodic flush sends the queue.
         if (isAppInForeground()) return Result.success()
         logger.logBackgroundFlushStarted()
-        SDKComponent.backgroundFlushScheduler?.onJobStarted()
 
         val state = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
-            analytics.awaitHeldEvents()
+            try {
+                analytics.awaitHeldEvents()
+            } finally {
+                // Only now, as this job also sends what was held. Otherwise an event the app records in every new
+                // process would add another job, which starts the next process.
+                SDKComponent.backgroundFlushScheduler?.onJobStarted()
+            }
             var state: QueueState
             // Each flush waits for the one before it, the app's own included, so it sends only what that one left
             do {
@@ -124,7 +129,9 @@ internal class BackgroundFlushWorker(
     internal companion object {
         const val SEND_TIMEOUT_MILLIS = 45_000L
         const val SETTINGS_POLL_MILLIS = 1_000L
-        const val MAX_RETRIES = 2
+
+        // About 20 minutes in all. WorkManager also counts a run that lost its connection.
+        const val MAX_RETRIES = 5
     }
 }
 
@@ -133,7 +140,8 @@ internal class BackgroundFlushWorker(
  * lifecycle hasn't started yet. A process started by a push or a job has a lower importance.
  */
 internal fun isAppInForeground(): Boolean {
+    // Read first: a system call for every event isn't needed while the app is open
+    if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return true
     val process = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
-    return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 }

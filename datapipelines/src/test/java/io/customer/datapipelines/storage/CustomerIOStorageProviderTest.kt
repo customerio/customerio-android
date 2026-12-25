@@ -1,26 +1,38 @@
 package io.customer.datapipelines.storage
 
 import android.content.Context
+import androidx.work.ListenableWorker
+import androidx.work.testing.TestListenableWorkerBuilder
 import com.segment.analytics.kotlin.android.AndroidStorageProvider
+import com.segment.analytics.kotlin.core.Connection
+import com.segment.analytics.kotlin.core.HTTPClient
 import com.segment.analytics.kotlin.core.Storage
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.di.registerSegmentCoroutineConfiguration
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.flush
+import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
 import io.customer.datapipelines.testutils.utils.mockHTTPClient
 import io.customer.datapipelines.testutils.utils.storageFor
 import io.customer.datapipelines.testutils.utils.trackEventJson
+import io.customer.datapipelines.util.BackgroundFlushWorker
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.CustomerIOConfigBuilder
 import io.customer.sdk.core.di.SDKComponent
+import io.mockk.every
+import io.mockk.mockk
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Segment's own SDK, which an app can run next to this one, keeps every key's batches in one shared
@@ -64,6 +76,34 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
 
         storage.write(Storage.Constants.Events, trackEventJson("later"))
         storage.flush() shouldBeEqualTo listOf("later")
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun flush_givenAnotherProcessWithAnOpenBatchOnAndroid14_expectThatBatchLeftAlone() = runBlocking<Unit> {
+        val mainProcess = CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock)
+        mainProcess.write(Storage.Constants.Events, trackEventJson("main-1"))
+
+        CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock).flush() shouldBeEqualTo emptyList()
+
+        mainProcess.write(Storage.Constants.Events, trackEventJson("main-2"))
+        mainProcess.flush() shouldBeEqualTo listOf("main-1", "main-2")
+    }
+
+    @Test
+    fun backgroundJob_givenBatchLeftOpenByAnEarlierProcess_expectItUploaded() = runTest {
+        CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock).write(Storage.Constants.Events, trackEventJson("earlier"))
+        givenProcessWithNoScreen()
+        val uploads = mutableListOf<ByteArrayOutputStream>()
+        every { anyConstructed<HTTPClient>().upload(any()) } answers {
+            object : Connection(mockk<HttpURLConnection>(relaxed = true), null, ByteArrayOutputStream().also { uploads += it }) {}
+        }
+
+        // The process WorkManager starts for the job: the app sets the SDK up and records nothing
+        CustomerIO.initialize(CustomerIOConfigBuilder(applicationMock, CUSTOMER_IO_KEY).trackApplicationLifecycleEvents(false).build())
+        TestListenableWorkerBuilder<BackgroundFlushWorker>(contextMock).build().doWork() shouldBeEqualTo ListenableWorker.Result.success()
+
+        uploads.single().toString().contains("\"earlier\"") shouldBeEqualTo true
     }
 
     @Test

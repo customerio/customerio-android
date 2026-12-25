@@ -1,5 +1,6 @@
 package io.customer.datapipelines.util
 
+import androidx.work.BackoffPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
@@ -36,6 +37,8 @@ class BackgroundFlushSchedulerTest : RobolectricTest() {
         val request = verifyOneJob(ExistingWorkPolicy.REPLACE)
         request.workSpec.initialDelay shouldBeEqualTo 0
         request.workSpec.constraints.requiredNetworkType shouldBeEqualTo NetworkType.CONNECTED
+        request.workSpec.backoffPolicy shouldBeEqualTo BackoffPolicy.EXPONENTIAL
+        request.workSpec.backoffDelayDuration shouldBeEqualTo TimeUnit.SECONDS.toMillis(BackgroundFlushScheduler.RETRY_DELAY_SECONDS)
         request.tags.contains("cio-requests") shouldBeEqualTo true
     }
 

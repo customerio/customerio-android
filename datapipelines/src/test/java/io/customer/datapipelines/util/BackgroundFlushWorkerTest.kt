@@ -1,6 +1,9 @@
 package io.customer.datapipelines.util
 
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker.Result
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.HTTPClient
@@ -15,10 +18,12 @@ import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -34,7 +39,8 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class BackgroundFlushWorkerTest : IntegrationTest() {
 
-    private val scheduler: BackgroundFlushScheduler = mockk(relaxed = true)
+    private val workManager: WorkManager = mockk(relaxed = true)
+    private val scheduler = spyk(BackgroundFlushScheduler(mockk { every { getWorkManagerIfInitialized() } returns workManager }))
     private var now = 1_000L
     private var isServerUp = true
     private var uploadAttempts = 0
@@ -114,12 +120,14 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         }
         uploadAttempts shouldBeEqualTo 1
 
-        now += 40_000
-        runJob(runAttemptCount = 1) shouldBeEqualTo Result.retry()
-        uploadAttempts shouldBeEqualTo 2
-        now += 80_000
-        runJob(runAttemptCount = 2) shouldBeEqualTo Result.success()
-        uploadAttempts shouldBeEqualTo 3
+        // WorkManager's retries, each past the backoff of the attempt before it, so none is wasted
+        var delay = TimeUnit.SECONDS.toMillis(BackgroundFlushScheduler.RETRY_DELAY_SECONDS)
+        for (retry in 1..5) {
+            now += delay
+            delay *= 2
+            runJob(runAttemptCount = retry) shouldBeEqualTo if (retry < 5) Result.retry() else Result.success()
+            uploadAttempts shouldBeEqualTo 1 + retry
+        }
     }
 
     @Test
@@ -212,12 +220,30 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     }
 
     @Test
+    fun doWork_givenEventRecordedAsTheJobStartsTheProcess_expectItSentAndNoOtherJob() = runTest {
+        analytics.setRunning(false)
+        sdkInstance.track("e1")
+        var result: Result? = null
+        launch { result = runJob() }
+
+        advanceTimeBy(1_500)
+        analytics.setRunning(true)
+        advanceTimeBy(2_000)
+
+        result shouldBeEqualTo Result.success()
+        uploaded shouldBeEqualTo listOf("e1")
+        // KEEP adds nothing while this job runs
+        verify(exactly = 0) { workManager.enqueueUniqueWork(any<String>(), neq(ExistingWorkPolicy.KEEP), any<OneTimeWorkRequest>()) }
+    }
+
+    @Test
     fun doWork_givenSettingsRequestNeverReturns_expectRetryAfterTimeout() = runTest {
         analytics.setRunning(false)
 
         runJob() shouldBeEqualTo Result.retry()
 
         currentTime shouldBeEqualTo 45_000
+        verify(exactly = 1) { scheduler.onJobStarted() }
     }
 
     @Test

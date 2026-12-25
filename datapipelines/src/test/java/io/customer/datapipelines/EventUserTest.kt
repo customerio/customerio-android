@@ -102,12 +102,14 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
     }
 
     @Test
-    fun track_givenRightBeforeFirstLogin_expectUserStillFilledInBySegment() {
+    fun track_givenRightBeforeFirstLogin_expectNoUserButSameAnonymousId() {
         sdkInstance.track("event")
         sdkInstance.identify("a")
         newestFirst.runAll()
 
-        userOf("event") shouldBeEqualTo "a"
+        userOf("event") shouldBeEqualTo ""
+        // What connects the event to the person once they are identified
+        anonymousIdOf("event") shouldBeEqualTo output.identifyEvents.single().anonymousId
     }
 
     @Test
@@ -249,22 +251,44 @@ class EventUserAtStartupTest : JUnitTest(dispatcher = StandardTestDispatcher()) 
         super.setup(testConfiguration { sdkConfig { autoAddCustomerIODestination(true) } })
     }
 
-    @Test
-    fun events_givenBeforeLogoutWithNoUser_expectNotTheNextUser() {
+    private fun givenRecordedAtStartup(calls: () -> Unit): OutputReaderPlugin {
         val output = OutputReaderPlugin()
         analytics.add(output)
-        val anonymousId = sdkInstance.anonymousId
         val settings = object : Connection(mockk(), settingsDefault.byteInputStream(), null) {}
         every { anyConstructed<HTTPClient>().settings(any()) } answers {
+            calls()
+            settings
+        }
+        @Suppress("OPT_IN_USAGE")
+        delegate.testScope.runCurrent()
+        return output
+    }
+
+    @Test
+    fun events_givenBeforeFirstLogin_expectNoUserButSameAnonymousId() {
+        val output = givenRecordedAtStartup {
+            sdkInstance.track("event")
+            sdkInstance.setProfileAttributes(mapOf("plan" to "free"))
+            sdkInstance.identify("a")
+        }
+
+        val events = listOf(output.trackEvents.single(), output.identifyEvents.first())
+        val login = output.identifyEvents.last()
+        events.map { it.userId } shouldBeEqualTo listOf("", "")
+        events.map { it.anonymousId } shouldBeEqualTo listOf(login.anonymousId, login.anonymousId)
+        login.userId shouldBeEqualTo "a"
+    }
+
+    @Test
+    fun events_givenBeforeLogoutWithNoUser_expectNotTheNextUser() {
+        val anonymousId = sdkInstance.anonymousId
+
+        val output = givenRecordedAtStartup {
             sdkInstance.track("event")
             sdkInstance.setProfileAttributes(mapOf("plan" to "free"))
             sdkInstance.clearIdentify()
             sdkInstance.identify("b")
-            settings
         }
-
-        @Suppress("OPT_IN_USAGE")
-        delegate.testScope.runCurrent()
 
         val events = listOf(output.trackEvents.single(), output.identifyEvents.first())
         events.map { it.userId } shouldBeEqualTo listOf("", "")

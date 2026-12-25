@@ -140,10 +140,6 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     @Volatile
     private var session: Session? = null
 
-    // Whether this process has reset at all, not just since the last identify
-    @Volatile
-    private var hasReset = false
-
     // The lock keeps a reset from landing between the two reads
     private fun currentSession(): Session = session ?: synchronized(this) {
         session ?: Session(
@@ -161,10 +157,8 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         val eventSession = currentSession()
         return { event ->
             event?.anonymousId = eventSession.anonymousId
-            // An event with no user is still left to Segment, so one recorded just before the first login can
-            // keep going to that user. After a reset the next user is a different one, so it stays without
-            val userId = eventSession.userId ?: if (hasReset) "" else null
-            userId?.let { event?.userId = it }
+            // Empty when nobody was identified, as on iOS, so the event doesn't go to whoever logs in next
+            event?.userId = eventSession.userId.orEmpty()
             if (enrichment == null) event else enrichment(event)
         }
     }
@@ -194,7 +188,6 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     override fun reset() = synchronized(this) {
         onAnalytics(Unit) {
             reset()
-            hasReset = true
             session = Session(userId = null, anonymousId = anonymousId())
         }
     }

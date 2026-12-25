@@ -11,9 +11,10 @@ import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
 import io.customer.datapipelines.testutils.utils.createTestAnalyticsInstance
 import io.customer.datapipelines.testutils.utils.trackEvents
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
@@ -22,16 +23,22 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartupEventQueueTest : JUnitTest() {
     // Segment's settings request waits here until a test lets it return
-    private val network = StandardTestDispatcher()
+    private val settingsRequest = object : CoroutineDispatcher() {
+        val waiting = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) = waiting.addLast(block)
+    }
+    private val dispatcher = UnconfinedTestDispatcher()
     private val output = OutputReaderPlugin()
     private val sentEvents get() = output.trackEvents.map { it.event }
 
     private fun startAnalytics(): Analytics = createTestAnalyticsInstance(
         moduleConfig = sdkInstance.moduleConfig,
-        testCoroutineConfiguration = TestCoroutineConfiguration(UnconfinedTestDispatcher(network.scheduler), networkIODispatcher = network)
+        testCoroutineConfiguration = TestCoroutineConfiguration(dispatcher, networkIODispatcher = settingsRequest)
     ).apply { add(output) }
 
-    private fun settingsReturn() = network.scheduler.runCurrent()
+    private fun settingsReturn() {
+        while (settingsRequest.waiting.isNotEmpty()) settingsRequest.waiting.removeFirst().run()
+    }
 
     private fun Analytics.setRunning(running: Boolean) = analyticsScope.launch(analyticsDispatcher) {
         store.dispatch(System.ToggleRunningAction(running), System::class)
@@ -76,6 +83,19 @@ class StartupEventQueueTest : JUnitTest() {
 
         val event = TrackEvent(emptyJsonObject, "event")
         queue.execute(event) shouldBeEqualTo event
+    }
+
+    @Test
+    fun track_givenNoSettingsFor30Seconds_expectHeldEventSent() {
+        val analytics = startAnalytics()
+        analytics.track("held")
+
+        dispatcher.scheduler.advanceTimeBy(29_000)
+        sentEvents.shouldBeEmpty()
+
+        // Segment stops waiting then
+        dispatcher.scheduler.advanceTimeBy(2_000)
+        sentEvents shouldBeEqualTo listOf("held")
     }
 
     @Test

@@ -11,15 +11,16 @@ import kotlinx.coroutines.launch
 import sovran.kotlin.Subscriber
 
 /**
- * Holds events in memory until the plugins have their first settings, then sends them through the pipeline again.
+ * Holds events in memory until the first settings return, then sends them through the pipeline again.
  *
  * Replaces Segment's [StartupQueue], which can keep every event until the app is next reopened. It follows the
  * store's "running" state, and that can say "paused" right after start-up when it shouldn't:
  * - the "paused" notice from before the settings can arrive after the "running" one;
  * - another change made at the same moment, such as adding a plugin, can write the paused state back.
  *
- * This one opens as soon as the store lists plugins that got their settings, and stays open. Segment never clears
- * that list, and later settings checks start from settings that are already loaded.
+ * This one opens for good as soon as the store says "running" or lists plugins that got their settings. Segment
+ * never clears that list, so an overwrite can't hide it. "Running" alone comes after 30 seconds without settings.
+ * Later settings checks start from settings that are already loaded, so nothing needs to wait for them.
  */
 internal class StartupEventQueue : Plugin, Subscriber {
     override val type: Plugin.Type = Plugin.Type.Before
@@ -39,7 +40,7 @@ internal class StartupEventQueue : Plugin, Subscriber {
                     stateClazz = System::class,
                     initialState = true,
                     queue = analyticsDispatcher
-                ) { system -> if (system.initializedPlugins.isNotEmpty()) open() }
+                ) { system -> if (system.running || system.initializedPlugins.isNotEmpty()) open() }
             }
         }
     }

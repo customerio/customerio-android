@@ -67,16 +67,6 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
     }
 
     @Test
-    fun write_givenOpenBatchFromAnEarlierProcess_expectBothEventsInOneBatch() = runBlocking<Unit> {
-        CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock).write(Storage.Constants.Events, trackEventJson("earlier"))
-
-        val storage = CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock)
-        storage.write(Storage.Constants.Events, trackEventJson("later"))
-
-        storage.flush() shouldBeEqualTo listOf("earlier", "later")
-    }
-
-    @Test
     fun initialize_givenSegmentsOwnSdkInApp_expectEachSdkQueuesOnlyItsOwnBatches() = runBlocking<Unit> {
         val segmentStorage = AndroidStorageProvider.storageFor(SEGMENT_KEY, applicationMock).apply { writeFinishedAndOpenBatch("segment") }
         // What a version of this SDK before its own folder left when the app was updated

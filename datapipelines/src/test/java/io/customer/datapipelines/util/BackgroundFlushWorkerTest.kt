@@ -7,6 +7,7 @@ import com.segment.analytics.kotlin.core.HTTPClient
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.testutils.core.IntegrationTest
 import io.customer.datapipelines.testutils.core.testConfiguration
+import io.customer.datapipelines.testutils.utils.givenConnection
 import io.customer.datapipelines.testutils.utils.givenProcessInForeground
 import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
 import io.customer.datapipelines.testutils.utils.setRunning
@@ -35,8 +36,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     private val scheduler: BackgroundFlushScheduler = mockk(relaxed = true)
     private var now = 1_000L
-    private var isConnected = true
-    private var failedConnections = 0
+    private var isServerUp = true
     private var uploadAttempts = 0
     private val uploaded = mutableListOf<String>()
     private var onUploaded: () -> Unit = {}
@@ -54,9 +54,10 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
             }
         )
         givenProcessWithNoScreen()
+        givenConnection(true)
         every { anyConstructed<HTTPClient>().upload(any()) } answers {
             uploadAttempts++
-            if (!isConnected || failedConnections-- > 0) throw IOException("no connection")
+            if (!isServerUp) throw IOException("no connection")
             val body = ByteArrayOutputStream()
             object : Connection(mockk<HttpURLConnection>(relaxed = true), null, body) {
                 override fun close() {
@@ -69,20 +70,6 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     private suspend fun runJob(runAttemptCount: Int = 0): Result =
         TestListenableWorkerBuilder<BackgroundFlushWorker>(contextMock).setRunAttemptCount(runAttemptCount).build().doWork()
-
-    private fun failFlushes(count: Int) {
-        isConnected = false
-        repeat(count) {
-            analytics.flush()
-            // Past every backoff, so each flush tries again and fails
-            now += 10 * 60_000L
-        }
-        // The next flush counts the last failure and starts its backoff from here
-        analytics.flush()
-        now += 1_000
-        isConnected = true
-        uploadAttempts = 0
-    }
 
     @Test
     fun doWork_givenQueuedEvents_expectAllSentAndJobEndsRightAway() = runTest {
@@ -97,30 +84,79 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     }
 
     @Test
-    fun doWork_givenLongUploadBackoffAndConnectionBack_expectEverythingSentAtOnce() = runTest {
+    fun doWork_givenOfflineForALongTimeAndOnlineAgain_expectEverythingSentAtOnce() = runTest {
         sdkInstance.track("e1")
-        failFlushes(5)
-        sdkInstance.track("e2")
-        // A flush on its own still waits for the backoff
+        givenConnection(false)
+        isServerUp = false
+        // Past every backoff each time, so the last failure starts the longest one
+        repeat(5) {
+            analytics.flush()
+            now += 10 * 60_000L
+        }
         analytics.flush()
-        uploadAttempts shouldBeEqualTo 0
+        sdkInstance.track("e2")
 
+        givenConnection(true)
+        isServerUp = true
         runJob() shouldBeEqualTo Result.success()
 
         uploaded.sorted() shouldBeEqualTo listOf("e1", "e2")
     }
 
     @Test
-    fun doWork_givenServerUnreachable_expectTwoAttemptsPerRunAndTwoRetries() = runTest {
+    fun doWork_givenUploadsFailWhileOnline_expectBackoffKeptOnEveryLeave() = runTest {
         sdkInstance.track("e1")
-        isConnected = false
+        isServerUp = false
+        // Left three times within the backoff. The app flushes each time, as on a device
+        repeat(3) {
+            analytics.flush()
+            runJob() shouldBeEqualTo Result.retry()
+        }
+        uploadAttempts shouldBeEqualTo 1
 
-        runJob(runAttemptCount = 0) shouldBeEqualTo Result.retry()
+        now += 40_000
         runJob(runAttemptCount = 1) shouldBeEqualTo Result.retry()
+        uploadAttempts shouldBeEqualTo 2
+        now += 80_000
         runJob(runAttemptCount = 2) shouldBeEqualTo Result.success()
+        uploadAttempts shouldBeEqualTo 3
+    }
 
-        uploadAttempts shouldBeEqualTo 6
-        currentTime shouldBeEqualTo 3 * 5_000L
+    @Test
+    fun doWork_givenFirstConnectionFails_expectSentByTheRetry() = runTest {
+        sdkInstance.track("e1")
+        isServerUp = false
+        runJob() shouldBeEqualTo Result.retry()
+
+        isServerUp = true
+        now += 40_000
+        runJob(runAttemptCount = 1) shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
+        uploadAttempts shouldBeEqualTo 2
+    }
+
+    @Test
+    fun doWork_givenAppReopenedBeforeTheJobStarts_expectNoUpload() = runTest {
+        sdkInstance.track("e1")
+        givenProcessInForeground()
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploadAttempts shouldBeEqualTo 0
+    }
+
+    @Test
+    fun doWork_givenAppReopenedWhileSending_expectNoMoreUploads() = runTest {
+        sdkInstance.track("e1")
+        onUploaded = {
+            givenProcessInForeground()
+            sdkInstance.track("e2")
+        }
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
     }
 
     @Test
@@ -157,17 +193,6 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     }
 
     @Test
-    fun doWork_givenFirstConnectionFails_expectSentSecondsLaterInTheSameRun() = runTest {
-        sdkInstance.track("e1")
-        failedConnections = 1
-
-        runJob() shouldBeEqualTo Result.success()
-
-        uploaded shouldBeEqualTo listOf("e1")
-        currentTime shouldBeEqualTo 5_000
-    }
-
-    @Test
     fun doWork_givenSettingsRequestNeverReturns_expectRetryAfterTimeout() = runTest {
         analytics.setRunning(false)
 
@@ -184,19 +209,6 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         runJob() shouldBeEqualTo Result.success()
 
         uploaded shouldBeEqualTo listOf("e1", "e2")
-    }
-
-    @Test
-    fun doWork_givenAppReopened_expectNoMoreFlushes() = runTest {
-        sdkInstance.track("e1")
-        onUploaded = {
-            givenProcessInForeground()
-            sdkInstance.track("e2")
-        }
-
-        runJob() shouldBeEqualTo Result.success()
-
-        uploaded shouldBeEqualTo listOf("e1")
     }
 
     @Test

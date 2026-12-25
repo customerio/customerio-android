@@ -1,7 +1,6 @@
 package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Analytics
-import com.segment.analytics.kotlin.core.IdentifyEvent
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.platform.Plugin
@@ -263,15 +262,6 @@ class ApplicationLifecyclePluginTest : JUnitTest() {
         val (plugin, _) = setupWithScheduler(isAppInForeground = false)
 
         plugin.track(TrackEvent(event = EventNames.DEVICE_UPDATE, properties = emptyJsonObject))
-
-        verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
-    }
-
-    @Test
-    fun identify_givenNoScreen_expectNoJob() {
-        val (plugin, _) = setupWithScheduler(isAppInForeground = false)
-
-        plugin.identify(IdentifyEvent(userId = "user", traits = emptyJsonObject))
 
         verify(exactly = 0) { scheduler.scheduleForEventWithNoScreen() }
     }

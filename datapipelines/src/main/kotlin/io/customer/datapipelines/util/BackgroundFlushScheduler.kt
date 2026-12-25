@@ -1,7 +1,10 @@
 package io.customer.datapipelines.util
 
+import android.app.ActivityManager
 import android.content.Context
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -18,7 +21,6 @@ import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.pipeline.DataPipeline
 import io.customer.sdk.core.util.CustomerIOWorkManagerProvider
-import io.customer.sdk.core.util.isProcessInForeground
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
@@ -30,27 +32,29 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Call it off the main thread, as the first use of WorkManager can initialize it.
  */
 internal class BackgroundFlushScheduler(private val workManagerProvider: CustomerIOWorkManagerProvider) {
-    // How to schedule the next job for events, null while one is waiting in this process. The first one joins a
-    // job left by an earlier process. Later ones follow a job that started and may have sent its events already.
-    private val nextEventsJob = AtomicReference<ExistingWorkPolicy?>(ExistingWorkPolicy.KEEP)
+    // How an event schedules the next job, null while one is waiting in this process. The first one joins a job
+    // left by an earlier process. Later ones follow a job that started and may have sent its events already.
+    private val nextEventPolicy = AtomicReference<ExistingWorkPolicy?>(ExistingWorkPolicy.KEEP)
 
     /** Starts right away, so an upload already under way keeps its network. */
     fun scheduleOnAppLeft() {
-        enqueue(WORK_APP_LEFT, ExistingWorkPolicy.REPLACE, delaySeconds = 0)
+        nextEventPolicy.set(null)
+        enqueue(ExistingWorkPolicy.REPLACE, delaySeconds = 0)
     }
 
     /** Waits [EVENTS_DELAY_SECONDS] first, so events recorded in that time go in one send. */
     fun scheduleForEventWithNoScreen() {
-        val policy = nextEventsJob.getAndSet(null) ?: return
-        if (!enqueue(WORK_EVENTS, policy, EVENTS_DELAY_SECONDS)) nextEventsJob.compareAndSet(null, policy)
+        val policy = nextEventPolicy.getAndSet(null) ?: return
+        enqueue(policy, EVENTS_DELAY_SECONDS)
     }
 
     fun onJobStarted() {
-        nextEventsJob.set(ExistingWorkPolicy.APPEND_OR_REPLACE)
+        nextEventPolicy.set(ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
-    private fun enqueue(workName: String, policy: ExistingWorkPolicy, delaySeconds: Long): Boolean {
-        val workManager = workManagerProvider.getWorkManagerIfInitialized() ?: return false
+    private fun enqueue(policy: ExistingWorkPolicy, delaySeconds: Long) {
+        // Not set up by the app yet, so the next event tries again
+        val workManager = workManagerProvider.getWorkManagerIfInitialized() ?: return nextEventPolicy.set(ExistingWorkPolicy.KEEP)
         val workRequest = OneTimeWorkRequestBuilder<BackgroundFlushWorker>()
             .setConstraints(
                 Constraints.Builder()
@@ -58,19 +62,19 @@ internal class BackgroundFlushScheduler(private val workManagerProvider: Custome
                     .build()
             )
             .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
             .addTag(WORK_MANAGER_TAG_CIO)
-            .addTag(WORK_MANAGER_TAG_BACKGROUND_FLUSH)
             .build()
-        workManager.enqueueUniqueWork(workName, policy, workRequest)
-        return true
+        workManager.enqueueUniqueWork(WORK_NAME, policy, workRequest)
     }
 
     internal companion object {
-        const val WORK_APP_LEFT = "cio-background-flush-app-left"
-        const val WORK_EVENTS = "cio-background-flush-events"
+        const val WORK_NAME = "cio-background-flush"
         const val WORK_MANAGER_TAG_CIO = "cio-requests"
-        const val WORK_MANAGER_TAG_BACKGROUND_FLUSH = "cio-background-flush"
         const val EVENTS_DELAY_SECONDS = 30L
+
+        // Doubles like the upload backoff, and is a little longer than its first 30 to 33 seconds
+        const val RETRY_DELAY_SECONDS = 40L
     }
 }
 
@@ -92,16 +96,19 @@ internal class BackgroundFlushWorker(
         logger.logBackgroundFlushStarted()
         SDKComponent.backgroundFlushScheduler?.onJobStarted()
 
-        val isSent = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
+        val state = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
             analytics.awaitHeldEvents()
-            // The first connection after the network returns can fail, and Android may run a retry much later
-            destination.sendQueue() || run {
-                delay(SECOND_TRY_DELAY_MILLIS)
-                destination.sendQueue()
+            // The app's own flush may be under way, so this first waits for it and looks at what it left
+            var state = destination.flushAndCheckQueue(isCheck = true)
+            while ((state == QueueState.HEALTHY || state == QueueState.RETRY) && !isAppInForeground()) {
+                state = destination.flushAndCheckQueue()
             }
-        } ?: false
-        logger.logBackgroundFlushFinished(isSent)
-        return if (isSent || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
+            state
+        }
+        // In the foreground the periodic flush takes over again
+        val isDone = state == QueueState.EMPTY || isAppInForeground()
+        logger.logBackgroundFlushFinished(isDone)
+        return if (isDone || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
     }
 
     /** Segment keeps events in memory until its settings request returns, then queues them one by one. */
@@ -113,23 +120,19 @@ internal class BackgroundFlushWorker(
 
     private suspend fun Analytics.isRunning(): Boolean = store.currentState(System::class)?.running == true
 
-    /** False when an upload failed. In the foreground the periodic flush takes over again, so this stops. */
-    private suspend fun CustomerIODestination.sendQueue(): Boolean {
-        // The job only runs with a connection, which the last failures may not have had
-        var state = flushAndCheckQueue(ignoreBackoff = true)
-        while (state != QueueState.EMPTY && state != QueueState.BACKOFF && !isAppInForeground()) {
-            state = flushAndCheckQueue()
-        }
-        return state != QueueState.BACKOFF
-    }
-
     internal companion object {
         const val SEND_TIMEOUT_MILLIS = 45_000L
         const val SETTINGS_POLL_MILLIS = 1_000L
-        const val SECOND_TRY_DELAY_MILLIS = 5_000L
         const val MAX_RETRIES = 2
     }
 }
 
-internal fun isAppInForeground(): Boolean =
-    isProcessInForeground(ProcessLifecycleOwner.get().lifecycle, countVisibleAsForeground = false)
+/**
+ * True from the moment the first screen is opening, when the OS already reports the foreground and the process
+ * lifecycle hasn't started yet. A process started by a push or a job has a lower importance.
+ */
+internal fun isAppInForeground(): Boolean {
+    val process = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
+    return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+}

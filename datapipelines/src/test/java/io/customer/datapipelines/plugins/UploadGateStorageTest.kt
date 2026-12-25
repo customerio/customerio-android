@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 class UploadGateStorageTest : JUnit5Test() {
     private val queue = mutableListOf<String>()
     private var now = 1_000L
+    private var isOnline = true
     private val backoffs = mutableListOf<Long>()
     private val probeIndexes = ArrayDeque<Int>()
 
@@ -38,7 +39,8 @@ class UploadGateStorageTest : JUnit5Test() {
         savedFailures = savedFailures,
         onFailuresChanged = { savedCounts += it },
         random = random,
-        onBackoff = { backoffs += it }
+        onBackoff = { backoffs += it },
+        isOnline = { isOnline }
     )
 
     private fun flushSees(): List<String> = gate.read(Storage.Constants.Events)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
@@ -91,31 +93,40 @@ class UploadGateStorageTest : JUnit5Test() {
     }
 
     @Test
-    fun read_givenIgnoreNextBackoff_expectOneFileOnceThenBackoffAgain() {
+    fun read_givenOfflineForTheFailedAttemptAndOnlineNow_expectOneFileBeforeTheBackoffEnds() {
         queue += listOf("f1", "f2")
+        isOnline = false
         failOnce()
+        flushSees() shouldBeEqualTo emptyList()
 
-        gate.ignoreNextBackoff = true
+        isOnline = true
 
         flushSees() shouldBeEqualTo listOf("f1")
+        // That one failed with a connection, so the backoff holds from here
         flushSees() shouldBeEqualTo emptyList()
     }
 
     @Test
-    fun lastRead_expectNumberOfReadsAndWhatTheLastOneFound() {
-        gate.lastRead.value shouldBeEqualTo (0 to QueueState.EMPTY)
+    fun read_givenCheck_expectNoFilesAndWhatIsQueued() {
+        fun check(): QueueState {
+            gate.isNextReadCheck = true
+            flushSees() shouldBeEqualTo emptyList()
+            return gate.lastRead.value.second
+        }
 
+        check() shouldBeEqualTo QueueState.EMPTY
         queue += listOf("f1", "f2")
-        flushSees()
-        gate.lastRead.value shouldBeEqualTo (1 to QueueState.HEALTHY)
-        flushSees()
-        gate.lastRead.value shouldBeEqualTo (2 to QueueState.BACKOFF)
+        check() shouldBeEqualTo QueueState.HEALTHY
+        failOnce()
+        check() shouldBeEqualTo QueueState.BACKOFF
         now += backoffs.last()
-        flushSees()
-        gate.lastRead.value shouldBeEqualTo (3 to QueueState.RETRY)
-        queue.clear()
-        flushSees()
-        gate.lastRead.value shouldBeEqualTo (4 to QueueState.EMPTY)
+        check() shouldBeEqualTo QueueState.RETRY
+
+        flushSees() shouldBeEqualTo listOf("f1")
+        queue.remove("f1")
+        // The retry worked, and the rest waits for a later flush
+        check() shouldBeEqualTo QueueState.BACKOFF
+        check() shouldBeEqualTo QueueState.HEALTHY
     }
 
     @Test

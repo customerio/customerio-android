@@ -2,9 +2,12 @@ package io.customer.datapipelines.testutils.utils
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Process
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 /**
  * Sets what the OS says about this process, which decides whether the app is in the foreground: the process
@@ -22,3 +25,11 @@ private fun givenProcessImportance(importance: Int) {
 fun givenProcessInForeground() = givenProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
 
 fun givenProcessWithNoScreen() = givenProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE)
+
+/** Robolectric's default is a network with no capabilities, which counts as offline. */
+fun givenConnection(isOnline: Boolean) {
+    val connectivityManager = RuntimeEnvironment.getApplication().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val capabilities = ShadowNetworkCapabilities.newInstance()
+    if (isOnline) shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    shadowOf(connectivityManager).setNetworkCapabilities(connectivityManager.activeNetwork, capabilities)
+}

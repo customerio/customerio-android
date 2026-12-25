@@ -8,6 +8,7 @@ import com.segment.analytics.kotlin.core.platform.plugins.logger.log
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
 import io.customer.datapipelines.di.uploadFailureStore
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
+import io.customer.datapipelines.util.isOnline
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
@@ -38,7 +39,8 @@ internal class CustomerIOEventPipeline(
             onFailuresChanged = { failureStore.setFailureCount(apiKey, it) },
             onBackoff = { delayMillis ->
                 analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
-            }
+            },
+            isOnline = { SDKComponent.android().applicationContext.isOnline() }
         )
     }
 
@@ -47,19 +49,18 @@ internal class CustomerIOEventPipeline(
 
     /**
      * Flushes and returns what the flush found queued. A flush starts once the uploads of the one before
-     * it have ended, so the answer also tells how those went. [ignoreBackoff] tries one batch even when the
-     * backoff hasn't ended.
+     * it have ended, so the answer also tells how those went. With [isCheck] it uploads nothing itself.
      */
-    suspend fun flushAndCheckQueue(ignoreBackoff: Boolean): QueueState {
+    suspend fun flushAndCheckQueue(isCheck: Boolean): QueueState {
         val gate = checkNotNull(gate).value
-        if (ignoreBackoff) gate.ignoreNextBackoff = true
+        if (isCheck) gate.isNextReadCheck = true
         val (earlierRead, _) = gate.lastRead.value
         flush()
         return gate.lastRead.first { (read, _) -> read > earlierRead }.second
     }
 }
 
-/** What a flush found queued: nothing, batches it sends, batches held by the backoff, or one it retries. */
+/** What a flush found queued: nothing, batches it can send, batches that have to wait, or one it can retry. */
 internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
 
 /**
@@ -67,7 +68,9 @@ internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
  * reads once per flush and then tries to upload in full. If none of the files a flush was given
  * left the queue, every upload failed, so:
  * - flushes see no files until the backoff ends, then one queued file;
- * - once a flush gets a file out, flushes see every file again.
+ * - once a flush gets a file out, flushes see every file again;
+ * - the backoff ends early if the phone was offline for the last attempt and is online now. A failure with a
+ *   connection means the server is down or its host is blocked, so then the backoff always holds.
  * A flush that starts failing still tries every file once; the backoff starts after it.
  * [savedFailures] carries the failure count across app restarts: when it's above 0, the first
  * flush sends one file instead of the whole queue. While failing, the count is saved before each
@@ -80,17 +83,20 @@ internal class UploadGateStorage(
     savedFailures: Int = 0,
     private val onFailuresChanged: (count: Int) -> Unit = {},
     private val random: Random = Random.Default,
-    private val onBackoff: (delayMillis: Long) -> Unit = {}
+    private val onBackoff: (delayMillis: Long) -> Unit = {},
+    private val isOnline: () -> Boolean = { true }
 ) : Storage by storage {
     // Only read and written by the pipeline's upload loop, one flush at a time
     private var handedOut: Set<String> = emptySet()
     private var handedOutAtMillis = 0L
+    private var wasOnlineAtHandOut = true
     private var consecutiveFailures = savedFailures
     private var lastSavedFailures = savedFailures
     private var nextAttemptAtMillis = 0L
 
+    /** Makes the next read hand out no files, so its flush uploads nothing and only [lastRead] changes. */
     @Volatile
-    var ignoreNextBackoff = false
+    var isNextReadCheck = false
 
     /** The number of times the queue was read, and what the last read found. */
     val lastRead = MutableStateFlow(0 to QueueState.EMPTY)
@@ -105,13 +111,22 @@ internal class UploadGateStorage(
         }
 
         val now = clock.elapsedRealtime()
+        val isOnline = isOnline()
         val state = when {
             files.isEmpty() -> QueueState.EMPTY
             consecutiveFailures == 0 -> QueueState.HEALTHY
-            now < nextAttemptAtMillis && !ignoreNextBackoff -> QueueState.BACKOFF
+            now < nextAttemptAtMillis && (wasOnlineAtHandOut || !isOnline) -> QueueState.BACKOFF
             else -> QueueState.RETRY
         }
-        ignoreNextBackoff = false
+        val (readCount, stateBefore) = lastRead.value
+        if (isNextReadCheck) {
+            isNextReadCheck = false
+            handedOut = emptySet()
+            // Right after a retry that worked, the rest still waits for a later flush
+            val isRecovering = state == QueueState.HEALTHY && stateBefore == QueueState.RETRY
+            lastRead.value = readCount + 1 to if (isRecovering) QueueState.BACKOFF else state
+            return ""
+        }
         val allowed = when (state) {
             QueueState.EMPTY, QueueState.BACKOFF -> emptyList()
             QueueState.HEALTHY -> files
@@ -124,7 +139,8 @@ internal class UploadGateStorage(
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now
-        lastRead.value = lastRead.value.first + 1 to state
+        wasOnlineAtHandOut = isOnline
+        lastRead.value = readCount + 1 to state
         return allowed.joinToString(",")
     }
 

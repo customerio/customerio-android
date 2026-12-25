@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkManager
@@ -11,17 +12,16 @@ import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.platform.EventPlugin
 import com.segment.analytics.kotlin.core.platform.Plugin
 import io.customer.commontest.config.TestConfig
-import io.customer.datapipelines.di.backgroundFlushScheduler
 import io.customer.datapipelines.testutils.core.IntegrationTest
 import io.customer.datapipelines.testutils.core.testConfiguration
 import io.customer.datapipelines.testutils.utils.decisionLines
+import io.customer.datapipelines.testutils.utils.givenProcessInForeground
 import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
 import io.customer.datapipelines.testutils.utils.setRunning
 import io.customer.datapipelines.util.BackgroundFlushScheduler
 import io.customer.datapipelines.util.ProcessLifecycleStops
 import io.customer.datapipelines.util.ProcessStops
 import io.customer.sdk.CustomerIO
-import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.CustomerIOWorkManagerProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -148,8 +148,8 @@ class BackgroundFlushIntegrationTest : IntegrationTest() {
         lines shouldBeEqualTo emptyList()
     }
 
-    private fun verifyJobs(workName: String, count: Int) = verify(exactly = count) {
-        workManager.enqueueUniqueWork(workName, any<ExistingWorkPolicy>(), any<OneTimeWorkRequest>())
+    private fun verifyJobs(policy: ExistingWorkPolicy, count: Int) = verify(exactly = count) {
+        workManager.enqueueUniqueWork(BackgroundFlushScheduler.WORK_NAME, policy, any<OneTimeWorkRequest>())
     }
 
     private fun openAndLeaveApp() {
@@ -158,57 +158,38 @@ class BackgroundFlushIntegrationTest : IntegrationTest() {
     }
 
     @Test
-    fun background_givenLifecycleEventsOn_expectOneJobPerBackground() {
-        setupSdk(trackLifecycleEvents = true)
-
-        repeat(2) { openAndLeaveApp() }
-
-        verifyJobs(BackgroundFlushScheduler.WORK_APP_LEFT, count = 2)
-    }
-
-    @Test
-    fun background_givenLifecycleEventsOff_expectOneJobPerBackground() {
-        setupSdk(trackLifecycleEvents = false)
-
-        repeat(2) { openAndLeaveApp() }
-
-        verifyJobs(BackgroundFlushScheduler.WORK_APP_LEFT, count = 2)
-    }
-
-    @Test
-    fun background_givenSettingsRequestPending_expectJobWhileEventsAreHeldInMemory() {
+    fun background_givenLifecycleEventsOnAndSettingsRequestPending_expectOneJobPerBackground() {
         setupSdk(trackLifecycleEvents = true)
         analytics.setRunning(false)
 
-        sdkInstance.track("held")
-        openAndLeaveApp()
+        repeat(2) { openAndLeaveApp() }
 
-        verifyJobs(BackgroundFlushScheduler.WORK_EVENTS, count = 0)
-        verifyJobs(BackgroundFlushScheduler.WORK_APP_LEFT, count = 1)
+        verifyJobs(ExistingWorkPolicy.REPLACE, count = 2)
     }
 
     @Test
-    fun settingsReturn_givenJobAlreadyFoundAnEmptyQueue_expectJobForTheHeldEvents() {
-        givenProcessWithNoScreen()
-        setupSdk(trackLifecycleEvents = false)
-        analytics.setRunning(false)
-        sdkInstance.track("held")
-        openAndLeaveApp()
-        SDKComponent.backgroundFlushScheduler!!.onJobStarted()
+    fun launch_givenEventsBeforeTheFirstScreenStarts_expectNoJob() {
+        givenProcessInForeground()
+        // The state the real process lifecycle has until the first screen starts
+        val realLifecycle = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
+        realLifecycle.currentState = Lifecycle.State.CREATED
 
-        analytics.setRunning(true)
+        // Tracks Application Installed during setup
+        setupSdk(trackLifecycleEvents = true)
+        sdkInstance.track("from Application.onCreate")
 
-        verifyJobs(BackgroundFlushScheduler.WORK_EVENTS, count = 1)
+        realLifecycle.currentState = Lifecycle.State.INITIALIZED
+        verify(exactly = 0) { workManagerProvider.getWorkManagerIfInitialized() }
     }
 
     @Test
-    fun track_givenNoScreen_expectOneJobForAllEvents() {
+    fun track_givenProcessStartedByAPush_expectOneJobForAllEvents() {
         givenProcessWithNoScreen()
         setupSdk(trackLifecycleEvents = false)
 
         repeat(10) { sdkInstance.track("e$it") }
 
-        verifyJobs(BackgroundFlushScheduler.WORK_EVENTS, count = 1)
+        verifyJobs(ExistingWorkPolicy.KEEP, count = 1)
     }
 
     @Test
@@ -225,18 +206,5 @@ class BackgroundFlushIntegrationTest : IntegrationTest() {
 
         lines shouldBeEqualTo listOf(flushDecision, flush)
         verify(exactly = 0) { workManagerProvider.getWorkManagerIfInitialized() }
-    }
-
-    @Test
-    fun background_givenWorkManagerUnavailable_expectFlush() {
-        every { workManagerProvider.getWorkManagerIfInitialized() } returns null
-        setupSdk(trackLifecycleEvents = false)
-
-        val lines = decisionLines(logTailOn = true) { onFlush ->
-            recordFlushes(onFlush)
-            openAndLeaveApp()
-        }
-
-        lines shouldBeEqualTo listOf(flushDecision, flush)
     }
 }

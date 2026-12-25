@@ -74,7 +74,7 @@ internal class StartupEventQueue : Plugin, Subscriber {
 /**
  * Puts [StartupEventQueue] in place of Segment's [StartupQueue]. Call it before any event is tracked.
  *
- * The two plugins that ran behind Segment's queue are moved behind this one, in the same order:
+ * Two of the plugins that ran behind Segment's queue are moved behind this one, in the same order:
  * - [UserInfoPlugin], so a held identify changes the user only once it's sent. It sets the user on an event, so it has
  *   to stay ahead of slow plugins: events run in parallel, and one could otherwise pass the identify recorded before it.
  * - [AndroidContextPlugin], which is slow, as it asks the OS about the network for every event.

@@ -38,13 +38,12 @@ val settingsDefault = """
 
 fun mockHTTPClient(settings: String = settingsDefault) {
     mockkConstructor(HTTPClient::class)
-    val settingsStream = ByteArrayInputStream(
-        settings.toByteArray()
-    )
     val httpConnection: HttpURLConnection = mockk()
-    val connection = object : Connection(httpConnection, settingsStream, null) {}
-    every { anyConstructed<HTTPClient>().settings("cdp.customer.io/v1") } returns connection
-    every { anyConstructed<HTTPClient>().settings("cdp-eu.customer.io/v1") } returns connection
+
+    // A new response for each request, as a stream that was read once is empty for the next analytics instance
+    fun connection() = object : Connection(httpConnection, ByteArrayInputStream(settings.toByteArray()), null) {}
+    every { anyConstructed<HTTPClient>().settings("cdp.customer.io/v1") } answers { connection() }
+    every { anyConstructed<HTTPClient>().settings("cdp-eu.customer.io/v1") } answers { connection() }
 }
 
 fun spyStore(scope: TestScope, dispatcher: TestDispatcher): Store {

@@ -25,7 +25,7 @@ internal class StartupEventQueue : Plugin, Subscriber {
     override val type: Plugin.Type = Plugin.Type.Before
     override lateinit var analytics: Analytics
 
-    // Guards both fields together, so no event is held just after the held ones were taken out
+    // Events and notices run on a thread pool, so without it an event could be held just after the held ones left
     private val lock = Any()
     private var isOpen = false
     private val heldEvents = ArrayDeque<BaseEvent>()

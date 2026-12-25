@@ -2,6 +2,8 @@ package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.System
+import com.segment.analytics.kotlin.core.TrackEvent
+import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.utilities.getString
 import com.segment.analytics.kotlin.core.utilities.putInContext
 import io.customer.datapipelines.testutils.core.JUnitTest
@@ -83,6 +85,18 @@ class StartupEventQueueTest : JUnitTest() {
         dispatcher.scheduler.runCurrent()
 
         sentEvents shouldBeEqualTo listOf("event")
+    }
+
+    @Test
+    fun execute_givenSettingsReturnedBeforeTheQueueSubscribed_expectEventLetThrough() {
+        val analytics = startAnalytics()
+        settingsReturn()
+
+        // No notice follows, so the queue has to look at the state it starts from
+        val queue = StartupEventQueue().apply { setup(analytics) }
+
+        val event = TrackEvent(emptyJsonObject, "event")
+        queue.execute(event) shouldBeEqualTo event
     }
 
     @Test

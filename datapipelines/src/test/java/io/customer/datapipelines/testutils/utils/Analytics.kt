@@ -5,12 +5,10 @@ import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.HTTPClient
-import com.segment.analytics.kotlin.core.platform.Plugin
-import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.extensions.updateAnalyticsConfig
+import io.customer.datapipelines.plugins.replaceStartupQueue
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
-import io.customer.datapipelines.testutils.stubs.TestStartupQueue
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
@@ -78,26 +76,8 @@ fun createTestAnalyticsInstance(
 ): Analytics {
     val configuration = createAnalyticsConfig(moduleConfig = moduleConfig, application = application)
     return object : Analytics(configuration, testCoroutineConfiguration) {}.apply {
-        useTestStartupQueue()
+        replaceStartupQueue()
     }
-}
-
-/**
- * Replaces Segment's StartupQueue with [TestStartupQueue]. Segment adds StartupQueue,
- * ContextPlugin and UserInfoPlugin, all Before plugins, in that order, so every Before
- * plugin is re-added behind the test queue to keep production's order.
- *
- * The removed StartupQueue still subscribes to System state once its pending setup
- * coroutine runs. It is out of the timeline, so it never holds an event.
- */
-fun Analytics.useTestStartupQueue() {
-    val beforePlugins = findAll(Plugin::class).filter { it.type == Plugin.Type.Before }
-    val startupQueue = checkNotNull(beforePlugins.firstOrNull() as? StartupQueue) {
-        "Expected Segment's StartupQueue as the first Before plugin, found ${beforePlugins.map { it::class.simpleName }}"
-    }
-    beforePlugins.forEach { remove(it) }
-    add(TestStartupQueue())
-    beforePlugins.filter { it !== startupQueue }.forEach { add(it) }
 }
 
 fun Analytics.clearPersistentStorage() {

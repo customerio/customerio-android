@@ -93,6 +93,8 @@ internal class GeofenceReplayRunner(private val application: Application) {
                 step = current
                 // Answers due before the step, each at its own moment
                 val releasedBefore = gate.releaseBefore(current.at) { settle() }
+                // Jobs whose delay comes due before the step, each at its own moment, so they don't see its inputs
+                val delaysBefore = settleDelaysBefore(current.at)
                 // The step's own moment: answers due by its end and its inputs, together and in recorded order
                 val answers = gate.takeDueBy(current.end)
                 val events = (
@@ -108,7 +110,7 @@ internal class GeofenceReplayRunner(private val application: Application) {
                 // An idle step settles only when something came due: an answer, or a job's delay on the replay clock
                 when {
                     current.inputs.isNotEmpty() -> settleStep(current)
-                    releasedBefore || answers.isNotEmpty() || mode.delayDueBy(clock.elapsedRealtime()) -> settle()
+                    releasedBefore || delaysBefore || answers.isNotEmpty() || mode.delayDueBy(clock.elapsedRealtime()) -> settle()
                 }
             }
             // So decisions in flight when the capture ended are graded rather than lost
@@ -287,6 +289,24 @@ internal class GeofenceReplayRunner(private val application: Application) {
         dataDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    /**
+     * Settles at each moment a job's initial delay comes due before [at] (replay seconds), so the job
+     * runs before the inputs recorded at [at], as on a device. True when one came due.
+     */
+    private fun settleDelaysBefore(at: Double): Boolean {
+        var any = false
+        repeat(MAX_DELAY_SETTLES) {
+            val due = mode.nextDelayDue() ?: return any
+            val dueSeconds = (due - clock.uptimeBaseMillis) / 1000.0
+            if (dueSeconds >= at) return any
+            clock.elapsedSeconds = maxOf(clock.elapsedSeconds, dueSeconds)
+            settle()
+            any = true
+        }
+        notes += "delays still due before $at after $MAX_DELAY_SETTLES settles"
+        return any
+    }
+
     private fun settle() {
         syncSystemClock()
         if (!mode.timePasses()) notes += "time never settled in step ${step?.index}"
@@ -314,6 +334,7 @@ internal class GeofenceReplayRunner(private val application: Application) {
 
     companion object {
         const val LATE_MS = 100L
+        const val MAX_DELAY_SETTLES = 100
         const val REPLAY_USER_ID = "replay-user"
         const val ARRIVAL_FIX_SOURCE = "bus"
         const val UNSUPPORTED_TRANSITION = -1

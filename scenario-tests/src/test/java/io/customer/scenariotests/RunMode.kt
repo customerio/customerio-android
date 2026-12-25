@@ -148,6 +148,9 @@ internal class RunMode(
     /** Geofence only: whether a job's initial delay comes due by [nowMs] on the replay clock, so an otherwise idle step must settle. */
     fun delayDueBy(nowMs: Long): Boolean = delayDue.values.any { it <= nowMs }
 
+    /** Geofence only: the earliest replay-clock moment a job's initial delay comes due, of those not met yet; null when none waits. */
+    fun nextDelayDue(): Long? = delayDue.values.filter { it != Long.MAX_VALUE }.minOrNull()
+
     private companion object {
         const val MAX_ROUNDS = 1_000
         const val IDLE_TIMEOUT_MS = 10_000L

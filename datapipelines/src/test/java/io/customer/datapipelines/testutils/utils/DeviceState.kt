@@ -29,7 +29,7 @@ fun givenProcessInForeground() = givenProcessImportance(ActivityManager.RunningA
 
 /** Moves the process lifecycle, which outlives a test: a test that opens the app has to close it again. */
 fun givenAppOpen(isOpen: Boolean) {
-    (ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry).currentState = if (isOpen) Lifecycle.State.STARTED else Lifecycle.State.CREATED
+    (ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry).currentState = if (isOpen) Lifecycle.State.STARTED else Lifecycle.State.INITIALIZED
 }
 
 fun givenProcessWithNoScreen() = givenProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE)

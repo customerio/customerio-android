@@ -141,7 +141,8 @@ internal class BackgroundFlushWorker(
 
 /**
  * True from the moment the first screen is opening, when the OS already reports the foreground and the process
- * lifecycle hasn't started yet. A process started by a push or a job has a lower importance.
+ * lifecycle hasn't started yet. A process started by a push or a job has a lower importance, unless the app on top
+ * is bound to it.
  */
 internal fun isAppInForeground(): Boolean {
     // Read first: a system call for every event isn't needed while the app is open

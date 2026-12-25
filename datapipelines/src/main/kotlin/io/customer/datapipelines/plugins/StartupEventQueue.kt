@@ -74,18 +74,15 @@ internal class StartupEventQueue : Plugin, Subscriber {
 /**
  * Puts [StartupEventQueue] in place of Segment's [StartupQueue]. Call it before any event is tracked.
  *
- * Two of the plugins that ran behind Segment's queue are moved behind this one, in the same order:
- * - [UserInfoPlugin], so a held identify changes the user only once it's sent. It sets the user on an event, so it has
- *   to stay ahead of slow plugins: events run in parallel, and one could otherwise pass the identify recorded before it.
- * - [AndroidContextPlugin], which is slow, as it asks the OS about the network for every event.
+ * The plugins that ran behind Segment's queue move behind this one, in the same order. [UserInfoPlugin] sets the user on
+ * an event, so behind the queue a held identify changes the user only once it's sent. Events run in parallel, so it also
+ * has to stay ahead of slow plugins, or an event could pass the identify recorded before it.
  */
 internal fun Analytics.replaceStartupQueue() {
-    find(StartupQueue::class)?.let { remove(it) }
+    val plugins = findAll(Plugin::class).filter { it.type == Plugin.Type.Before }
+    plugins.forEach { remove(it) }
     add(StartupEventQueue())
-    listOfNotNull(find(UserInfoPlugin::class), find(AndroidContextPlugin::class)).forEach { plugin ->
-        remove(plugin)
-        add(AlreadySetUp(plugin))
-    }
+    plugins.filterNot { it is StartupQueue }.forEach { add(AlreadySetUp(it)) }
 }
 
 /** Moves a plugin without setting it up again: [AndroidContextPlugin] could pick a second device id on a first launch. */

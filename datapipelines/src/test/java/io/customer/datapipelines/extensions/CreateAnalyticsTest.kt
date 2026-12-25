@@ -2,14 +2,11 @@ package io.customer.datapipelines.extensions
 
 import android.content.Context
 import com.segment.analytics.kotlin.android.Analytics as AndroidAnalytics
-import com.segment.analytics.kotlin.android.plugins.AndroidContextPlugin
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.platform.Plugin
-import com.segment.analytics.kotlin.core.platform.plugins.ContextPlugin as SegmentContextPlugin
 import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
-import com.segment.analytics.kotlin.core.platform.plugins.UserInfoPlugin
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.config.ScreenView
@@ -104,13 +101,9 @@ class CreateAnalyticsTest : RobolectricTest() {
             storageProvider = expected.configuration.storageProvider
         ) shouldBeEqualTo expected.configuration
         actual.dispatcherTypes shouldBeEqualTo expected.dispatcherTypes
-        // This SDK's start-up queue takes the place of Segment's. The plugins that depend on the order keep it: the
-        // user is set behind the queue, and before the slow AndroidContextPlugin
-        expected.pluginTypes.take(4) shouldBeEqualTo
-            listOf(StartupQueue::class, SegmentContextPlugin::class, UserInfoPlugin::class, AndroidContextPlugin::class).map { it.java }
-        actual.pluginTypes shouldBeEqualTo
-            listOf(SegmentContextPlugin::class, StartupEventQueue::class, UserInfoPlugin::class, AndroidContextPlugin::class).map { it.java } +
-            expected.pluginTypes.drop(4)
+        // This SDK's start-up queue takes the place of Segment's, and every other plugin keeps its order
+        expected.pluginTypes.first() shouldBeEqualTo StartupQueue::class.java
+        actual.pluginTypes shouldBeEqualTo listOf(StartupEventQueue::class.java) + expected.pluginTypes.drop(1)
     }
 
     private companion object {

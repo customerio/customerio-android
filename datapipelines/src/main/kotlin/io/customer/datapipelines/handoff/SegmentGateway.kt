@@ -118,7 +118,7 @@ internal class LoggingSegmentGateway(
 }
 
 /**
- * Makes each call on the instance unchanged.
+ * Makes each call on the instance, with the event's user fixed to the one at the time of the call.
  *
  * The instance is held weakly: [gateways] is keyed by the same instance, so a strong reference here
  * would keep every instance, including shut-down ones, alive for the life of the process. Callers
@@ -133,29 +133,57 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         return analytics.block()
     }
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) =
+    // The user set by the last identify, empty after a reset. Null until this process makes either call
+    @Volatile
+    private var currentUserId: String? = null
+
+    /**
+     * Segment fills in an event's user on a background thread, by which time a later identify or reset may
+     * have run, or an earlier one may still be waiting. This sets the user of this moment instead.
+     * [enrichment] runs last, so a user it sets wins.
+     */
+    private fun Analytics.withCurrentUser(enrichment: EnrichmentClosure? = null): EnrichmentClosure? {
+        // Before the first identify the user is the one saved by an earlier launch. With none, Segment still
+        // fills it in, so an event recorded just before that identify can keep going to the new user
+        val eventUserId = currentUserId ?: userId()?.ifEmpty { null } ?: return enrichment
+        return { event ->
+            event?.userId = eventUserId
+            if (enrichment == null) event else enrichment(event)
+        }
+    }
+
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
+        currentUserId = userId
         onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy) }
+    }
 
     override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) =
-        onAnalytics(Unit) { identify(traits = traits, serializationStrategy = serializationStrategy) }
+        onAnalytics(Unit) { identify(traits = traits, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
 
     override fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) =
-        onAnalytics(Unit) { track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment) }
+        onAnalytics(Unit) { track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = withCurrentUser(enrichment)) }
 
     override fun track(name: String, properties: JsonObject) =
-        onAnalytics(Unit) { track(name, properties) }
+        onAnalytics(Unit) { track(name, properties, withCurrentUser()) }
 
     override fun <T> screen(title: String, properties: T, serializationStrategy: SerializationStrategy<T>) =
-        onAnalytics(Unit) { screen(title = title, properties = properties, serializationStrategy = serializationStrategy) }
+        onAnalytics(Unit) { screen(title = title, properties = properties, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
 
-    override fun screen(title: String) = onAnalytics(Unit) { screen(title) }
+    override fun screen(title: String) = onAnalytics(Unit) { screen(title, enrichment = withCurrentUser()) }
 
     override fun process(event: BaseEvent, enrichment: EnrichmentClosure?) =
         onAnalytics(Unit) { process(event, enrichment) }
 
-    override fun reset() = onAnalytics(Unit) { reset() }
+    override fun reset() {
+        currentUserId = ""
+        onAnalytics(Unit) { reset() }
+    }
 
-    override fun userId(): String? = onAnalytics(null) { userId() }
+    // Segment's own answer can still be the previous user after an identify or reset
+    override fun userId(): String? = when (val current = currentUserId) {
+        null -> onAnalytics(null) { userId() }
+        else -> current.ifEmpty { null }
+    }
 
     override fun anonymousId(): String = onAnalytics("") { anonymousId() }
 

@@ -14,7 +14,6 @@ import io.customer.datapipelines.testutils.utils.trackEvents
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
@@ -27,9 +26,9 @@ class StartupEventQueueTest : JUnitTest() {
     private val output = OutputReaderPlugin()
     private val sentEvents get() = output.trackEvents.map { it.event }
 
-    private fun startAnalytics(dispatcher: TestDispatcher = UnconfinedTestDispatcher(network.scheduler)): Analytics = createTestAnalyticsInstance(
+    private fun startAnalytics(): Analytics = createTestAnalyticsInstance(
         moduleConfig = sdkInstance.moduleConfig,
-        testCoroutineConfiguration = TestCoroutineConfiguration(dispatcher, networkIODispatcher = network)
+        testCoroutineConfiguration = TestCoroutineConfiguration(UnconfinedTestDispatcher(network.scheduler), networkIODispatcher = network)
     ).apply { add(output) }
 
     private fun settingsReturn() = network.scheduler.runCurrent()
@@ -57,42 +56,22 @@ class StartupEventQueueTest : JUnitTest() {
         analytics.track("held")
         settingsReturn()
 
-        // A late notice from start-up, or the settings check of a later open
+        // A late notice or an overwrite from start-up, or the settings check of a later open
         analytics.setRunning(false)
         analytics.track("event")
-        analytics.setRunning(true)
+        sentEvents shouldBeEqualTo listOf("held", "event")
 
+        analytics.setRunning(true)
         sentEvents shouldBeEqualTo listOf("held", "event")
     }
 
     @Test
-    fun track_givenAnotherChangeOverwritesTheRunningState_expectEventSent() {
-        val dispatcher = StandardTestDispatcher(network.scheduler)
-        val analytics = startAnalytics(dispatcher)
-        settingsReturn()
-        // Start over with a new queue, paused as during start-up
-        analytics.setRunning(false)
-        dispatcher.scheduler.runCurrent()
-        analytics.remove(checkNotNull(analytics.find(StartupEventQueue::class)))
-        analytics.add(StartupEventQueue())
-        dispatcher.scheduler.runCurrent()
-
-        // Both read the paused state first, and the second one writes it back
-        analytics.setRunning(true)
-        analytics.analyticsScope.launch(dispatcher) { analytics.store.dispatch(System.AddInitializedPlugins(setOf(1)), System::class) }
-        dispatcher.scheduler.runCurrent()
-        analytics.track("event")
-        dispatcher.scheduler.runCurrent()
-
-        sentEvents shouldBeEqualTo listOf("event")
-    }
-
-    @Test
-    fun execute_givenSettingsReturnedBeforeTheQueueSubscribed_expectEventLetThrough() {
+    fun execute_givenStoreLeftPausedBeforeTheQueueSubscribed_expectEventLetThrough() {
         val analytics = startAnalytics()
         settingsReturn()
+        // Where an overwrite leaves the store. No other notice follows
+        analytics.setRunning(false)
 
-        // No notice follows, so the queue has to look at the state it starts from
         val queue = StartupEventQueue().apply { setup(analytics) }
 
         val event = TrackEvent(emptyJsonObject, "event")

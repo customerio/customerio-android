@@ -6,9 +6,12 @@ import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.platform.Plugin
+import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.config.ScreenView
+import io.customer.datapipelines.plugins.AlreadySetUp
+import io.customer.datapipelines.plugins.StartupEventQueue
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.utils.mockHTTPClient
 import io.customer.sdk.data.model.Region
@@ -21,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 /**
  * With no test hook registered, [createAnalytics] builds the same Analytics as Segment's Android
  * builder `Analytics(writeKey, context, configs)`, the call it replaces in [io.customer.sdk.CustomerIO],
- * apart from keeping queued batches in this SDK's own folder.
+ * apart from keeping queued batches in this SDK's own folder and using its own start-up queue.
  */
 @RunWith(RobolectricTestRunner::class)
 class CreateAnalyticsTest : RobolectricTest() {
@@ -58,7 +61,7 @@ class CreateAnalyticsTest : RobolectricTest() {
         configuration = configuration,
         requestFactoryType = configuration.requestFactory::class.java,
         dispatcherTypes = listOf(analyticsDispatcher, networkIODispatcher, fileIODispatcher).map { it::class.java },
-        pluginTypes = findAll(Plugin::class).map { it::class.java },
+        pluginTypes = findAll(Plugin::class).map { ((it as? AlreadySetUp)?.plugin ?: it)::class.java },
         batchFolder = batchFolder()
     )
 
@@ -98,7 +101,9 @@ class CreateAnalyticsTest : RobolectricTest() {
             storageProvider = expected.configuration.storageProvider
         ) shouldBeEqualTo expected.configuration
         actual.dispatcherTypes shouldBeEqualTo expected.dispatcherTypes
-        actual.pluginTypes shouldBeEqualTo expected.pluginTypes
+        // This SDK's start-up queue takes the place of Segment's, and every other plugin keeps its order
+        expected.pluginTypes.first() shouldBeEqualTo StartupQueue::class.java
+        actual.pluginTypes shouldBeEqualTo listOf(StartupEventQueue::class.java) + expected.pluginTypes.drop(1)
     }
 
     private companion object {

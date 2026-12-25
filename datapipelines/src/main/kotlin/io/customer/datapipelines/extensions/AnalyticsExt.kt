@@ -15,6 +15,7 @@ import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.di.segmentCoroutineConfiguration
 import io.customer.datapipelines.di.segmentRequestFactory
 import io.customer.datapipelines.plugins.CUSTOMER_IO_DATA_PIPELINES
+import io.customer.datapipelines.plugins.replaceStartupQueue
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.sdk.core.di.SDKComponent
 import kotlinx.serialization.json.buildJsonObject
@@ -54,7 +55,8 @@ internal fun updateAnalyticsConfig(
 
 /**
  * Segment's Android [Analytics], as `Analytics(writeKey, context, configs)` from Segment's Android
- * library builds it, with queued batches in this SDK's own folder ([CustomerIOStorageProvider]).
+ * library builds it, with queued batches in this SDK's own folder ([CustomerIOStorageProvider]) and this
+ * SDK's own start-up queue ([replaceStartupQueue]).
  * Tests only: with a [CoroutineConfiguration] registered
  * ([SDKComponent.segmentCoroutineConfiguration]), Segment runs its work on the threads it gives.
  */
@@ -67,7 +69,7 @@ internal fun createAnalytics(
         ?: return AndroidAnalytics(writeKey = writeKey, context = context) {
             storageProvider = CustomerIOStorageProvider
             configs()
-        }
+        }.apply { replaceStartupQueue() }
     Analytics.setLogger(AndroidLogger())
     val configuration = Configuration(writeKey = writeKey, application = context, storageProvider = CustomerIOStorageProvider)
     configs.invoke(configuration)
@@ -76,6 +78,7 @@ internal fun createAnalytics(
         // settings re-check each time the app comes to the foreground
         add(AndroidContextPlugin())
         add(AndroidLifecyclePlugin())
+        replaceStartupQueue()
     }
 }
 

@@ -20,7 +20,7 @@ class SegmentSeamLintTest {
         check(sources.isNotEmpty()) { "no Kotlin sources under ${root.absolutePath}: the scan ran from the wrong directory" }
 
         val found = sources
-            .filterNot { it.invariantSeparatorsPath.contains(SEAM) }
+            .filterNot { file -> listOf(SEAM, STARTUP_QUEUE).any { file.invariantSeparatorsPath.contains(it) } }
             .flatMap { file -> directCalls(file.readText()).map { "${file.relativeTo(root)}:$it" } }
         // The list names each call, so a failure says where to route it through the seam
         found shouldBeEqualTo emptyList()
@@ -61,6 +61,9 @@ class SegmentSeamLintTest {
     private companion object {
         // The gateway itself
         const val SEAM = "io/customer/datapipelines/handoff/"
+
+        // Sends held events again, which were logged when they were first handed off
+        const val STARTUP_QUEUE = "io/customer/datapipelines/plugins/StartupEventQueue.kt"
 
         val DIRECT_CALL = Regex("""\banalytics\??\.(identify|track|screen|reset|alias|process|group|userId|anonymousId|traits)\s*[(<]""")
 

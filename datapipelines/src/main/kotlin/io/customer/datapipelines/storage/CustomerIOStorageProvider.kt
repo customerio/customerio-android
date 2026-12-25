@@ -1,5 +1,6 @@
 package io.customer.datapipelines.storage
 
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import com.segment.analytics.kotlin.android.AndroidStorageImpl
@@ -31,9 +32,8 @@ internal object CustomerIOStorageProvider : StorageProvider {
         val prefs = context.getSharedPreferences("analytics-android-$writeKey", Context.MODE_PRIVATE)
         val eventStream = FileEventStream(context.getDir(EVENTS_DIRECTORY, Context.MODE_PRIVATE))
         // Segment only finishes a batch this process has written to, so an earlier process's open batch would
-        // wait for the next event. Opened here, the background job's flush sends it. Not before Android 15, which
-        // has no job: there an app's second process would flush right away and take the main one's batch.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        // wait for the next event. Opened here, the background job's flush sends it.
+        if (isProcessThatRunsJobs(context)) {
             val openBatch = "$writeKey-${prefs.getInt(fileIndexKey(writeKey), 0)}.tmp"
             runCatching { if (File(eventStream.directory, openBatch).exists()) eventStream.openOrCreate(openBatch) }
         }
@@ -46,4 +46,13 @@ internal object CustomerIOStorageProvider : StorageProvider {
             ioDispatcher = analytics.fileIODispatcher
         )
     }
+
+    /**
+     * The background job needs Android 15 and runs in the app's main process. Another process of the app must not
+     * open the batch: it can be the main one's current batch, and events either of them adds after the other sent
+     * it would be lost.
+     */
+    private fun isProcessThatRunsJobs(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            Application.getProcessName() == context.applicationInfo.processName
 }

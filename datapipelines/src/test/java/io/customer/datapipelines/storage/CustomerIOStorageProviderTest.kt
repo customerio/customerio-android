@@ -1,5 +1,6 @@
 package io.customer.datapipelines.storage
 
+import android.app.Application
 import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -33,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Segment's own SDK, which an app can run next to this one, keeps every key's batches in one shared
@@ -44,6 +46,7 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun setup(testConfig: TestConfig) {
         super.setup(testConfig)
+        givenThisIsTheMainProcess(true)
         // This SDK's own initialization, with Segment's work on the test thread and its settings answered without a network
         SDKComponent.registerSegmentCoroutineConfiguration { TestCoroutineConfiguration(UnconfinedTestDispatcher()) }
         mockHTTPClient()
@@ -59,6 +62,12 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
         }
 
         super.teardown()
+    }
+
+    private fun givenThisIsTheMainProcess(isMain: Boolean) {
+        applicationMock.applicationInfo.processName = if (isMain) Application.getProcessName() else "main.process"
+        // Each process has its own copy of the prefs, the batch index included
+        ReflectionHelpers.setStaticField(Class.forName("android.app.ContextImpl"), "sSharedPrefsCache", null)
     }
 
     private suspend fun Storage.writeFinishedAndOpenBatch(prefix: String) {
@@ -88,6 +97,19 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
 
         mainProcess.write(Storage.Constants.Events, trackEventJson("main-2"))
         mainProcess.flush() shouldBeEqualTo listOf("main-1", "main-2")
+    }
+
+    @Test
+    fun flush_givenSecondProcessStartedWhileTheMainOneHasAnOpenBatch_expectEachSendsItsOwnEvents() = runBlocking<Unit> {
+        val mainProcess = CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock)
+        mainProcess.write(Storage.Constants.Events, trackEventJson("main"))
+
+        givenThisIsTheMainProcess(false)
+        val secondProcess = CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock)
+        mainProcess.flush() shouldBeEqualTo listOf("main")
+
+        secondProcess.write(Storage.Constants.Events, trackEventJson("second"))
+        secondProcess.flush() shouldBeEqualTo listOf("second")
     }
 
     @Test

@@ -133,28 +133,34 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         return analytics.block()
     }
 
-    // The user set by the last identify, empty after a reset. Null until this process makes either call
+    // The user of the last identify, empty after a reset. Null until this process makes either call
     @Volatile
     private var currentUserId: String? = null
+
+    // Null until this process resets
+    @Volatile
+    private var currentAnonymousId: String? = null
 
     /**
      * Segment fills in an event's user on a background thread, by which time a later identify or reset may
      * have run, or an earlier one may still be waiting. This sets the user of this moment instead.
      * [enrichment] runs last, so a user it sets wins.
      */
-    private fun Analytics.withCurrentUser(enrichment: EnrichmentClosure? = null): EnrichmentClosure? {
-        // Before the first identify the user is the one saved by an earlier launch. With none, Segment still
-        // fills it in, so an event recorded just before that identify can keep going to the new user
-        val eventUserId = currentUserId ?: userId()?.ifEmpty { null } ?: return enrichment
+    private fun withCurrentUser(enrichment: EnrichmentClosure? = null): EnrichmentClosure {
+        // With no user yet Segment still fills it in, so an event recorded just before the first identify
+        // can keep going to that user
+        val eventUserId = currentUserId ?: userId()
+        val eventAnonymousId = anonymousId()
         return { event ->
-            event?.userId = eventUserId
+            event?.anonymousId = eventAnonymousId
+            eventUserId?.let { event?.userId = it }
             if (enrichment == null) event else enrichment(event)
         }
     }
 
     override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
         currentUserId = userId
-        onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy) }
+        onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
     }
 
     override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) =
@@ -172,20 +178,20 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     override fun screen(title: String) = onAnalytics(Unit) { screen(title, enrichment = withCurrentUser()) }
 
     override fun process(event: BaseEvent, enrichment: EnrichmentClosure?) =
-        onAnalytics(Unit) { process(event, enrichment) }
+        onAnalytics(Unit) { process(event, withCurrentUser(enrichment)) }
 
     override fun reset() {
         currentUserId = ""
-        onAnalytics(Unit) { reset() }
+        onAnalytics(Unit) {
+            reset()
+            currentAnonymousId = anonymousId()
+        }
     }
 
-    // Segment's own answer can still be the previous user after an identify or reset
-    override fun userId(): String? = when (val current = currentUserId) {
-        null -> onAnalytics(null) { userId() }
-        else -> current.ifEmpty { null }
-    }
+    // Segment's own answers can still be the previous user's after an identify or reset
+    override fun userId(): String? = (currentUserId ?: onAnalytics(null) { userId() })?.ifEmpty { null }
 
-    override fun anonymousId(): String = onAnalytics("") { anonymousId() }
+    override fun anonymousId(): String = currentAnonymousId ?: onAnalytics("") { anonymousId() }
 
     override fun traits(): JsonObject? = onAnalytics(null) { traits() }
 }

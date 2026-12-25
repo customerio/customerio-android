@@ -1,5 +1,7 @@
 package io.customer.datapipelines
 
+import com.segment.analytics.kotlin.core.TrackEvent
+import com.segment.analytics.kotlin.core.emptyJsonObject
 import io.customer.commontest.config.TestConfig
 import io.customer.datapipelines.handoff.gateway
 import io.customer.datapipelines.testutils.core.JUnitTest
@@ -41,6 +43,8 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
     }
 
     private fun userOf(event: String) = output.trackEvents.single { it.event == event }.userId
+
+    private fun anonymousIdOf(event: String) = output.trackEvents.single { it.event == event }.anonymousId
 
     private fun givenIdentified(userId: String) {
         sdkInstance.identify(userId)
@@ -92,6 +96,15 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
     }
 
     @Test
+    fun track_givenRightBeforeFirstLogin_expectUserStillFilledInBySegment() {
+        sdkInstance.track("event")
+        sdkInstance.identify("a")
+        newestFirst.runAll()
+
+        userOf("event") shouldBeEqualTo "a"
+    }
+
+    @Test
     fun track_givenRightAfterFirstLogin_expectUser() {
         sdkInstance.identify("a")
         sdkInstance.track("event")
@@ -111,6 +124,76 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
 
         userOf("event") shouldBeEqualTo ""
         output.identifyEvents.single().userId shouldBeEqualTo ""
+    }
+
+    @Test
+    fun events_givenLogoutThenLogin_expectNewAnonymousId() {
+        givenIdentified("a")
+        val anonymousId = sdkInstance.anonymousId
+
+        sdkInstance.track("before")
+        sdkInstance.clearIdentify()
+        val newAnonymousId = sdkInstance.anonymousId
+        sdkInstance.identify("b")
+        newestFirst.runAll()
+        sdkInstance.track("after")
+        newestFirst.runAll()
+
+        anonymousIdOf("before") shouldBeEqualTo anonymousId
+        output.identifyEvents.single().anonymousId shouldBeEqualTo newAnonymousId
+        anonymousIdOf("after") shouldBeEqualTo newAnonymousId
+        sdkInstance.anonymousId shouldBeEqualTo newAnonymousId
+    }
+
+    @Test
+    fun identify_givenRightAfterLogoutWithNoUser_expectDeviceNotDeletedFromNewUser() {
+        every { SDKComponent.android().globalPreferenceStore.getDeviceToken() } returns "token"
+        sdkInstance.registerDeviceToken("token")
+        newestFirst.runAll()
+        output.reset()
+
+        sdkInstance.clearIdentify()
+        sdkInstance.identify("b")
+        newestFirst.runAll()
+
+        userOf(EventNames.DEVICE_DELETE) shouldBeEqualTo ""
+        userOf(EventNames.DEVICE_UPDATE) shouldBeEqualTo "b"
+    }
+
+    @Test
+    fun events_givenUserSavedByEarlierLaunch_expectThatUserUntilSwitch() {
+        // Past the SDK, so it makes no identify call of its own, as after a relaunch
+        analytics.identify("saved")
+        newestFirst.runAll()
+
+        sdkInstance.track("before")
+        sdkInstance.identify("b")
+        sdkInstance.track("after")
+        newestFirst.runAll()
+
+        userOf("before") shouldBeEqualTo "saved"
+        userOf("after") shouldBeEqualTo "b"
+    }
+
+    @Test
+    fun process_givenRightAfterIdentify_expectUser() {
+        sdkInstance.identify("a")
+        // How the migration from older SDK versions deletes a replaced token
+        analytics.gateway().process(TrackEvent(emptyJsonObject, EventNames.DEVICE_DELETE))
+        newestFirst.runAll()
+
+        userOf(EventNames.DEVICE_DELETE) shouldBeEqualTo "a"
+    }
+
+    @Test
+    fun setProfileAttributes_givenTwiceWithNoUser_expectBothSent() {
+        sdkInstance.setProfileAttributes(mapOf("plan" to "free"))
+        newestFirst.runAll()
+        sdkInstance.setProfileAttributes(mapOf("plan" to "pro"))
+        newestFirst.runAll()
+
+        sdkInstance.userId shouldBeEqualTo null
+        output.identifyEvents.map { it.userId } shouldBeEqualTo listOf("", "")
     }
 
     @Test

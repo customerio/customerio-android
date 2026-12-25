@@ -722,8 +722,11 @@ class CustomerIO private constructor(
         }
 
         // Pin the token now: ContextPlugin only adds one when the event is processed, by which time
-        // a newer token may have been registered.
+        // a newer token may have been registered. With no user, pin that too: a login right behind
+        // this would otherwise have the device deleted from the new user.
+        val hasNoUser = userId == null
         val enrichmentWithToken: EnrichmentClosure = { event ->
+            if (hasNoUser) event?.userId = ""
             enrichment?.invoke(event)
             event?.putInContextUnderKey("device", "token", deviceToken)
         }

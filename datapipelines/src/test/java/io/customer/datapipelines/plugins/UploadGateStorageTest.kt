@@ -137,26 +137,21 @@ class UploadGateStorageTest : JUnit5Test() {
     }
 
     @Test
-    fun read_givenCheck_expectNoFilesAndWhatIsQueued() {
-        fun check(): QueueState {
-            gate.isNextReadCheck = true
-            flushSees() shouldBeEqualTo emptyList()
-            return gate.lastRead.value.second
-        }
-
-        check() shouldBeEqualTo QueueState.EMPTY
+    fun read_givenManyOfflineFailures_expectTheNextProcessToTryOneFileAndNotWaitLong() {
         queue += listOf("f1", "f2")
-        check() shouldBeEqualTo QueueState.HEALTHY
-        failOnce()
-        check() shouldBeEqualTo QueueState.BACKOFF
-        now += backoffs.last()
-        check() shouldBeEqualTo QueueState.RETRY
+        isOnline = false
+        repeat(5) {
+            failOnce()
+            now += backoffs.last()
+        }
+        savedCounts.distinct() shouldBeEqualTo listOf(1)
 
-        flushSees() shouldBeEqualTo listOf("f1")
-        queue.remove("f1")
-        // The retry worked, and the rest waits for a later flush
-        check() shouldBeEqualTo QueueState.BACKOFF
-        check() shouldBeEqualTo QueueState.HEALTHY
+        isOnline = true
+        val nextProcess = gate(savedFailures = 1)
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo "f1"
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo ""
+        // The job's second retry comes 120 s after its first run
+        backoffs.last() shouldBeEqualTo 60_000L
     }
 
     @Test

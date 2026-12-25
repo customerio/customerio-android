@@ -174,11 +174,14 @@ class BackgroundFlushIntegrationTest : IntegrationTest() {
         val realLifecycle = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
         realLifecycle.currentState = Lifecycle.State.CREATED
 
-        // Tracks Application Installed during setup
-        setupSdk(trackLifecycleEvents = true)
-        sdkInstance.track("from Application.onCreate")
+        try {
+            // Tracks Application Installed during setup
+            setupSdk(trackLifecycleEvents = true)
+            sdkInstance.track("from Application.onCreate")
+        } finally {
+            realLifecycle.currentState = Lifecycle.State.INITIALIZED
+        }
 
-        realLifecycle.currentState = Lifecycle.State.INITIALIZED
         verify(exactly = 0) { workManagerProvider.getWorkManagerIfInitialized() }
     }
 

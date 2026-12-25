@@ -49,18 +49,17 @@ internal class CustomerIOEventPipeline(
 
     /**
      * Flushes and returns what the flush found queued. A flush starts once the uploads of the one before
-     * it have ended, so the answer also tells how those went. With [isCheck] it uploads nothing itself.
+     * it have ended, so the answer also tells how those went.
      */
-    suspend fun flushAndCheckQueue(isCheck: Boolean): QueueState {
+    suspend fun flushAndCheckQueue(): QueueState {
         val gate = checkNotNull(gate).value
-        if (isCheck) gate.isNextReadCheck = true
         val (earlierRead, _) = gate.lastRead.value
         flush()
         return gate.lastRead.first { (read, _) -> read > earlierRead }.second
     }
 }
 
-/** What a flush found queued: nothing, batches it can send, batches that have to wait, or one it can retry. */
+/** What a flush found queued: nothing, batches it sends, batches held by the backoff, or one it retries. */
 internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
 
 /**
@@ -94,10 +93,6 @@ internal class UploadGateStorage(
     private var lastSavedFailures = savedFailures
     private var nextAttemptAtMillis = 0L
 
-    /** Makes the next read hand out no files, so its flush uploads nothing and only [lastRead] changes. */
-    @Volatile
-    var isNextReadCheck = false
-
     /** The number of times the queue was read, and what the last read found. */
     val lastRead = MutableStateFlow(0 to QueueState.EMPTY)
 
@@ -119,15 +114,8 @@ internal class UploadGateStorage(
             now < nextAttemptAtMillis && !isBackOnline -> QueueState.BACKOFF
             else -> QueueState.RETRY
         }
-        val (readCount, stateBefore) = lastRead.value
-        if (isNextReadCheck) {
-            isNextReadCheck = false
-            handedOut = emptySet()
-            // Right after a retry that worked, the rest still waits for a later flush
-            val isRecovering = state == QueueState.HEALTHY && stateBefore == QueueState.RETRY
-            lastRead.value = readCount + 1 to if (isRecovering) QueueState.BACKOFF else state
-            return ""
-        }
+        // Before the counts below are saved, as an offline attempt is saved differently
+        if (state == QueueState.HEALTHY || state == QueueState.RETRY) wasOnlineAtHandOut = isOnline
         val allowed = when (state) {
             QueueState.EMPTY, QueueState.BACKOFF -> emptyList()
             QueueState.HEALTHY -> files
@@ -143,8 +131,7 @@ internal class UploadGateStorage(
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now
-        if (allowed.isNotEmpty()) wasOnlineAtHandOut = isOnline
-        lastRead.value = readCount + 1 to state
+        lastRead.value = lastRead.value.first + 1 to state
         return allowed.joinToString(",")
     }
 
@@ -169,7 +156,9 @@ internal class UploadGateStorage(
         onBackoff(delay)
     }
 
-    private fun save(count: Int) {
+    private fun save(failures: Int) {
+        // Offline failures count as one for the next process, so it still tries one file first but waits no longer
+        val count = if (wasOnlineAtHandOut) failures else min(failures, 1)
         if (count == lastSavedFailures) return
         lastSavedFailures = count
         onFailuresChanged(count)

@@ -137,13 +137,32 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     }
 
     @Test
-    fun doWork_givenAppReopenedBeforeTheJobStarts_expectNoUpload() = runTest {
+    fun doWork_givenTheAppsOwnRetryJustWorked_expectTheRestSentInTheSameRun() = runTest {
+        isServerUp = false
+        listOf("e1", "e2", "e3").forEach {
+            sdkInstance.track(it)
+            analytics.flush()
+        }
+        now += 40_000
+        isServerUp = true
+        analytics.flush()
+        uploaded.size shouldBeEqualTo 1
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded.sorted() shouldBeEqualTo listOf("e1", "e2", "e3")
+    }
+
+    @Test
+    fun doWork_givenAppReopenedBeforeTheJobStarts_expectItToEndAtOnceWithoutUploading() = runTest {
         sdkInstance.track("e1")
+        analytics.setRunning(false)
         givenProcessInForeground()
 
         runJob() shouldBeEqualTo Result.success()
 
         uploadAttempts shouldBeEqualTo 0
+        currentTime shouldBeEqualTo 0
     }
 
     @Test

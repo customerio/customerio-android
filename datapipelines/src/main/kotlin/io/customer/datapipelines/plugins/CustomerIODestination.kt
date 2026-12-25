@@ -134,8 +134,7 @@ class CustomerIODestination : DestinationPlugin(), VersionedPlugin, Subscriber {
     }
 
     /** See [CustomerIOEventPipeline.flushAndCheckQueue]. */
-    internal suspend fun flushAndCheckQueue(isCheck: Boolean = false): QueueState =
-        pipeline?.flushAndCheckQueue(isCheck) ?: QueueState.EMPTY
+    internal suspend fun flushAndCheckQueue(): QueueState = pipeline?.flushAndCheckQueue() ?: QueueState.EMPTY
 
     override fun version(): String {
         return Constants.LIBRARY_VERSION

@@ -93,19 +93,20 @@ internal class BackgroundFlushWorker(
             logger.logBackgroundFlushSkipped()
             return Result.success()
         }
+        // The app was opened before the job started. There the periodic flush sends the queue.
+        if (isAppInForeground()) return Result.success()
         logger.logBackgroundFlushStarted()
         SDKComponent.backgroundFlushScheduler?.onJobStarted()
 
         val state = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
             analytics.awaitHeldEvents()
-            // The app's own flush may be under way, so this first waits for it and looks at what it left
-            var state = destination.flushAndCheckQueue(isCheck = true)
-            while ((state == QueueState.HEALTHY || state == QueueState.RETRY) && !isAppInForeground()) {
+            var state: QueueState
+            // Each flush waits for the one before it, the app's own included, so it sends only what that one left
+            do {
                 state = destination.flushAndCheckQueue()
-            }
+            } while ((state == QueueState.HEALTHY || state == QueueState.RETRY) && !isAppInForeground())
             state
         }
-        // In the foreground the periodic flush takes over again
         val isDone = state == QueueState.EMPTY || isAppInForeground()
         logger.logBackgroundFlushFinished(isDone)
         return if (isDone || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()

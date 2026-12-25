@@ -10,6 +10,7 @@ import com.segment.analytics.kotlin.core.HTTPClient
 import com.segment.analytics.kotlin.core.Storage
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.core.RobolectricTest
+import io.customer.commontest.util.DispatchersProviderStub
 import io.customer.datapipelines.di.registerSegmentCoroutineConfiguration
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.flush
@@ -21,6 +22,7 @@ import io.customer.datapipelines.util.BackgroundFlushWorker
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.CustomerIOConfigBuilder
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.every
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
@@ -116,6 +118,7 @@ class CustomerIOStorageProviderTest : RobolectricTest() {
     fun backgroundJob_givenBatchLeftOpenByAnEarlierProcess_expectItUploaded() = runTest {
         CustomerIOStorageProvider.storageFor(CUSTOMER_IO_KEY, applicationMock).write(Storage.Constants.Events, trackEventJson("earlier"))
         givenProcessWithNoScreen()
+        SDKComponent.overrideDependency<DispatchersProvider>(DispatchersProviderStub())
         val uploads = mutableListOf<ByteArrayOutputStream>()
         every { anyConstructed<HTTPClient>().upload(any()) } answers {
             object : Connection(mockk<HttpURLConnection>(relaxed = true), null, ByteArrayOutputStream().also { uploads += it }) {}

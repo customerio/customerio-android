@@ -5,6 +5,9 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Process
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ProcessLifecycleOwner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowNetworkCapabilities
@@ -23,6 +26,11 @@ private fun givenProcessImportance(importance: Int) {
 }
 
 fun givenProcessInForeground() = givenProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+
+/** Moves the process lifecycle, which outlives a test: a test that opens the app has to close it again. */
+fun givenAppOpen(isOpen: Boolean) {
+    (ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry).currentState = if (isOpen) Lifecycle.State.STARTED else Lifecycle.State.CREATED
+}
 
 fun givenProcessWithNoScreen() = givenProcessImportance(ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE)
 

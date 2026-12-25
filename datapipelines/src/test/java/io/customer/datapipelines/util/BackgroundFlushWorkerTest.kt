@@ -8,14 +8,17 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.HTTPClient
 import io.customer.commontest.config.TestConfig
+import io.customer.commontest.util.DispatchersProviderStub
 import io.customer.datapipelines.testutils.core.IntegrationTest
 import io.customer.datapipelines.testutils.core.testConfiguration
+import io.customer.datapipelines.testutils.utils.givenAppOpen
 import io.customer.datapipelines.testutils.utils.givenConnection
 import io.customer.datapipelines.testutils.utils.givenProcessInForeground
 import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
 import io.customer.datapipelines.testutils.utils.setRunning
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.util.Clock
+import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -53,6 +56,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
                 diGraph {
                     sdk {
                         overrideDependency<BackgroundFlushScheduler>(scheduler)
+                        overrideDependency<DispatchersProvider>(DispatchersProviderStub())
                         overrideDependency<Clock>(mockk { every { elapsedRealtime() } answers { now } })
                     }
                 }
@@ -72,6 +76,13 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
                 }
             }
         }
+    }
+
+    override fun teardown() {
+        // First, or closing the app uploads again and calls onUploaded
+        analytics.shutdown()
+        givenAppOpen(false)
+        super.teardown()
     }
 
     private suspend fun runJob(runAttemptCount: Int = 0): Result =
@@ -165,7 +176,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     fun doWork_givenAppReopenedBeforeTheJobStarts_expectItToEndAtOnceWithoutUploading() = runTest {
         sdkInstance.track("e1")
         analytics.setRunning(false)
-        givenProcessInForeground()
+        givenAppOpen(true)
 
         runJob() shouldBeEqualTo Result.success()
 
@@ -177,9 +188,19 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     fun doWork_givenAppReopenedWhileSending_expectNoMoreUploads() = runTest {
         sdkInstance.track("e1")
         onUploaded = {
-            givenProcessInForeground()
+            givenAppOpen(true)
             sdkInstance.track("e2")
         }
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenOsReportsForegroundWithNoScreenOpen_expectEventsSent() = runTest {
+        sdkInstance.track("e1")
+        givenProcessInForeground()
 
         runJob() shouldBeEqualTo Result.success()
 

@@ -84,6 +84,10 @@ internal class BackgroundFlushWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    // The periodic flush uses the same check, so the job leaves the queue only to a running one. The OS alone isn't
+    // enough here: it also reports the foreground with no screen open, such as while the launcher shows the app's widget.
+    private val foregroundState: AppForegroundState = ProcessLifecycleForegroundState()
+
     override suspend fun doWork(): Result {
         val logger = SDKComponent.dataPipelinesLogger
         // Null when WorkManager started the process and the app sets up the SDK from JavaScript or Dart
@@ -94,7 +98,7 @@ internal class BackgroundFlushWorker(
             return Result.success()
         }
         // The app was opened before the job started. There the periodic flush sends the queue.
-        if (isAppInForeground()) return Result.success()
+        if (foregroundState.isInForeground()) return Result.success()
         logger.logBackgroundFlushStarted()
 
         val state = withTimeoutOrNull(SEND_TIMEOUT_MILLIS) {
@@ -109,10 +113,10 @@ internal class BackgroundFlushWorker(
             // Each flush waits for the one before it, the app's own included, so it sends only what that one left
             do {
                 state = destination.flushAndCheckQueue()
-            } while ((state == QueueState.HEALTHY || state == QueueState.RETRY) && !isAppInForeground())
+            } while ((state == QueueState.HEALTHY || state == QueueState.RETRY) && !foregroundState.isInForeground())
             state
         }
-        val isDone = state == QueueState.EMPTY || isAppInForeground()
+        val isDone = state == QueueState.EMPTY || foregroundState.isInForeground()
         logger.logBackgroundFlushFinished(isDone)
         return if (isDone || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
     }

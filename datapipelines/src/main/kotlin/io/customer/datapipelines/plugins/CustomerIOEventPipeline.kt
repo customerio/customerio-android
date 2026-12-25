@@ -69,8 +69,8 @@ internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
  * left the queue, every upload failed, so:
  * - flushes see no files until the backoff ends, then one queued file;
  * - once a flush gets a file out, flushes see every file again;
- * - the backoff ends early if the phone was offline for the last attempt and is online now. A failure with a
- *   connection means the server is down or its host is blocked, so then the backoff always holds.
+ * - if the phone was offline for the last attempt and is online now, the backoff ends early and starts over. A
+ *   failure with a connection means the server is down or its host is blocked, so then the backoff always holds.
  * A flush that starts failing still tries every file once; the backoff starts after it.
  * [savedFailures] carries the failure count across app restarts: when it's above 0, the first
  * flush sends one file instead of the whole queue. While failing, the count is saved before each
@@ -112,10 +112,11 @@ internal class UploadGateStorage(
 
         val now = clock.elapsedRealtime()
         val isOnline = isOnline()
+        val isBackOnline = isOnline && !wasOnlineAtHandOut
         val state = when {
             files.isEmpty() -> QueueState.EMPTY
             consecutiveFailures == 0 -> QueueState.HEALTHY
-            now < nextAttemptAtMillis && (wasOnlineAtHandOut || !isOnline) -> QueueState.BACKOFF
+            now < nextAttemptAtMillis && !isBackOnline -> QueueState.BACKOFF
             else -> QueueState.RETRY
         }
         val (readCount, stateBefore) = lastRead.value
@@ -132,14 +133,17 @@ internal class UploadGateStorage(
             QueueState.HEALTHY -> files
             // Any queued file, so one batch the server keeps failing can't hold back the rest
             // Saved as failed before the retry, so a process killed before the next flush keeps it
-            QueueState.RETRY -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
+            QueueState.RETRY -> listOf(files.random(random)).also {
+                if (isBackOnline) consecutiveFailures = 0
+                save(consecutiveFailures + 1)
+            }
         }
         DataPipelinesLogTail.decision("upload.gate") {
             listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to state.name.lowercase())
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now
-        wasOnlineAtHandOut = isOnline
+        if (allowed.isNotEmpty()) wasOnlineAtHandOut = isOnline
         lastRead.value = readCount + 1 to state
         return allowed.joinToString(",")
     }
@@ -152,7 +156,6 @@ internal class UploadGateStorage(
     }
 
     private fun onSuccess() {
-        if (consecutiveFailures == 0) return
         consecutiveFailures = 0
         save(0)
     }

@@ -93,17 +93,47 @@ class UploadGateStorageTest : JUnit5Test() {
     }
 
     @Test
-    fun read_givenOfflineForTheFailedAttemptAndOnlineNow_expectOneFileBeforeTheBackoffEnds() {
+    fun read_givenOfflineForTheLastAttemptsAndOnlineNow_expectOneFileBeforeTheBackoffEnds() {
         queue += listOf("f1", "f2")
         isOnline = false
+        repeat(4) {
+            failOnce()
+            now += backoffs.last()
+        }
         failOnce()
         flushSees() shouldBeEqualTo emptyList()
 
         isOnline = true
-
         flushSees() shouldBeEqualTo listOf("f1")
-        // That one failed with a connection, so the backoff holds from here
+
+        // That one failed with a connection, so the backoff holds, from its first delay
         flushSees() shouldBeEqualTo emptyList()
+        backoffs.last() shouldBeEqualTo 30_000L
+    }
+
+    @Test
+    fun read_givenFailureWhileOnlineThenOfflineForAMoment_expectBackoffKept() {
+        queue += "f1"
+        failOnce()
+
+        isOnline = false
+        flushSees() shouldBeEqualTo emptyList()
+        isOnline = true
+        flushSees() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun read_givenOfflineThenUploadedOnceOnline_expectEveryFileAndNoSavedFailures() {
+        queue += listOf("f1", "f2", "f3")
+        isOnline = false
+        failOnce()
+
+        isOnline = true
+        flushSees() shouldBeEqualTo listOf("f1")
+        queue.remove("f1")
+
+        flushSees() shouldBeEqualTo listOf("f2", "f3")
+        savedCounts.last() shouldBeEqualTo 0
     }
 
     @Test

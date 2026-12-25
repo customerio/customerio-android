@@ -1,5 +1,6 @@
 package io.customer.datapipelines.plugins
 
+import com.segment.analytics.kotlin.android.plugins.AndroidContextPlugin
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.BaseEvent
 import com.segment.analytics.kotlin.core.System
@@ -73,14 +74,21 @@ internal class StartupEventQueue : Plugin, Subscriber {
 /**
  * Puts [StartupEventQueue] in place of Segment's [StartupQueue]. Call it before any event is tracked.
  *
- * [UserInfoPlugin] is added again to stay behind the queue, so a held identify changes the user only once it's sent.
- * The other plugins ahead of the queue only fill in the event's context, which is reset when a held event is sent.
+ * The two plugins that ran behind Segment's queue are moved behind this one, in the same order:
+ * - [UserInfoPlugin], so a held identify changes the user only once it's sent. It sets the user on an event, so it has
+ *   to stay ahead of slow plugins: events run in parallel, and one could otherwise pass the identify recorded before it.
+ * - [AndroidContextPlugin], which is slow, as it asks the OS about the network for every event.
  */
 internal fun Analytics.replaceStartupQueue() {
     find(StartupQueue::class)?.let { remove(it) }
     add(StartupEventQueue())
-    find(UserInfoPlugin::class)?.let { plugin ->
+    listOfNotNull(find(UserInfoPlugin::class), find(AndroidContextPlugin::class)).forEach { plugin ->
         remove(plugin)
-        add(plugin)
+        add(AlreadySetUp(plugin))
     }
+}
+
+/** Moves a plugin without setting it up again: [AndroidContextPlugin] could pick a second device id on a first launch. */
+internal class AlreadySetUp(val plugin: Plugin) : Plugin by plugin {
+    override fun setup(analytics: Analytics) = Unit
 }

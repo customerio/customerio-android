@@ -1,6 +1,7 @@
 package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Analytics
+import com.segment.analytics.kotlin.core.HTTPClient
 import com.segment.analytics.kotlin.core.System
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.emptyJsonObject
@@ -11,6 +12,8 @@ import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
 import io.customer.datapipelines.testutils.utils.createTestAnalyticsInstance
 import io.customer.datapipelines.testutils.utils.trackEvents
+import io.mockk.every
+import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +58,18 @@ class StartupEventQueueTest : JUnitTest() {
 
         sentEvents shouldBeEqualTo names
         output.trackEvents.map { it.context.getString("held") } shouldBeEqualTo names
+    }
+
+    @Test
+    fun track_givenSettingsRequestFails_expectHeldEventSent() {
+        every { anyConstructed<HTTPClient>().settings(any()) } throws IOException("offline")
+        val analytics = startAnalytics()
+        analytics.track("held")
+        sentEvents.shouldBeEmpty()
+
+        settingsReturn()
+
+        sentEvents shouldBeEqualTo listOf("held")
     }
 
     @Test

@@ -13,6 +13,7 @@ import com.segment.analytics.kotlin.core.platform.plugins.UserInfoPlugin
 import io.customer.commontest.core.RobolectricTest
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.config.ScreenView
+import io.customer.datapipelines.plugins.AlreadySetUp
 import io.customer.datapipelines.plugins.StartupEventQueue
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.utils.mockHTTPClient
@@ -63,7 +64,7 @@ class CreateAnalyticsTest : RobolectricTest() {
         configuration = configuration,
         requestFactoryType = configuration.requestFactory::class.java,
         dispatcherTypes = listOf(analyticsDispatcher, networkIODispatcher, fileIODispatcher).map { it::class.java },
-        pluginTypes = findAll(Plugin::class).map { it::class.java },
+        pluginTypes = findAll(Plugin::class).map { ((it as? AlreadySetUp)?.plugin ?: it)::class.java },
         batchFolder = batchFolder()
     )
 
@@ -103,11 +104,12 @@ class CreateAnalyticsTest : RobolectricTest() {
             storageProvider = expected.configuration.storageProvider
         ) shouldBeEqualTo expected.configuration
         actual.dispatcherTypes shouldBeEqualTo expected.dispatcherTypes
-        // This SDK's start-up queue goes right before UserInfoPlugin, which has to stay behind it
+        // This SDK's start-up queue takes the place of Segment's. The plugins that depend on the order keep it: the
+        // user is set behind the queue, and before the slow AndroidContextPlugin
         expected.pluginTypes.take(4) shouldBeEqualTo
             listOf(StartupQueue::class, SegmentContextPlugin::class, UserInfoPlugin::class, AndroidContextPlugin::class).map { it.java }
         actual.pluginTypes shouldBeEqualTo
-            listOf(SegmentContextPlugin::class, AndroidContextPlugin::class, StartupEventQueue::class, UserInfoPlugin::class).map { it.java } +
+            listOf(SegmentContextPlugin::class, StartupEventQueue::class, UserInfoPlugin::class, AndroidContextPlugin::class).map { it.java } +
             expected.pluginTypes.drop(4)
     }
 

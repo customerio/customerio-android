@@ -63,6 +63,12 @@ class CustomerIOWorkManagerProvider(
         }
     }
 
+    /**
+     * WorkManager as the host app set it up, or null when it hasn't. Unlike [getWorkManager], this never
+     * initializes it for the app, which would crash an app that initializes WorkManager itself later.
+     */
+    fun getWorkManagerIfInitialized(): WorkManager? = runCatching { WorkManager.getInstance(context) }.getOrNull()
+
     internal companion object {
         private const val TAG = "WorkManager"
     }

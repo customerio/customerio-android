@@ -8,11 +8,14 @@ import com.segment.analytics.kotlin.core.platform.plugins.logger.log
 import com.segment.analytics.kotlin.core.platform.policies.FlushPolicy
 import io.customer.datapipelines.di.uploadFailureStore
 import io.customer.datapipelines.handoff.DataPipelinesLogTail
+import io.customer.datapipelines.util.isOnline
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.util.Clock
 import kotlin.math.min
 import kotlin.random.Random
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * Segment's [EventPipeline], with its view of queued batch files gated by [UploadGateStorage]
@@ -27,7 +30,7 @@ internal class CustomerIOEventPipeline(
 ) : EventPipeline(analytics, logTag, apiKey, flushPolicies, apiHost) {
     // Segment 1.25+ reads storage from EventPipeline's constructor, before this class's fields are
     // set, so until then the getter returns Segment's own storage. A plain lazy override throws there.
-    private val gate: Lazy<Storage>? = lazy {
+    private val gate: Lazy<UploadGateStorage>? = lazy {
         val failureStore = SDKComponent.uploadFailureStore
         UploadGateStorage(
             analytics.storage,
@@ -36,20 +39,37 @@ internal class CustomerIOEventPipeline(
             onFailuresChanged = { failureStore.setFailureCount(apiKey, it) },
             onBackoff = { delayMillis ->
                 analytics.log("$logTag no batch uploaded, next attempt ${delayMillis / 1000} s after that one")
-            }
+            },
+            isOnline = { SDKComponent.android().applicationContext.isOnline() }
         )
     }
 
     override val storage: Storage
         get() = gate?.value ?: super.storage
+
+    /**
+     * Flushes and returns what the flush found queued. A flush starts once the uploads of the one before
+     * it have ended, so the answer also tells how those went.
+     */
+    suspend fun flushAndCheckQueue(): QueueState {
+        val gate = checkNotNull(gate).value
+        val (earlierRead, _) = gate.lastRead.value
+        flush()
+        return gate.lastRead.first { (read, _) -> read > earlierRead }.second
+    }
 }
+
+/** What a flush found queued: nothing, batches it sends, batches held by the backoff, or one it retries. */
+internal enum class QueueState { EMPTY, HEALTHY, BACKOFF, RETRY }
 
 /**
  * Forwards everything to [storage] except the list of queued batch files, which the pipeline
  * reads once per flush and then tries to upload in full. If none of the files a flush was given
  * left the queue, every upload failed, so:
  * - flushes see no files until the backoff ends, then one queued file;
- * - once a flush gets a file out, flushes see every file again.
+ * - once a flush gets a file out, flushes see every file again;
+ * - if the phone was offline for the last attempt and is online now, the backoff ends early and starts over. A
+ *   failure with a connection means the server is down or its host is blocked, so then the backoff always holds.
  * A flush that starts failing still tries every file once; the backoff starts after it.
  * [savedFailures] carries the failure count across app restarts: when it's above 0, the first
  * flush sends one file instead of the whole queue. While failing, the count is saved before each
@@ -62,14 +82,19 @@ internal class UploadGateStorage(
     savedFailures: Int = 0,
     private val onFailuresChanged: (count: Int) -> Unit = {},
     private val random: Random = Random.Default,
-    private val onBackoff: (delayMillis: Long) -> Unit = {}
+    private val onBackoff: (delayMillis: Long) -> Unit = {},
+    private val isOnline: () -> Boolean = { true }
 ) : Storage by storage {
     // Only read and written by the pipeline's upload loop, one flush at a time
     private var handedOut: Set<String> = emptySet()
     private var handedOutAtMillis = 0L
+    private var wasOnlineAtHandOut = true
     private var consecutiveFailures = savedFailures
     private var lastSavedFailures = savedFailures
     private var nextAttemptAtMillis = 0L
+
+    /** The number of times the queue was read, and what the last read found. */
+    val lastRead = MutableStateFlow(0 to QueueState.EMPTY)
 
     override fun read(key: Storage.Constants): String? {
         val value = storage.read(key)
@@ -81,25 +106,32 @@ internal class UploadGateStorage(
         }
 
         val now = clock.elapsedRealtime()
-        val allowed = when {
-            consecutiveFailures == 0 -> files
-            now < nextAttemptAtMillis -> emptyList()
+        val isOnline = isOnline()
+        val isBackOnline = isOnline && !wasOnlineAtHandOut
+        val state = when {
+            files.isEmpty() -> QueueState.EMPTY
+            consecutiveFailures == 0 -> QueueState.HEALTHY
+            now < nextAttemptAtMillis && !isBackOnline -> QueueState.BACKOFF
+            else -> QueueState.RETRY
+        }
+        // Before the counts below are saved, as an offline attempt is saved differently
+        if (state == QueueState.HEALTHY || state == QueueState.RETRY) wasOnlineAtHandOut = isOnline
+        val allowed = when (state) {
+            QueueState.EMPTY, QueueState.BACKOFF -> emptyList()
+            QueueState.HEALTHY -> files
             // Any queued file, so one batch the server keeps failing can't hold back the rest
             // Saved as failed before the retry, so a process killed before the next flush keeps it
-            files.isNotEmpty() -> listOf(files.random(random)).also { save(consecutiveFailures + 1) }
-            else -> emptyList()
+            QueueState.RETRY -> listOf(files.random(random)).also {
+                if (isBackOnline) consecutiveFailures = 0
+                save(consecutiveFailures + 1)
+            }
         }
         DataPipelinesLogTail.decision("upload.gate") {
-            val why = when {
-                files.isEmpty() -> "empty"
-                consecutiveFailures == 0 -> "healthy"
-                allowed.isEmpty() -> "backoff"
-                else -> "retry"
-            }
-            listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to why)
+            listOf("queued" to files.size.toString(), "allowed" to allowed.size.toString(), "why" to state.name.lowercase())
         }
         handedOut = allowed.toSet()
         handedOutAtMillis = now
+        lastRead.value = lastRead.value.first + 1 to state
         return allowed.joinToString(",")
     }
 
@@ -111,7 +143,6 @@ internal class UploadGateStorage(
     }
 
     private fun onSuccess() {
-        if (consecutiveFailures == 0) return
         consecutiveFailures = 0
         save(0)
     }
@@ -125,7 +156,9 @@ internal class UploadGateStorage(
         onBackoff(delay)
     }
 
-    private fun save(count: Int) {
+    private fun save(failures: Int) {
+        // Offline failures count as one for the next process, so it still tries one file first but waits no longer
+        val count = if (wasOnlineAtHandOut) failures else min(failures, 1)
         if (count == lastSavedFailures) return
         lastSavedFailures = count
         onFailuresChanged(count)

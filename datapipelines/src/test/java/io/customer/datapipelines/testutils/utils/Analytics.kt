@@ -5,6 +5,7 @@ import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.HTTPClient
+import com.segment.analytics.kotlin.core.System
 import com.segment.analytics.kotlin.core.platform.Plugin
 import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
@@ -21,9 +22,11 @@ import java.net.HttpURLConnection
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import sovran.kotlin.Action
 import sovran.kotlin.Store
 
 val settingsDefault = """
@@ -103,4 +106,16 @@ fun Analytics.useTestStartupQueue() {
 fun Analytics.clearPersistentStorage() {
     val writeKey = configuration.writeKey
     File("/tmp/analytics-kotlin/$writeKey").deleteRecursively()
+}
+
+/** Pauses event processing, as Segment does while its settings request is pending, or resumes it. */
+fun Analytics.setRunning(running: Boolean) {
+    analyticsScope.launch(analyticsDispatcher) {
+        store.dispatch(
+            object : Action<System> {
+                override fun reduce(state: System) = state.copy(running = running)
+            },
+            System::class
+        )
+    }
 }

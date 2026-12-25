@@ -12,6 +12,7 @@ internal class DataPipelinesLogger(private val logger: Logger) {
     companion object {
         const val INIT_TAG = "Init"
         const val PUSH_TAG = "Push"
+        const val BACKGROUND_FLUSH_TAG = "BackgroundFlush"
     }
 
     fun coreSdkInitStart() {
@@ -55,6 +56,19 @@ internal class DataPipelinesLogger(private val logger: Logger) {
             tag = INIT_TAG,
             message = "CustomerIO ${module.moduleName} module is initialized and ready to use"
         )
+    }
+
+    fun logBackgroundFlushStarted() {
+        logger.debug(tag = BACKGROUND_FLUSH_TAG, message = "Background job started, sending queued events")
+    }
+
+    fun logBackgroundFlushFinished(isSent: Boolean) {
+        val outcome = if (isSent) "finished" else "couldn't send every queued event"
+        logger.debug(tag = BACKGROUND_FLUSH_TAG, message = "Background job $outcome")
+    }
+
+    fun logBackgroundFlushSkipped() {
+        logger.debug(tag = BACKGROUND_FLUSH_TAG, message = "Background job skipped, SDK is not set up in this process. Queued events wait for the next launch")
     }
 
     //region Push

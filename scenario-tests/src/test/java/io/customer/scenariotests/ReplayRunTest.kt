@@ -1,5 +1,7 @@
 package io.customer.scenariotests
 
+import io.customer.scenariotests.geofence.GeofenceReplayRunner
+import io.customer.scenariotests.geofence.GeofenceScenarioLoader
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -34,6 +36,7 @@ class ReplayRunTest(private val scenarioName: String, private val rep: Int, priv
     @Test
     fun replay() {
         assumeTrue("runs only in a process of its own, started by ReplayFileTest", file != null)
+        if (ScenarioFiles.module == GeofenceScenarioLoader.MODULE) return replayGeofence(checkNotNull(file))
         val fileScenario = runCatching { ScenarioFiles.load(checkNotNull(file)) }.getOrElse { error ->
             ResultRows.append(scenarioName, rep, listOf("unreadable: ${error.message}"), "none")
             throw error
@@ -52,6 +55,28 @@ class ReplayRunTest(private val scenarioName: String, private val rep: Int, priv
         ResultRows.dump(scenarioName, rep, emitted, result.uploadMode)
         ResultRows.storage(scenarioName, rep, result.storage)
         if (ParityNetwork.isOn) ParityRecords.write(scenarioName, rep, result.network, result.emitted)
+    }
+
+    /** A geofence scenario (`REPLAY_MODULE=geofence`): the same row and dump, from [GeofenceReplayRunner]; the hash covers the markers and the SDK's `io=out` records. */
+    private fun replayGeofence(file: File) {
+        val scenario = runCatching { GeofenceScenarioLoader.load(file) }.getOrElse { error ->
+            ResultRows.append(scenarioName, rep, listOf("unreadable: ${error.message}"), "none")
+            throw error
+        }
+        val result = try {
+            GeofenceReplayRunner(RuntimeEnvironment.getApplication()).run(scenario)
+        } catch (error: Throwable) {
+            ResultRows.append(scenarioName, rep, listOf("run threw ${error.javaClass.simpleName}: ${error.message}"), "none")
+            throw error
+        }
+        println("geofence run: ${result.stepCount} steps in ${result.elapsedMs} ms")
+        val emitted = OutputMutation.fromEnvironment()?.apply(result.emitted) ?: result.emitted
+        val text = emitted.filter { it.isMarker || it.io == "out" }.joinToString("\n") { record ->
+            "${record.ev}|${record.io}|" + record.fields.toSortedMap().entries.joinToString(" ") { "${it.key}=${it.value}" }
+        }
+        val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+        ResultRows.append(scenarioName, rep, result.notes, hash)
+        ResultRows.dump(scenarioName, rep, emitted, "none")
     }
 
     /**

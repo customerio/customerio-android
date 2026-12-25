@@ -1,4 +1,5 @@
 import io.customer.android.Dependencies
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 // The data-pipelines scenario suite: tests only, never published. It consumes the SDK modules as
 // dependencies, the way an app does, so the compiler holds it to their public and internal API.
@@ -14,7 +15,22 @@ android {
     namespace 'io.customer.scenariotests'
 }
 
+// The geofence adapter drives geofence's internal seams (registrar, API service, pipeline), which
+// Kotlin's `internal` keeps to the geofence module. Friend paths let this test module see them, as
+// geofence's own test source set does; never published. They name AGP's build output, so an AGP
+// upgrade that moves it breaks this compile (fix the two paths below).
+def geofenceFriends = [
+        "geofence/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar",
+        "geofence/build/tmp/kotlin-classes/debug",
+].collect { rootProject.file(it).absolutePath }.join(",")
+tasks.withType(KotlinCompile).configureEach {
+    if (name.contains("UnitTest")) {
+        compilerOptions.freeCompilerArgs.add("-Xfriend-paths=$geofenceFriends")
+    }
+}
+
 dependencies {
+    testImplementation project(':geofence')
     testImplementation project(':datapipelines')
     testImplementation project(':messagingpush')
     testImplementation Dependencies.workManagerTesting

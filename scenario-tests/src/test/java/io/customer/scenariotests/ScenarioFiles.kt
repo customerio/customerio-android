@@ -17,6 +17,9 @@ import kotlinx.serialization.json.longOrNull
  */
 object ScenarioFiles {
     const val MODULE = "datapipelines"
+
+    /** The module this run replays: `REPLAY_MODULE`, default [MODULE]; `geofence` for geofence's scenario files. */
+    val module: String = System.getenv("REPLAY_MODULE")?.takeIf { it.isNotBlank() } ?: MODULE
     const val SUFFIX = ".scenario.ndjson"
     const val PLATFORM = "android"
     private const val ANY = "any"
@@ -38,7 +41,7 @@ object ScenarioFiles {
     }
 
     /**
-     * This suite's files in [dir]: module `datapipelines`, platform `android` or `any`. A file whose
+     * This suite's files in [dir]: module [module], platform `android` or `any`. A file whose
      * header can't be read is kept, so the run fails on it by name instead of dropping it.
      */
     fun discover(dir: File? = root): List<File> {
@@ -47,7 +50,7 @@ object ScenarioFiles {
             val header = runCatching { header(file) }.getOrNull() ?: return@filter true
             val module = (header["module"] as? JsonPrimitive)?.contentOrNull
             val platform = (header["platform"] as? JsonPrimitive)?.contentOrNull
-            module == MODULE && platform in setOf(PLATFORM, ANY)
+            module == this.module && platform in setOf(PLATFORM, ANY)
         }
     }
 

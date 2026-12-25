@@ -1,14 +1,20 @@
 package io.customer.datapipelines.handoff
 
 import com.segment.analytics.kotlin.core.Analytics
+import com.segment.analytics.kotlin.core.TrackEvent
+import com.segment.analytics.kotlin.core.emptyJsonObject
+import com.segment.analytics.kotlin.core.platform.EnrichmentClosure
 import io.customer.commontest.core.JUnit5Test
 import io.customer.datapipelines.testutils.extensions.registerSegmentGatewayFactory
 import io.customer.sdk.core.di.SDKComponent
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.amshove.kluent.shouldBe
+import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
 
@@ -28,6 +34,62 @@ class SegmentGatewayTest : JUnit5Test() {
         verify(exactly = 1) { analytics.track("event", properties, any()) }
         verify(exactly = 1) { analytics.screen("screen", enrichment = any()) }
         verify(exactly = 1) { analytics.reset() }
+    }
+
+    @Test
+    fun track_givenDuringReset_expectUserAndAnonymousIdOfOneSession() {
+        val analytics = mockk<Analytics>(relaxed = true)
+        val sessions = analytics.captureSessions()
+        var anonymousId = "old"
+        every { analytics.anonymousId() } answers { anonymousId }
+        val gateway = analytics.gateway()
+        gateway.identify("user", emptyJsonObject, JsonObject.serializer())
+        // Before and after Segment changes the anonymous id
+        every { analytics.reset() } answers {
+            gateway.track("event")
+            anonymousId = "new"
+            gateway.track("event")
+        }
+
+        gateway.reset()
+        gateway.track("event")
+
+        sessions() shouldBeEqualTo listOf("user" to "old", "user" to "old", "" to "new")
+    }
+
+    @Test
+    fun track_givenOnAnotherThreadDuringResetOfSavedUser_expectUserAndAnonymousIdOfOneSession() {
+        val analytics = mockk<Analytics>(relaxed = true)
+        val sessions = analytics.captureSessions()
+        every { analytics.userId() } returns "saved"
+        every { analytics.anonymousId() } returns "old"
+        val gateway = analytics.gateway()
+        val otherThread = Thread { gateway.track("event") }
+        every { analytics.reset() } answers {
+            every { analytics.anonymousId() } returns "new"
+            // Gives the other thread time to finish if nothing holds it back
+            otherThread.start()
+            otherThread.join(500)
+            every { analytics.userId() } returns null
+        }
+
+        gateway.reset()
+        otherThread.join()
+
+        sessions() shouldBeEqualTo listOf("" to "new")
+    }
+
+    /** The user and anonymous id of each event tracked on this mock, read when the result is called. */
+    private fun Analytics.captureSessions(): () -> List<Pair<String, String>> {
+        val enrichments = mutableListOf<EnrichmentClosure>()
+        every { track(any(), any<JsonObject>(), capture(enrichments)) } returns Unit
+        return {
+            enrichments.map { enrich ->
+                val event = TrackEvent(emptyJsonObject, "event").apply { userId = "" }
+                enrich(event)
+                event.userId to event.anonymousId
+            }
+        }
     }
 
     @Test

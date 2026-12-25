@@ -1,8 +1,11 @@
 package io.customer.datapipelines
 
+import com.segment.analytics.kotlin.core.Connection
+import com.segment.analytics.kotlin.core.HTTPClient
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.emptyJsonObject
 import io.customer.commontest.config.TestConfig
+import io.customer.datapipelines.handoff.AnalyticsSegmentGateway
 import io.customer.datapipelines.handoff.gateway
 import io.customer.datapipelines.testutils.core.JUnitTest
 import io.customer.datapipelines.testutils.core.testConfiguration
@@ -10,14 +13,17 @@ import io.customer.datapipelines.testutils.stubs.NewestFirstDispatcher
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
 import io.customer.datapipelines.testutils.utils.identifyEvents
 import io.customer.datapipelines.testutils.utils.screenEvents
+import io.customer.datapipelines.testutils.utils.settingsDefault
 import io.customer.datapipelines.testutils.utils.trackEvents
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric
 import io.customer.sdk.util.EventNames
 import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.serialization.json.JsonObject
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.Test
 
@@ -105,6 +111,19 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
     }
 
     @Test
+    fun track_givenBeforeLogoutWithNoUser_expectNotTheNextUser() {
+        val anonymousId = sdkInstance.anonymousId
+
+        sdkInstance.track("event")
+        sdkInstance.clearIdentify()
+        sdkInstance.identify("b")
+        newestFirst.runAll()
+
+        userOf("event") shouldBeEqualTo ""
+        anonymousIdOf("event") shouldBeEqualTo anonymousId
+    }
+
+    @Test
     fun track_givenRightAfterFirstLogin_expectUser() {
         sdkInstance.identify("a")
         sdkInstance.track("event")
@@ -162,13 +181,14 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
 
     @Test
     fun events_givenUserSavedByEarlierLaunch_expectThatUserUntilSwitch() {
-        // Past the SDK, so it makes no identify call of its own, as after a relaunch
         analytics.identify("saved")
         newestFirst.runAll()
+        // A launch makes the gateway once Segment has read the saved user
+        val gateway = AnalyticsSegmentGateway(analytics)
 
-        sdkInstance.track("before")
-        sdkInstance.identify("b")
-        sdkInstance.track("after")
+        gateway.track("before")
+        gateway.identify("b", emptyJsonObject, JsonObject.serializer())
+        gateway.track("after")
         newestFirst.runAll()
 
         userOf("before") shouldBeEqualTo "saved"
@@ -219,5 +239,36 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
         newestFirst.runAll()
 
         userOf("event") shouldBeEqualTo "a"
+    }
+}
+
+/** Events recorded while Segment waits for its settings, then sent in the order they were recorded. */
+class EventUserAtStartupTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
+
+    override fun setup(testConfig: TestConfig) {
+        super.setup(testConfiguration { sdkConfig { autoAddCustomerIODestination(true) } })
+    }
+
+    @Test
+    fun events_givenBeforeLogoutWithNoUser_expectNotTheNextUser() {
+        val output = OutputReaderPlugin()
+        analytics.add(output)
+        val anonymousId = sdkInstance.anonymousId
+        val settings = object : Connection(mockk(), settingsDefault.byteInputStream(), null) {}
+        every { anyConstructed<HTTPClient>().settings(any()) } answers {
+            sdkInstance.track("event")
+            sdkInstance.setProfileAttributes(mapOf("plan" to "free"))
+            sdkInstance.clearIdentify()
+            sdkInstance.identify("b")
+            settings
+        }
+
+        @Suppress("OPT_IN_USAGE")
+        delegate.testScope.runCurrent()
+
+        val events = listOf(output.trackEvents.single(), output.identifyEvents.first())
+        events.map { it.userId } shouldBeEqualTo listOf("", "")
+        events.map { it.anonymousId } shouldBeEqualTo listOf(anonymousId, anonymousId)
+        output.identifyEvents.last().userId shouldBeEqualTo "b"
     }
 }

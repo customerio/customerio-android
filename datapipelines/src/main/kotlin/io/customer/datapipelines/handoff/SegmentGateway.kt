@@ -133,13 +133,21 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         return analytics.block()
     }
 
-    // The user of the last identify, empty after a reset. Null until this process makes either call
-    @Volatile
-    private var currentUserId: String? = null
+    /** Who events belong to. One value, so an event on another thread during a reset can't mix two sessions. */
+    private class Session(val userId: String?, val anonymousId: String, val isAfterReset: Boolean)
 
-    // Null until this process resets
+    // Null until the first identify or reset. Until then Segment holds what an earlier launch saved
     @Volatile
-    private var currentAnonymousId: String? = null
+    private var session: Session? = null
+
+    // The lock keeps a reset from landing between the two reads
+    private fun currentSession(): Session = session ?: synchronized(this) {
+        session ?: Session(
+            userId = onAnalytics(null) { userId() }?.ifEmpty { null },
+            anonymousId = onAnalytics("") { anonymousId() },
+            isAfterReset = false
+        )
+    }
 
     /**
      * Segment fills in an event's user on a background thread, by which time a later identify or reset may
@@ -147,19 +155,19 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
      * [enrichment] runs last, so a user it sets wins.
      */
     private fun withCurrentUser(enrichment: EnrichmentClosure? = null): EnrichmentClosure {
-        // With no user yet Segment still fills it in, so an event recorded just before the first identify
-        // can keep going to that user
-        val eventUserId = currentUserId ?: userId()
-        val eventAnonymousId = anonymousId()
+        val eventSession = currentSession()
         return { event ->
-            event?.anonymousId = eventAnonymousId
-            eventUserId?.let { event?.userId = it }
+            event?.anonymousId = eventSession.anonymousId
+            // An event with no user is still left to Segment, so one recorded just before the first login can
+            // keep going to that user. After a reset the next user is a different one, so it stays without
+            val userId = eventSession.userId ?: if (session?.isAfterReset == true) "" else null
+            userId?.let { event?.userId = it }
             if (enrichment == null) event else enrichment(event)
         }
     }
 
     override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
-        currentUserId = userId
+        session = currentSession().let { Session(userId = userId, anonymousId = it.anonymousId, isAfterReset = it.isAfterReset) }
         onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
     }
 
@@ -180,18 +188,17 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     override fun process(event: BaseEvent, enrichment: EnrichmentClosure?) =
         onAnalytics(Unit) { process(event, withCurrentUser(enrichment)) }
 
-    override fun reset() {
-        currentUserId = ""
+    override fun reset() = synchronized(this) {
         onAnalytics(Unit) {
             reset()
-            currentAnonymousId = anonymousId()
+            session = Session(userId = null, anonymousId = anonymousId(), isAfterReset = true)
         }
     }
 
     // Segment's own answers can still be the previous user's after an identify or reset
-    override fun userId(): String? = (currentUserId ?: onAnalytics(null) { userId() })?.ifEmpty { null }
+    override fun userId(): String? = currentSession().userId
 
-    override fun anonymousId(): String = currentAnonymousId ?: onAnalytics("") { anonymousId() }
+    override fun anonymousId(): String = currentSession().anonymousId
 
     override fun traits(): JsonObject? = onAnalytics(null) { traits() }
 }

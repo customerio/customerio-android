@@ -134,18 +134,21 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     }
 
     /** Who events belong to. One value, so an event on another thread during a reset can't mix two sessions. */
-    private class Session(val userId: String?, val anonymousId: String, val isAfterReset: Boolean)
+    private class Session(val userId: String?, val anonymousId: String)
 
     // Null until the first identify or reset. Until then Segment holds what an earlier launch saved
     @Volatile
     private var session: Session? = null
 
+    // Whether this process has reset at all, not just since the last identify
+    @Volatile
+    private var hasReset = false
+
     // The lock keeps a reset from landing between the two reads
     private fun currentSession(): Session = session ?: synchronized(this) {
         session ?: Session(
             userId = onAnalytics(null) { userId() }?.ifEmpty { null },
-            anonymousId = onAnalytics("") { anonymousId() },
-            isAfterReset = false
+            anonymousId = onAnalytics("") { anonymousId() }
         )
     }
 
@@ -160,14 +163,14 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
             event?.anonymousId = eventSession.anonymousId
             // An event with no user is still left to Segment, so one recorded just before the first login can
             // keep going to that user. After a reset the next user is a different one, so it stays without
-            val userId = eventSession.userId ?: if (session?.isAfterReset == true) "" else null
+            val userId = eventSession.userId ?: if (hasReset) "" else null
             userId?.let { event?.userId = it }
             if (enrichment == null) event else enrichment(event)
         }
     }
 
     override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
-        session = currentSession().let { Session(userId = userId, anonymousId = it.anonymousId, isAfterReset = it.isAfterReset) }
+        session = Session(userId = userId, anonymousId = anonymousId())
         onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
     }
 
@@ -191,7 +194,8 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     override fun reset() = synchronized(this) {
         onAnalytics(Unit) {
             reset()
-            session = Session(userId = null, anonymousId = anonymousId(), isAfterReset = true)
+            hasReset = true
+            session = Session(userId = null, anonymousId = anonymousId())
         }
     }
 

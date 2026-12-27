@@ -365,6 +365,15 @@
                         android:text="@string/modal_presentation_host_window" />
                 </com.google.android.material.button.MaterialButtonToggleGroup>
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/settings_message_display_paused"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_default"
+                    android:text="@string/message_display_paused"
+                    app:layout_constraintLeft_toLeftOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/settings_modal_presentation_values_group" />
+
                 <TextView
                     android:id="@+id/settings_location_tracking_mode_label"
                     android:layout_width="match_parent"
@@ -373,7 +382,7 @@
                     android:text="@string/location_tracking_mode"
                     android:textAppearance="@style/TextAppearance.MaterialComponents.Subtitle1"
                     app:layout_constraintLeft_toLeftOf="parent"
-                    app:layout_constraintTop_toBottomOf="@+id/settings_modal_presentation_values_group" />
+                    app:layout_constraintTop_toBottomOf="@+id/settings_message_display_paused" />
 
                 <TextView
                     android:id="@+id/settings_location_tracking_mode_desc_label"

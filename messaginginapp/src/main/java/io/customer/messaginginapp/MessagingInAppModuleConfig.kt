@@ -24,6 +24,8 @@ class MessagingInAppModuleConfig private constructor(
     val region: Region,
     val eventListener: InAppEventListener?,
     val colorScheme: ColorScheme,
+    /** Whether queued popups start paused when the module is first initialized. */
+    val messageDisplayPaused: Boolean,
     val inboxEventListener: InboxEventListener?,
     /**
      * Host-provided TalkBack labels for the Visual Notification Inbox UI. All null by default (the SDK
@@ -70,6 +72,7 @@ class MessagingInAppModuleConfig private constructor(
         }
 
         private var eventListener: InAppEventListener? = null
+        private var messageDisplayPaused = false
         private var colorScheme: ColorScheme = ColorScheme.AUTO
         private var inboxEventListener: InboxEventListener? = null
         private var notificationInboxAccessibilityLabels: NotificationInboxAccessibilityLabels = NotificationInboxAccessibilityLabels()
@@ -77,6 +80,15 @@ class MessagingInAppModuleConfig private constructor(
 
         fun setEventListener(eventListener: InAppEventListener): Builder {
             this.eventListener = eventListener
+            return this
+        }
+
+        /**
+         * Starts with queued popups paused until [ModuleMessagingInApp.resumeMessageDisplay].
+         * Defaults to false. Inline messages and the inbox remain available.
+         */
+        fun setMessageDisplayPaused(paused: Boolean): Builder {
+            messageDisplayPaused = paused
             return this
         }
 
@@ -123,6 +135,7 @@ class MessagingInAppModuleConfig private constructor(
                 region = region,
                 eventListener = eventListener,
                 colorScheme = colorScheme,
+                messageDisplayPaused = messageDisplayPaused,
                 inboxEventListener = inboxEventListener,
                 notificationInboxAccessibilityLabels = notificationInboxAccessibilityLabels,
                 modalPresentation = modalPresentation

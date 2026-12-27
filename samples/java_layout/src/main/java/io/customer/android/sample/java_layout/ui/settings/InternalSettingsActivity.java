@@ -130,7 +130,8 @@ public class InternalSettingsActivity extends BaseActivity<ActivityInternalSetti
                 currentSettings.isTestModeEnabled(),
                 currentSettings.isInAppMessagingEnabled(),
                 currentSettings.getLocationTrackingMode(),
-                currentSettings.getModalPresentation()
+                currentSettings.getModalPresentation(),
+                currentSettings.isMessageDisplayPaused()
         );
     }
 

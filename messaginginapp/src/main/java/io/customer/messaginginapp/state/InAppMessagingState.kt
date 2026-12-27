@@ -18,6 +18,9 @@ internal data class InAppMessagingState(
     val anonymousId: String? = null,
     val currentRoute: String? = null,
     val sessionId: String = "",
+    val messageDisplayPaused: Boolean = false,
+    // A cancelled renderer can report results even after the same queue ID has been retried.
+    val cancelledInstanceIds: Set<String> = emptySet(),
     val modalMessageState: ModalMessageState = ModalMessageState.Initial,
     val queuedInlineMessagesState: QueuedInlineMessagesState = QueuedInlineMessagesState(),
     val messagesInQueue: Set<Message> = emptySet(),

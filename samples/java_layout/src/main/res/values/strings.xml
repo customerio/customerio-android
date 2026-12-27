@@ -37,6 +37,7 @@
     <string name="settings_yes">Yes</string>
     <string name="settings_no">No</string>
     <string name="enable_in_app_messages">Enable in-app messages</string>
+    <string name="message_display_paused">Start with in-app popups paused</string>
     <string name="modal_presentation">In-app modal presentation</string>
     <string name="modal_presentation_desc">(How modal in-app messages are shown. Host window keeps them in the app\'s own task)</string>
     <string name="modal_presentation_activity">Activity</string>

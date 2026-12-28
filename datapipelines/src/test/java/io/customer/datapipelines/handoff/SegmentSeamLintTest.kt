@@ -21,7 +21,7 @@ class SegmentSeamLintTest {
 
         val found = sources
             .filterNot { it.invariantSeparatorsPath.contains(SEAM) }
-            .flatMap { file -> directCalls(file.readText()).map { "${file.relativeTo(root)}:$it" } }
+            .flatMap { file -> directCalls(file.readText()).map { "${file.relativeTo(root).invariantSeparatorsPath}:$it" } }
             .filterNot { it.startsWith(STARTUP_QUEUE) && it.endsWith("analytics.process(") }
         // The list names each call, so a failure says where to route it through the seam
         found shouldBeEqualTo emptyList()

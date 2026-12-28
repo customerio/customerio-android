@@ -53,6 +53,7 @@ class CreateAnalyticsTest : RobolectricTest() {
         val requestFactoryType: Class<*>,
         val dispatcherTypes: List<Class<*>>,
         val pluginTypes: List<Class<*>>,
+        val movedPluginInterfaces: Set<Class<*>>,
         val batchFolder: String
     )
 
@@ -62,8 +63,11 @@ class CreateAnalyticsTest : RobolectricTest() {
         requestFactoryType = configuration.requestFactory::class.java,
         dispatcherTypes = listOf(analyticsDispatcher, networkIODispatcher, fileIODispatcher).map { it::class.java },
         pluginTypes = findAll(Plugin::class).map { ((it as? AlreadySetUp)?.plugin ?: it)::class.java },
+        movedPluginInterfaces = findAll(AlreadySetUp::class).flatMap { it.plugin::class.java.allInterfaces() }.toSet(),
         batchFolder = batchFolder()
     )
+
+    private fun Class<*>.allInterfaces(): List<Class<*>> = interfaces.toList() + superclass?.allInterfaces().orEmpty()
 
     // The folder a batch written through the instance's storage lands in, emptied after for the next instance
     private fun Analytics.batchFolder(): String {
@@ -104,6 +108,8 @@ class CreateAnalyticsTest : RobolectricTest() {
         // This SDK's start-up queue takes the place of Segment's, and every other plugin keeps its order
         expected.pluginTypes.first() shouldBeEqualTo StartupQueue::class.java
         actual.pluginTypes shouldBeEqualTo listOf(StartupEventQueue::class.java) + expected.pluginTypes.drop(1)
+        // AlreadySetUp passes on only Plugin's calls, so a moved plugin that also takes others would miss them
+        actual.movedPluginInterfaces shouldBeEqualTo setOf(Plugin::class.java)
     }
 
     private companion object {

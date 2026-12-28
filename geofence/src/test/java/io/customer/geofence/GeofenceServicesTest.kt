@@ -633,6 +633,114 @@ class GeofenceServicesTest : RobolectricTest() {
         verify { logger.logGeofenceStateResetOnSignOut() }
     }
 
+    @Test
+    fun onUserIdentified_givenFreshFixDeliveredBeforeLoginAndNoRegistrationCenter_expectRefreshFromThatFix() =
+        runTest(StandardTestDispatcher()) {
+            every { regionStore.getLastMovementTriggerLocation() } returns null
+            coEvery { repository.refreshFromLiveFix(any(), any(), any()) } returns Result.success(Unit)
+            val services = servicesWith(this)
+            val quality = GeofenceFixQuality(fixElapsedRealtimeMillis = NOW - 1_000, horizontalAccuracyMeters = 20f)
+            // Nobody is identified yet, so this fix syncs nothing.
+            services.onLocationAcquired(latitude = 12.0, longitude = 34.0, quality = quality)
+            advanceUntilIdle()
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+
+            // The anchor is the cached location, as it is for the first login after install.
+            services.onUserIdentified(latitude = 12.0, longitude = 34.0)
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { repository.refreshFromLiveFix(12.0, 34.0, quality) }
+            coVerify(exactly = 0) { repository.refresh(any(), any()) }
+            verify { logger.logSyncTriggered("user-identified") }
+        }
+
+    @Test
+    fun onUserIdentified_givenFreshFixButARegistrationCenter_expectRefreshFromTheAnchor() =
+        runTest(StandardTestDispatcher()) {
+            // Relaxed store: the center is a mock, so one is registered.
+            coEvery { repository.refresh(any(), any()) } returns Result.success(Unit)
+            val services = servicesWith(this)
+            services.onLocationAcquired(
+                latitude = 12.0,
+                longitude = 34.0,
+                quality = GeofenceFixQuality(fixElapsedRealtimeMillis = NOW - 1_000)
+            )
+
+            services.onUserIdentified(latitude = 5.0, longitude = 6.0)
+            advanceUntilIdle()
+
+            coVerify { repository.refresh(5.0, 6.0) }
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+        }
+
+    @Test
+    fun onUserIdentified_givenFixDeliveredLongBeforeLogin_expectRefreshFromTheAnchor() =
+        runTest(StandardTestDispatcher()) {
+            every { regionStore.getLastMovementTriggerLocation() } returns null
+            coEvery { repository.refresh(any(), any()) } returns Result.success(Unit)
+            val services = servicesWith(this)
+            services.onLocationAcquired(latitude = 12.0, longitude = 34.0, quality = GeofenceFixQuality.UNKNOWN)
+
+            // The fix reports no time, so only the delivery time bounds it.
+            every { clock.elapsedRealtime() } returns NOW + GeofenceConstants.MAX_LIVE_FIX_AGE_MS + 1
+            services.onUserIdentified(latitude = 12.0, longitude = 34.0)
+            advanceUntilIdle()
+
+            coVerify { repository.refresh(12.0, 34.0) }
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+        }
+
+    @Test
+    fun onUserIdentified_givenFixTakenLongBeforeItWasDelivered_expectRefreshFromTheAnchor() =
+        runTest(StandardTestDispatcher()) {
+            every { regionStore.getLastMovementTriggerLocation() } returns null
+            coEvery { repository.refresh(any(), any()) } returns Result.success(Unit)
+            val services = servicesWith(this)
+            services.onLocationAcquired(latitude = 12.0, longitude = 34.0, quality = staleQuality())
+
+            services.onUserIdentified(latitude = 12.0, longitude = 34.0)
+            advanceUntilIdle()
+
+            coVerify { repository.refresh(12.0, 34.0) }
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+        }
+
+    @Test
+    fun onUserIdentified_givenFixDeliveredBeforeASignOut_expectRefreshFromTheAnchor() =
+        runTest(StandardTestDispatcher()) {
+            every { regionStore.getLastMovementTriggerLocation() } returns null
+            coEvery { repository.refresh(any(), any()) } returns Result.success(Unit)
+            coEvery { repository.reset() } returns Result.success(Unit)
+            val services = servicesWith(this)
+            services.onLocationAcquired(
+                latitude = 12.0,
+                longitude = 34.0,
+                quality = GeofenceFixQuality(fixElapsedRealtimeMillis = NOW - 1_000)
+            )
+            services.onUserSignedOut()
+
+            services.onUserIdentified(latitude = 12.0, longitude = 34.0)
+            advanceUntilIdle()
+
+            coVerify { repository.refresh(12.0, 34.0) }
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+        }
+
+    @Test
+    fun onUserIdentified_givenDeliveredFixWithInvalidCoordinates_expectRefreshFromTheAnchor() =
+        runTest(StandardTestDispatcher()) {
+            every { regionStore.getLastMovementTriggerLocation() } returns null
+            coEvery { repository.refresh(any(), any()) } returns Result.success(Unit)
+            val services = servicesWith(this)
+            services.onLocationAcquired(latitude = Double.NaN, longitude = 34.0, quality = GeofenceFixQuality.UNKNOWN)
+
+            services.onUserIdentified(latitude = 12.0, longitude = 34.0)
+            advanceUntilIdle()
+
+            coVerify { repository.refresh(12.0, 34.0) }
+            coVerify(exactly = 0) { repository.refreshFromLiveFix(any(), any(), any()) }
+        }
+
     private companion object {
         const val NOW = 5_000_000L
     }

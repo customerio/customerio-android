@@ -3,6 +3,14 @@
 ### Features
 
 * **in-app:** let apps pause and resume popups ([#1041](https://github.com/customerio/customerio-android/issues/1041)) ([cd953b9](https://github.com/customerio/customerio-android/commit/cd953b9075ea92b9f981bcad76c71462f7d68994))
+  * `pauseMessageDisplay()` holds popups back, for example during a checkout or a video, and `resumeMessageDisplay()` lets them show again. To start paused, call `setMessageDisplayPaused(true)` on the in-app module's config builder.
+  * A popup that's already open stays open. Inline messages and the inbox aren't affected.
+
+### Bug Fixes
+
+* **datapipelines:** send queued events after the app is left on Android 15 and later. The system cuts an app's network seconds after it's left, so on a slow or missing connection events waited for the next open. They now go out in the background once there's a connection, through WorkManager. Nothing to configure. On every Android version, events queued while the phone was offline also go out sooner once it's back online, instead of waiting out the retry delay ([#1038](https://github.com/customerio/customerio-android/issues/1038)) ([55752a3](https://github.com/customerio/customerio-android/commit/55752a3bd))
+* **datapipelines:** fix a start-up race that could leave the SDK holding every event in memory until the app was reopened. If the app was closed first, those events were lost ([#1039](https://github.com/customerio/customerio-android/issues/1039)) ([9f10d06](https://github.com/customerio/customerio-android/commit/9f10d069c))
+* **datapipelines:** send each event under the user it was recorded for. An event recorded right after `identify()` or `clearIdentify()` could still go to the previous user. Events recorded before anyone is identified, such as "Application Installed" on a first launch, now always go out without a user, as on iOS. They keep the anonymous ID, so workspaces that merge anonymous events still add them to the person who logs in. Signing out with nobody signed in and then signing in also no longer deletes the device from the new user, which could cost them pushes ([#1040](https://github.com/customerio/customerio-android/issues/1040)) ([a2be15d](https://github.com/customerio/customerio-android/commit/a2be15d74))
 
 ## [5.4.2](https://github.com/customerio/customerio-android/compare/5.4.1...5.4.2) (2026-12-23)
 

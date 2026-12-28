@@ -18,6 +18,9 @@ internal data class InAppMessagingState(
     val anonymousId: String? = null,
     val currentRoute: String? = null,
     val sessionId: String = "",
+    val messageDisplayPaused: Boolean = false,
+    // A cancelled renderer can report results even after the same queue ID has been retried.
+    val cancelledInstanceIds: Set<String> = emptySet(),
     val modalMessageState: ModalMessageState = ModalMessageState.Initial,
     val queuedInlineMessagesState: QueuedInlineMessagesState = QueuedInlineMessagesState(),
     val messagesInQueue: Set<Message> = emptySet(),
@@ -69,6 +72,7 @@ internal data class InAppMessagingState(
         append("anonymousId=$anonymousId,\n")
         append("currentRoute=$currentRoute,\n")
         append("sessionId='$sessionId',\n")
+        append("messageDisplayPaused=$messageDisplayPaused,\n")
         append("modalMessageState=$modalMessageState,\n")
         append("embeddedMessagesState=$queuedInlineMessagesState,\n")
         append("messagesInQueue=${messagesInQueue.map(Message::queueId)},\n")
@@ -93,6 +97,7 @@ internal data class InAppMessagingState(
             if (anonymousId != other.anonymousId) put("anonymousId", anonymousId to other.anonymousId)
             if (currentRoute != other.currentRoute) put("currentRoute", currentRoute to other.currentRoute)
             if (sessionId != other.sessionId) put("sessionId", sessionId to other.sessionId)
+            if (messageDisplayPaused != other.messageDisplayPaused) put("messageDisplayPaused", messageDisplayPaused to other.messageDisplayPaused)
             if (modalMessageState != other.modalMessageState) put("modalMessageState", modalMessageState to other.modalMessageState)
             if (queuedInlineMessagesState != other.queuedInlineMessagesState) put("embeddedMessagesState", queuedInlineMessagesState to other.queuedInlineMessagesState)
             if (messagesInQueue != other.messagesInQueue) put("messagesInQueue", messagesInQueue to other.messagesInQueue)

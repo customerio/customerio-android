@@ -82,7 +82,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
     private fun prepareActivity() = lifecycleScope.launch(dispatchersProvider.main) {
         val result = validateAndParseIntentExtras()
 
-        if (result == null) {
+        if (result == null || result.message.instanceId in state?.cancelledInstanceIds.orEmpty()) {
             // Finish the activity immediately to avoid running animations or further processing
             finishImmediately()
             return@launch
@@ -141,9 +141,10 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
 
         attributesListenerJob.add(
             inAppManager.subscribeToAttribute(
-                selector = { it.modalMessageState },
+                selector = { if (activityMessage?.instanceId in it.cancelledInstanceIds) null else it.modalMessageState },
                 areEquivalent = { old, new ->
                     when {
+                        old == null && new == null -> true
                         old is ModalMessageState.Initial && new is ModalMessageState.Initial -> true
                         old is ModalMessageState.Displayed && new is ModalMessageState.Displayed -> old.message == new.message
                         old is ModalMessageState.Dismissed && new is ModalMessageState.Dismissed -> old.message == new.message
@@ -152,6 +153,13 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
                     }
                 }
             ) { state ->
+                if (state == null) {
+                    runOnUiThread {
+                        binding.gistView.stopLoading()
+                        finishImmediately()
+                    }
+                }
+
                 if (state is ModalMessageState.Displayed) {
                     onMessageShown(state.message)
                 }

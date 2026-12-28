@@ -17,6 +17,18 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
                 sessionId = UUID.randomUUID().toString()
             )
 
+        is InAppMessagingAction.SetMessageDisplayPaused -> {
+            if (action.paused && state.modalMessageState is ModalMessageState.Loading) {
+                state.copy(
+                    messageDisplayPaused = true,
+                    modalMessageState = ModalMessageState.Initial,
+                    cancelledInstanceIds = state.cancelledInstanceIds + state.modalMessageState.message.instanceId
+                )
+            } else {
+                state.copy(messageDisplayPaused = action.paused)
+            }
+        }
+
         is InAppMessagingAction.SetColorScheme ->
             state.copy(colorScheme = action.colorScheme)
 

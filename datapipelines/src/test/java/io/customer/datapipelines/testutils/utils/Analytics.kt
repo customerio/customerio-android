@@ -5,6 +5,7 @@ import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.HTTPClient
+import com.segment.analytics.kotlin.core.System
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.extensions.updateAnalyticsConfig
 import io.customer.datapipelines.plugins.replaceStartupQueue
@@ -19,6 +20,7 @@ import java.net.HttpURLConnection
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -82,4 +84,11 @@ fun createTestAnalyticsInstance(
 fun Analytics.clearPersistentStorage() {
     val writeKey = configuration.writeKey
     File("/tmp/analytics-kotlin/$writeKey").deleteRecursively()
+}
+
+/** Sets the store's "running" state, as Segment does around its settings requests. */
+fun Analytics.setRunning(running: Boolean) {
+    analyticsScope.launch(analyticsDispatcher) {
+        store.dispatch(System.ToggleRunningAction(running), System::class)
+    }
 }

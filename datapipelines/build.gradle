@@ -39,4 +39,7 @@ dependencies {
         because 'the SDK calls Segment constructors that change between minor versions, so it needs exactly this version'
     }
     implementation Dependencies.androidxProcessLifecycle
+    implementation Dependencies.workManager
+
+    testImplementation Dependencies.workManagerTesting
 }

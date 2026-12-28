@@ -1,3 +1,9 @@
+## [5.5.0](https://github.com/customerio/customerio-android/compare/5.4.2...5.5.0) (2026-12-28)
+
+### Features
+
+* **in-app:** let apps pause and resume popups ([#1041](https://github.com/customerio/customerio-android/issues/1041)) ([cd953b9](https://github.com/customerio/customerio-android/commit/cd953b9075ea92b9f981bcad76c71462f7d68994))
+
 ## [5.4.2](https://github.com/customerio/customerio-android/compare/5.4.1...5.4.2) (2026-12-23)
 
 ### Bug Fixes

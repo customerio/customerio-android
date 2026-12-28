@@ -14,8 +14,8 @@ corpus or a device.
 
 The Gradle test task can exit successfully despite failed tests. Read the JUnit XML in
 `geofence/build/test-results/testDebugUnitTest`; CI's JUnit reporter fails on reported failures.
-When replaying the private corpus, the existing `geofence_replay_gate.py` also checks that the
-expected corpus cases ran and passed.
+The private geofence scenarios replay on the shared replay runner instead, graded by the harness gate:
+`scripts/geofence-replay/run.sh` (the geofence replay workflow runs it).
 
 ## Inputs and checkpoints
 

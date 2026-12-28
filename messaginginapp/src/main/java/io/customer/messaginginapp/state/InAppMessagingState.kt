@@ -144,19 +144,21 @@ internal sealed class InlineMessageState {
 }
 
 internal sealed class ModalMessageState {
+    open val message: Message? = null
+
     object Initial : ModalMessageState() {
         override fun toString() = "Initial"
     }
 
-    data class Loading(val message: Message) : ModalMessageState() {
+    data class Loading(override val message: Message) : ModalMessageState() {
         override fun toString() = "Loading(message=${message.queueId})"
     }
 
-    data class Displayed(val message: Message) : ModalMessageState() {
+    data class Displayed(override val message: Message) : ModalMessageState() {
         override fun toString() = "Displayed(message=${message.queueId})"
     }
 
-    data class Dismissed(val message: Message) : ModalMessageState() {
+    data class Dismissed(override val message: Message) : ModalMessageState() {
         override fun toString() = "Dismissed(message=${message.queueId})"
     }
 }

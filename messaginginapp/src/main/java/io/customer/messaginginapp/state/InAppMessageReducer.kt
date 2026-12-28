@@ -195,6 +195,8 @@ internal val inAppMessagingReducer: Reducer<InAppMessagingState> = { state, acti
             currentRoute = null,
             sessionId = UUID.randomUUID().toString(),
             modalMessageState = ModalMessageState.Initial,
+            // The popup belongs to the previous user, so it closes and its late results are ignored.
+            cancelledInstanceIds = state.cancelledInstanceIds + listOfNotNull(state.modalMessageState.message?.instanceId),
             queuedInlineMessagesState = QueuedInlineMessagesState(),
             messagesInQueue = emptySet(),
             sseMessageRevision = state.sseMessageRevision + 1,

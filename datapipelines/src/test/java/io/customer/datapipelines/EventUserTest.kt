@@ -21,8 +21,13 @@ import io.customer.sdk.events.TrackMetric
 import io.customer.sdk.util.EventNames
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.serialization.SerializationStrategy
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonObject
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.Test
@@ -145,6 +150,28 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
 
         userOf("event") shouldBeEqualTo ""
         output.identifyEvents.single().userId shouldBeEqualTo ""
+    }
+
+    @Test
+    fun clearIdentify_givenOnAnotherThreadDuringIdentify_expectItWaitsForTheIdentify() {
+        val resetDone = CountDownLatch(1)
+        var wasResetDoneDuringIdentify = true
+        val traits = object : SerializationStrategy<JsonObject> by JsonObject.serializer() {
+            override fun serialize(encoder: Encoder, value: JsonObject) {
+                thread {
+                    analytics.gateway().reset()
+                    resetDone.countDown()
+                }
+                wasResetDoneDuringIdentify = resetDone.await(200, TimeUnit.MILLISECONDS)
+                JsonObject.serializer().serialize(encoder, value)
+            }
+        }
+
+        analytics.gateway().identify("a", emptyJsonObject, traits)
+        resetDone.await(5, TimeUnit.SECONDS) shouldBeEqualTo true
+
+        wasResetDoneDuringIdentify shouldBeEqualTo false
+        analytics.gateway().userId() shouldBeEqualTo null
     }
 
     @Test

@@ -25,7 +25,7 @@ import kotlinx.serialization.json.JsonObject
 internal interface SegmentGateway {
     fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>)
 
-    /** The anonymous identify: Segment fills in the user when it processes the event. */
+    /** Sets traits on the user of this moment, or on the anonymous id when nobody is identified. */
     fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>)
 
     fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure? = null)
@@ -163,7 +163,8 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         }
     }
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
+    // Locked like reset, so neither it nor another identify can change the session halfway
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) = synchronized(this) {
         session = Session(userId = userId, anonymousId = anonymousId())
         onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
     }

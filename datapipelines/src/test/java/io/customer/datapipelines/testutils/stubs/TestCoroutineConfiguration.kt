@@ -15,13 +15,13 @@ import sovran.kotlin.Store
 @Suppress("MemberVisibilityCanBePrivate")
 class TestCoroutineConfiguration(
     val testDispatcher: TestDispatcher,
-    val testScope: TestScope = TestScope(testDispatcher)
+    val testScope: TestScope = TestScope(testDispatcher),
+    override val networkIODispatcher: CoroutineDispatcher = testDispatcher
 ) : CoroutineConfiguration {
     override val store: Store = spyStore(testScope, testDispatcher)
     override val analyticsScope: CoroutineScope get() = testScope
 
     // Segment reads it for each coroutine it starts, so a test can switch it after setup
     override var analyticsDispatcher: CoroutineDispatcher = testDispatcher
-    override val networkIODispatcher: CoroutineDispatcher get() = testDispatcher
     override val fileIODispatcher: CoroutineDispatcher get() = testDispatcher
 }

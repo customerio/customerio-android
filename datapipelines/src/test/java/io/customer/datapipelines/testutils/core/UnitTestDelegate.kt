@@ -17,6 +17,7 @@ import io.customer.sdk.data.store.GlobalPreferenceStore
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -28,9 +29,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 @OptIn(ExperimentalCoroutinesApi::class)
 class UnitTestDelegate(
     val applicationInstance: Any,
-    val testDispatcher: TestDispatcher = UnconfinedTestDispatcher()
+    val testDispatcher: TestDispatcher = UnconfinedTestDispatcher(),
+    networkIODispatcher: CoroutineDispatcher = testDispatcher
 ) {
-    val testCoroutineConfiguration = TestCoroutineConfiguration(testDispatcher)
+    val testCoroutineConfiguration = TestCoroutineConfiguration(testDispatcher, networkIODispatcher = networkIODispatcher)
     val testScope get() = testCoroutineConfiguration.testScope
 
     private lateinit var testConfig: DataPipelinesTestConfig

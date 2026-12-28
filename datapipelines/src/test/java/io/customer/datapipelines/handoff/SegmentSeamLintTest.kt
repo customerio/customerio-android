@@ -21,7 +21,8 @@ class SegmentSeamLintTest {
 
         val found = sources
             .filterNot { it.invariantSeparatorsPath.contains(SEAM) }
-            .flatMap { file -> directCalls(file.readText()).map { "${file.relativeTo(root)}:$it" } }
+            .flatMap { file -> directCalls(file.readText()).map { "${file.relativeTo(root).invariantSeparatorsPath}:$it" } }
+            .filterNot { it.startsWith(STARTUP_QUEUE) && it.endsWith("analytics.process(") }
         // The list names each call, so a failure says where to route it through the seam
         found shouldBeEqualTo emptyList()
     }
@@ -61,6 +62,9 @@ class SegmentSeamLintTest {
     private companion object {
         // The gateway itself
         const val SEAM = "io/customer/datapipelines/handoff/"
+
+        // Sends held events again with `process`, which were logged when they were first handed off
+        const val STARTUP_QUEUE = "io/customer/datapipelines/plugins/StartupEventQueue.kt"
 
         val DIRECT_CALL = Regex("""\banalytics\??\.(identify|track|screen|reset|alias|process|group|userId|anonymousId|traits)\s*[(<]""")
 

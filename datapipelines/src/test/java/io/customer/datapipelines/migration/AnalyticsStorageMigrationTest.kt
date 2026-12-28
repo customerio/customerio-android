@@ -13,13 +13,13 @@ import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.parseFilePaths
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.core.RobolectricTest
+import io.customer.datapipelines.plugins.replaceStartupQueue
 import io.customer.datapipelines.storage.CustomerIOStorageProvider
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.TestRunPlugin
 import io.customer.datapipelines.testutils.utils.flush
 import io.customer.datapipelines.testutils.utils.storageFor
 import io.customer.datapipelines.testutils.utils.trackEventJson
-import io.customer.datapipelines.testutils.utils.useTestStartupQueue
 import io.customer.sdk.core.util.Logger
 import io.mockk.mockk
 import io.mockk.verify
@@ -156,7 +156,7 @@ class AnalyticsStorageMigrationTest : RobolectricTest() {
             autoAddSegmentDestination = false
         }
         val analytics = object : Analytics(configuration, TestCoroutineConfiguration(UnconfinedTestDispatcher())) {}.apply {
-            useTestStartupQueue()
+            replaceStartupQueue()
         }
         val lifecyclePlugin = AndroidLifecyclePlugin()
         analytics.add(lifecyclePlugin)

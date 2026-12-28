@@ -74,9 +74,8 @@ internal class StartupEventQueue : Plugin, Subscriber {
 /**
  * Puts [StartupEventQueue] in place of Segment's [StartupQueue]. Call it before any event is tracked.
  *
- * The plugins that ran behind Segment's queue move behind this one, in the same order. [UserInfoPlugin] sets the user on
- * an event, so behind the queue a held identify changes the user only once it's sent. Events run in parallel, so it also
- * has to stay ahead of slow plugins, or an event could pass the identify recorded before it.
+ * The plugins that ran behind Segment's queue move behind this one, in the same order. So a held identify changes the
+ * user and traits that [UserInfoPlugin] keeps only once it's sent. Which user an event belongs to is set when it's recorded.
  */
 internal fun Analytics.replaceStartupQueue() {
     val plugins = findAll(Plugin::class).filter { it.type == Plugin.Type.Before }

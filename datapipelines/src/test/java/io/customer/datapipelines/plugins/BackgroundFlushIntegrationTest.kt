@@ -17,7 +17,6 @@ import io.customer.datapipelines.testutils.core.testConfiguration
 import io.customer.datapipelines.testutils.utils.decisionLines
 import io.customer.datapipelines.testutils.utils.givenProcessInForeground
 import io.customer.datapipelines.testutils.utils.givenProcessWithNoScreen
-import io.customer.datapipelines.testutils.utils.setRunning
 import io.customer.datapipelines.util.BackgroundFlushScheduler
 import io.customer.datapipelines.util.ProcessLifecycleStops
 import io.customer.datapipelines.util.ProcessStops
@@ -159,8 +158,8 @@ class BackgroundFlushIntegrationTest : IntegrationTest() {
 
     @Test
     fun background_givenLifecycleEventsOnAndSettingsRequestPending_expectOneJobPerBackground() {
+        network.hold()
         setupSdk(trackLifecycleEvents = true)
-        analytics.setRunning(false)
 
         repeat(2) { openAndLeaveApp() }
 

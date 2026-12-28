@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import sovran.kotlin.Action
 import sovran.kotlin.Store
 
 val settingsDefault = """
@@ -87,14 +86,9 @@ fun Analytics.clearPersistentStorage() {
     File("/tmp/analytics-kotlin/$writeKey").deleteRecursively()
 }
 
-/** Pauses event processing, as Segment does while its settings request is pending, or resumes it. */
+/** Sets the store's "running" state, as Segment does around its settings requests. */
 fun Analytics.setRunning(running: Boolean) {
     analyticsScope.launch(analyticsDispatcher) {
-        store.dispatch(
-            object : Action<System> {
-                override fun reduce(state: System) = state.copy(running = running)
-            },
-            System::class
-        )
+        store.dispatch(System.ToggleRunningAction(running), System::class)
     }
 }

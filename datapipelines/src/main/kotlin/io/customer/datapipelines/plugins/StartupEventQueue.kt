@@ -29,7 +29,10 @@ internal class StartupEventQueue : Plugin, Subscriber {
 
     // Events and notices run on a thread pool, so without it an event could be held just after the held ones left
     private val lock = Any()
-    private var isOpen = false
+
+    @Volatile
+    var isOpen = false
+        private set
     private val heldEvents = ArrayDeque<BaseEvent>()
 
     override fun setup(analytics: Analytics) {

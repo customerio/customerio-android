@@ -12,11 +12,11 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import com.segment.analytics.kotlin.core.Analytics
-import com.segment.analytics.kotlin.core.System
 import io.customer.datapipelines.di.backgroundFlushScheduler
 import io.customer.datapipelines.di.dataPipelinesLogger
 import io.customer.datapipelines.plugins.CustomerIODestination
 import io.customer.datapipelines.plugins.QueueState
+import io.customer.datapipelines.plugins.StartupEventQueue
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.pipeline.DataPipeline
@@ -121,14 +121,13 @@ internal class BackgroundFlushWorker(
         return if (isDone || runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
     }
 
-    /** Segment keeps events in memory until its settings request returns, then queues them one by one. */
+    /** Events stay in memory until the first settings return, then are queued one by one. */
     private suspend fun Analytics.awaitHeldEvents() {
-        if (isRunning()) return
-        while (!isRunning()) delay(SETTINGS_POLL_MILLIS)
+        val startupQueue = find(StartupEventQueue::class) ?: return
+        if (startupQueue.isOpen) return
+        while (!startupQueue.isOpen) delay(SETTINGS_POLL_MILLIS)
         delay(SETTINGS_POLL_MILLIS)
     }
-
-    private suspend fun Analytics.isRunning(): Boolean = store.currentState(System::class)?.running == true
 
     internal companion object {
         const val SEND_TIMEOUT_MILLIS = 45_000L

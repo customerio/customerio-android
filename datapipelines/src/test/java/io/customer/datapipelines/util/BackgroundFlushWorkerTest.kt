@@ -51,6 +51,11 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
     private var onUploaded: () -> Unit = {}
 
     override fun setup(testConfig: TestConfig) {
+        // Each test sets up the SDK, with its settings request pending or answered
+    }
+
+    private fun setupSdk(isSettingsPending: Boolean = false) {
+        if (isSettingsPending) network.hold()
         super.setup(
             testConfiguration {
                 diGraph {
@@ -90,6 +95,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenQueuedEvents_expectAllSentAndJobEndsRightAway() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         sdkInstance.track("e2")
 
@@ -102,6 +108,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenOfflineForALongTimeAndOnlineAgain_expectEverythingSentAtOnce() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         givenConnection(false)
         isServerUp = false
@@ -122,6 +129,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenUploadsFailWhileOnline_expectBackoffKeptOnEveryLeave() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         isServerUp = false
         // Left three times within the backoff. The app flushes each time, as on a device
@@ -143,6 +151,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenFirstConnectionFails_expectSentByTheRetry() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         isServerUp = false
         runJob() shouldBeEqualTo Result.retry()
@@ -157,6 +166,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenTheAppsOwnRetryJustWorked_expectTheRestSentInTheSameRun() = runTest {
+        setupSdk()
         isServerUp = false
         listOf("e1", "e2", "e3").forEach {
             sdkInstance.track(it)
@@ -174,8 +184,8 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenAppReopenedBeforeTheJobStarts_expectItToEndAtOnceWithoutUploading() = runTest {
+        setupSdk(isSettingsPending = true)
         sdkInstance.track("e1")
-        analytics.setRunning(false)
         givenAppOpen(true)
 
         runJob() shouldBeEqualTo Result.success()
@@ -186,6 +196,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenAppReopenedWhileSending_expectNoMoreUploads() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         onUploaded = {
             givenAppOpen(true)
@@ -199,6 +210,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenOsReportsForegroundWithNoScreenOpen_expectEventsSent() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         givenProcessInForeground()
 
@@ -209,7 +221,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenSettingsRequestPending_expectHeldEventsSentOnceItReturns() = runTest {
-        analytics.setRunning(false)
+        setupSdk(isSettingsPending = true)
         sdkInstance.track("e1")
         var result: Result? = null
         launch { result = runJob() }
@@ -217,21 +229,32 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
         advanceTimeBy(20_000)
         result shouldBeEqualTo null
 
-        analytics.setRunning(true)
+        network.release()
         advanceTimeBy(2_500)
         result shouldBeEqualTo Result.success()
         uploaded shouldBeEqualTo listOf("e1")
     }
 
     @Test
-    fun doWork_givenHeldEventQueuedJustAfterSettingsReturn_expectItSentInTheSameRun() = runTest {
+    fun doWork_givenSegmentLeftPausedAfterSettingsReturned_expectEventsSent() = runTest {
+        setupSdk()
         analytics.setRunning(false)
+        sdkInstance.track("e1")
+
+        runJob() shouldBeEqualTo Result.success()
+
+        uploaded shouldBeEqualTo listOf("e1")
+    }
+
+    @Test
+    fun doWork_givenHeldEventQueuedJustAfterSettingsReturn_expectItSentInTheSameRun() = runTest {
+        setupSdk(isSettingsPending = true)
         var result: Result? = null
         launch { result = runJob() }
         advanceTimeBy(20_001)
 
-        analytics.setRunning(true)
-        // The job has just seen Segment running and the queue is still empty
+        network.release()
+        // The job has just seen the start-up queue open, and nothing is queued yet
         advanceTimeBy(1_200)
         sdkInstance.track("e1")
         advanceTimeBy(1_000)
@@ -242,13 +265,13 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenEventRecordedAsTheJobStartsTheProcess_expectItSentAndNoOtherJob() = runTest {
-        analytics.setRunning(false)
+        setupSdk(isSettingsPending = true)
         sdkInstance.track("e1")
         var result: Result? = null
         launch { result = runJob() }
 
         advanceTimeBy(1_500)
-        analytics.setRunning(true)
+        network.release()
         advanceTimeBy(2_000)
 
         result shouldBeEqualTo Result.success()
@@ -259,7 +282,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenSettingsRequestNeverReturns_expectRetryAfterTimeout() = runTest {
-        analytics.setRunning(false)
+        setupSdk(isSettingsPending = true)
 
         runJob() shouldBeEqualTo Result.retry()
 
@@ -269,6 +292,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenEventsRecordedWhileSending_expectThemSentToo() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         onUploaded = { if (uploaded.size == 1) sdkInstance.track("e2") }
 
@@ -279,6 +303,7 @@ class BackgroundFlushWorkerTest : IntegrationTest() {
 
     @Test
     fun doWork_givenSdkNotSetUp_expectSuccessWithoutUpload() = runTest {
+        setupSdk()
         sdkInstance.track("e1")
         CustomerIO.clearInstance()
 

@@ -2,22 +2,20 @@ package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.HTTPClient
-import com.segment.analytics.kotlin.core.System
 import com.segment.analytics.kotlin.core.TrackEvent
 import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.utilities.getString
 import com.segment.analytics.kotlin.core.utilities.putInContext
 import io.customer.datapipelines.testutils.core.JUnitTest
+import io.customer.datapipelines.testutils.stubs.HeldDispatcher
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.customer.datapipelines.testutils.utils.OutputReaderPlugin
 import io.customer.datapipelines.testutils.utils.createTestAnalyticsInstance
+import io.customer.datapipelines.testutils.utils.setRunning
 import io.customer.datapipelines.testutils.utils.trackEvents
 import io.mockk.every
 import java.io.IOException
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
@@ -26,26 +24,17 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartupEventQueueTest : JUnitTest() {
     // Segment's settings request waits here until a test lets it return
-    private val settingsRequest = object : CoroutineDispatcher() {
-        val waiting = ArrayDeque<Runnable>()
-        override fun dispatch(context: CoroutineContext, block: Runnable) = waiting.addLast(block)
-    }
+    private val network = HeldDispatcher()
     private val dispatcher = UnconfinedTestDispatcher()
     private val output = OutputReaderPlugin()
     private val sentEvents get() = output.trackEvents.map { it.event }
 
     private fun startAnalytics(): Analytics = createTestAnalyticsInstance(
         moduleConfig = sdkInstance.moduleConfig,
-        testCoroutineConfiguration = TestCoroutineConfiguration(dispatcher, networkIODispatcher = settingsRequest)
+        testCoroutineConfiguration = TestCoroutineConfiguration(dispatcher, networkIODispatcher = network)
     ).apply { add(output) }
 
-    private fun settingsReturn() {
-        while (settingsRequest.waiting.isNotEmpty()) settingsRequest.waiting.removeFirst().run()
-    }
-
-    private fun Analytics.setRunning(running: Boolean) = analyticsScope.launch(analyticsDispatcher) {
-        store.dispatch(System.ToggleRunningAction(running), System::class)
-    }
+    private fun settingsReturn() = network.release()
 
     @Test
     fun track_givenSettingsPending_expectEventsSentOnceInOrderWithTheirEnrichmentWhenTheyReturn() {

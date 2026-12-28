@@ -50,6 +50,9 @@ internal class CustomerIOEventPipeline(
     /**
      * Flushes and returns what the flush found queued. A flush starts once the uploads of the one before
      * it have ended, so the answer also tells how those went.
+     *
+     * Call it with a timeout: Segment doesn't read the queue while it's rate-limited or stopped, and that looks the
+     * same from here as an earlier upload that is slow.
      */
     suspend fun flushAndCheckQueue(): QueueState {
         val gate = checkNotNull(gate).value

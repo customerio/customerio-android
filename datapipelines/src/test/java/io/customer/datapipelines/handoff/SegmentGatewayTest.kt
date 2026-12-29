@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import org.amshove.kluent.shouldBe
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeInstanceOf
+import org.amshove.kluent.shouldNotBeEqualTo
 import org.junit.jupiter.api.Test
 
 class SegmentGatewayTest : JUnit5Test() {
@@ -54,7 +55,7 @@ class SegmentGatewayTest : JUnit5Test() {
         gateway.reset()
         gateway.track("event")
 
-        sessions() shouldBeEqualTo listOf("user" to "old", "user" to "old", "" to "new")
+        sessions() shouldBeEqualTo listOf("user" to "old", "user" to "old", "" to gateway.anonymousId())
     }
 
     @Test
@@ -76,7 +77,18 @@ class SegmentGatewayTest : JUnit5Test() {
         gateway.reset()
         otherThread.join()
 
-        sessions() shouldBeEqualTo listOf("" to "new")
+        sessions() shouldBeEqualTo listOf("" to gateway.anonymousId())
+    }
+
+    @Test
+    fun reset_givenEarlierIdentifyPutsOldAnonymousIdBack_expectNewAnonymousId() {
+        val analytics = mockk<Analytics>(relaxed = true)
+        every { analytics.anonymousId() } returns "old"
+        val gateway = analytics.gateway()
+
+        gateway.reset()
+
+        gateway.anonymousId() shouldNotBeEqualTo "old"
     }
 
     /** The user and anonymous id of each event tracked on this mock, read when the result is called. */

@@ -29,6 +29,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.amshove.kluent.shouldBeEqualTo
 import org.junit.jupiter.api.Test
 
@@ -172,6 +174,28 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
 
         wasResetDoneDuringIdentify shouldBeEqualTo false
         analytics.gateway().userId() shouldBeEqualTo null
+    }
+
+    @Test
+    fun setProfileAttributes_givenLoginOnAnotherThreadMeanwhile_expectAttributesNotOnThatUser() {
+        val loginDone = CountDownLatch(1)
+        val traits = object : SerializationStrategy<JsonObject> by JsonObject.serializer() {
+            override fun serialize(encoder: Encoder, value: JsonObject) {
+                thread {
+                    analytics.gateway().identify("a", emptyJsonObject, JsonObject.serializer())
+                    loginDone.countDown()
+                }
+                // Gives the login time to finish if nothing holds it back
+                loginDone.await(200, TimeUnit.MILLISECONDS)
+                JsonObject.serializer().serialize(encoder, value)
+            }
+        }
+
+        analytics.gateway().identify(buildJsonObject { put("plan", "free") }, traits)
+        loginDone.await(5, TimeUnit.SECONDS) shouldBeEqualTo true
+        newestFirst.runAll()
+
+        output.identifyEvents.single { it.traits.isNotEmpty() }.userId shouldBeEqualTo ""
     }
 
     @Test

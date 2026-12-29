@@ -13,12 +13,9 @@ import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
-import io.mockk.spyk
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
@@ -48,12 +45,14 @@ fun mockHTTPClient(settings: String = settingsDefault) {
     every { anyConstructed<HTTPClient>().settings("cdp-eu.customer.io/v1") } answers { connection() }
 }
 
-fun spyStore(scope: TestScope, dispatcher: TestDispatcher): Store {
-    val store = spyk(Store())
-    every { store getProperty "sovranScope" } propertyType CoroutineScope::class returns scope
-    every { store getProperty "syncQueue" } propertyType CoroutineContext::class returns dispatcher
-    every { store getProperty "updateQueue" } propertyType CoroutineContext::class returns dispatcher
-    return store
+/**
+ * A store that works on the test's threads. Its private fields are set directly: mocked ones would share a class loader
+ * with the Robolectric tests' mocks, where MockK can pick the same class name twice.
+ */
+fun createTestStore(scope: TestScope, dispatcher: TestDispatcher): Store = Store().also { store ->
+    listOf("sovranScope" to scope, "syncQueue" to dispatcher, "updateQueue" to dispatcher).forEach { (name, value) ->
+        Store::class.java.getDeclaredField(name).apply { isAccessible = true }.set(store, value)
+    }
 }
 
 fun createAnalyticsConfig(

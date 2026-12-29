@@ -697,6 +697,15 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     }
 
     @Test
+    fun handle_givenExpiredPushSupersededByReset_doesNotStoreItAsEnded() {
+        val now = System.currentTimeMillis() / 1000
+
+        invoke(handlerFor(newBundle(activityId = "live-act-1", expiresAt = now - 1)), isSuperseded = { true })
+
+        SDKComponent.liveNotificationStore.isEnded("live-act-1") shouldBeEqualTo false
+    }
+
+    @Test
     fun handle_givenPushAfterExpiry_removesTheNotificationInsteadOfPosting() {
         val expired = System.currentTimeMillis() / 1000 - 1
         for (event in listOf("start", "update", "end")) {

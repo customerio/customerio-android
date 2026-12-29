@@ -295,7 +295,8 @@ internal class LiveNotificationHandler(
         if (timeLeftMs != null && timeLeftMs <= 0) {
             SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
             // Keeps a later app update, which may only know the 8 hours, from bringing it back.
-            store.markEnded(activityId)
+            // Not after a logout: that just cleared the store.
+            if (!isSuperseded()) store.markEnded(activityId)
             // One posted without a timeout can still be showing: Android below 8.0 has none.
             notificationManager.cancel(activityId, notifId)
             return

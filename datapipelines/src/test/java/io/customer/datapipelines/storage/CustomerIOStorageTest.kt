@@ -46,7 +46,7 @@ class CustomerIOStorageTest : RobolectricTest() {
         super.teardown()
     }
 
-    private fun launchApp() {
+    private fun launchApp(runStartup: Boolean = true) {
         segment = TestCoroutineConfiguration(StandardTestDispatcher())
         SDKComponent.registerSegmentCoroutineConfiguration { segment }
         CustomerIO.initialize(
@@ -55,14 +55,14 @@ class CustomerIOStorageTest : RobolectricTest() {
                 .trackApplicationLifecycleEvents(false)
                 .build()
         )
-        runSegment()
+        if (runStartup) runSegment()
     }
 
     private fun runSegment() = segment.testScope.runCurrent()
 
-    private fun relaunchApp() {
+    private fun relaunchApp(runStartup: Boolean = true) {
         CustomerIO.clearInstance()
-        launchApp()
+        launchApp(runStartup)
     }
 
     private fun givenIdentified(userId: String) {
@@ -90,6 +90,24 @@ class CustomerIOStorageTest : RobolectricTest() {
 
         sdk.userId shouldBeEqualTo "b"
         sdk.anonymousId shouldBeEqualTo anonymousId
+        attributes shouldBeEqualTo mapOf("plan" to "\"new\"")
+    }
+
+    @Test
+    fun relaunch_givenLogoutThenLoginRightAfterInitialize_expectNewUser() {
+        givenIdentified("a")
+        relaunchApp(runStartup = false)
+        sdk.userId shouldBeEqualTo "a"
+
+        applyNewestFirst {
+            sdk.clearIdentify()
+            sdk.identify("b", mapOf("plan" to "new"))
+            // Segment starts up in the background, so the calls can be made before it runs
+            runSegment()
+        }
+        relaunchApp()
+
+        sdk.userId shouldBeEqualTo "b"
         attributes shouldBeEqualTo mapOf("plan" to "\"new\"")
     }
 

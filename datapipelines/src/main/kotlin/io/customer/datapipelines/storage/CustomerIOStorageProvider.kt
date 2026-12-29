@@ -3,8 +3,6 @@ package io.customer.datapipelines.storage
 import android.app.Application
 import android.content.Context
 import android.os.Build
-import com.segment.analytics.kotlin.android.AndroidStorageImpl
-import com.segment.analytics.kotlin.android.utilities.AndroidKVS
 import com.segment.analytics.kotlin.core.Analytics
 import com.segment.analytics.kotlin.core.Storage
 import com.segment.analytics.kotlin.core.StorageProvider
@@ -37,8 +35,8 @@ internal object CustomerIOStorageProvider : StorageProvider {
             val openBatch = "$writeKey-${prefs.getInt(fileIndexKey(writeKey), 0)}.tmp"
             runCatching { if (File(eventStream.directory, openBatch).exists()) eventStream.openOrCreate(openBatch) }
         }
-        return AndroidStorageImpl(
-            propertiesFile = AndroidKVS(prefs),
+        return CustomerIOStorage(
+            prefs = prefs,
             eventStream = eventStream,
             store = analytics.store,
             writeKey = writeKey,

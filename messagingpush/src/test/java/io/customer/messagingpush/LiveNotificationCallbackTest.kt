@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush
 
 import android.app.Notification
@@ -7,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.commontest.extensions.assertCalledNever
 import io.customer.commontest.extensions.attachToSDKComponent
 import io.customer.messagingpush.data.communication.CustomerIOLiveNotificationsCallback
@@ -16,6 +19,7 @@ import io.customer.messagingpush.livenotification.LiveNotificationDismissReceive
 import io.customer.messagingpush.livenotification.LiveNotificationType
 import io.customer.messagingpush.testutils.core.IntegrationTest
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -347,5 +351,39 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
         assertCalledNever {
             notificationManager.notify(any<String>(), any<Int>(), any<Notification>())
         }
+    }
+
+    @Test
+    fun appRenderedNotification_leavesAtTheExpiryUnlessTheAppChoseSooner() {
+        SDKComponent.overrideDependency<Clock>(mockk { every { currentTimeMillis() } returns 1_000_000L })
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        for ((appTimeout, expected) in listOf(0L to 60_000L, 90_000L to 60_000L, 30_000L to 30_000L)) {
+            val builder = NotificationCompat.Builder(contextMock, "channel").setSmallIcon(0).setTimeoutAfter(appTimeout)
+            attach(callbackReturning(builder.build()))
+
+            invoke(bundle(customType).apply { putString("cioExpiresAt", "1060") })
+
+            posted.captured.timeoutAfter shouldBeEqualTo expected
+        }
+    }
+
+    @Test
+    fun activityExpiringWhileTheAppRenders_isNotPosted() {
+        var now = 1_000_000L
+        SDKComponent.overrideDependency<Clock>(mockk { every { currentTimeMillis() } answers { now } })
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(payload: CustomerIOParsedPushPayload, context: Context): Notification {
+                    now += 2_000L
+                    return appNotification("Slow")
+                }
+            }
+        )
+
+        invoke(bundle(customType).apply { putString("cioExpiresAt", "1001") })
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
     }
 }

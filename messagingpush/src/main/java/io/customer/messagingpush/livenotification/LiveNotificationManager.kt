@@ -71,7 +71,7 @@ internal class LiveNotificationManager(
     ) {
         val bundle = buildBundle(activityId, activityType, attributes + contentState, EVENT_START)
         lastBundles[activityId] = Bundle(bundle)
-        render(bundle)
+        render(activityId, bundle)
         // Lifecycle reporting is intentionally decoupled from the local render: the
         // app called start/end, so Customer.io must track the activity (and be
         // able to push updates / remote-end it) even when the local render posts nothing
@@ -103,7 +103,7 @@ internal class LiveNotificationManager(
         }
         val bundle = buildBundle(activityId, activityType, attributes + contentState, EVENT_UPDATE)
         lastBundles[activityId] = Bundle(bundle)
-        render(bundle)
+        render(activityId, bundle)
     }
 
     /**
@@ -163,7 +163,7 @@ internal class LiveNotificationManager(
                 putString(LiveNotificationHandler.EVENT_KEY, EVENT_END)
                 putString(LiveNotificationHandler.TIMESTAMP_KEY, (System.currentTimeMillis() / 1000).toString())
             }
-            render(endBundle)
+            render(activityId, endBundle)
         } else {
             // No cached content to render a terminal state (e.g. after process death):
             // cancel so a previously ongoing notification isn't left stuck and non-dismissible.
@@ -209,10 +209,6 @@ internal class LiveNotificationManager(
             putString(LiveNotificationHandler.CIO_INSTANCE_ID_KEY, activityId)
             putString(LiveNotificationHandler.EVENT_KEY, event)
             putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
-            // The id holds the start time, so an update keeps the original expiry.
-            val expiresAt = SDKComponent.liveNotificationStore.expiresAt(activityId)
-                ?: ULID.timestampMillis(activityId)?.let { TimeUnit.MILLISECONDS.toSeconds(it + MAX_DURATION_MS) }
-            if (expiresAt != null) putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, expiresAt.toString())
             // Epoch seconds, matching the backend push wire contract.
             putString(LiveNotificationHandler.TIMESTAMP_KEY, (System.currentTimeMillis() / 1000).toString())
         }
@@ -223,8 +219,13 @@ internal class LiveNotificationManager(
      * caller's (possibly main) thread.
      */
     @Synchronized
-    private fun render(bundle: Bundle) {
-        enqueueRender(bundle.getString(LiveNotificationHandler.CIO_INSTANCE_ID_KEY)) { isSuperseded ->
+    private fun render(activityId: String, bundle: Bundle) {
+        enqueueRender(activityId) { isSuperseded ->
+            // Read here, not when queued: a push ahead in the queue may bring the server's expiry.
+            // The id holds the start time, so an update keeps the original expiry.
+            val expiresAt = SDKComponent.liveNotificationStore.expiresAt(activityId)
+                ?: ULID.timestampMillis(activityId)?.let { TimeUnit.MILLISECONDS.toSeconds(it + MAX_DURATION_MS) }
+            if (expiresAt != null) bundle.putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, expiresAt.toString())
             renderLocally(bundle, isSuperseded)
         }
     }

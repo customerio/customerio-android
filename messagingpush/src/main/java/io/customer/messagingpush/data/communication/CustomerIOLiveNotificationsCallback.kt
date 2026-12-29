@@ -39,9 +39,8 @@ interface CustomerIOLiveNotificationsCallback {
      * notification deliberately carries no dismiss intent, so swiping it away does
      * not report a second `end`.
      *
-     * The SDK's built-in templates leave the phone when the activity expires without an
-     * `end`. To do the same, read `cioExpiresAt` (Unix seconds, when present) from the
-     * payload's extras and call `setTimeoutAfter` with the time left.
+     * The SDK sets a timeout on the returned notification, so it leaves the phone when the
+     * activity expires without an `end`. A shorter one you set with `setTimeoutAfter` is kept.
      *
      * Called on a background thread. Throwing from here is caught and logged by
      * the SDK, but the notification is then dropped — prefer returning `null`.

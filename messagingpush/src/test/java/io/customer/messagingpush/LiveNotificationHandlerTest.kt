@@ -677,6 +677,16 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
     }
 
     @Test
+    fun handle_givenExpiredUpdateAfterEnd_keepsTheFinalState() {
+        val now = System.currentTimeMillis() / 1000
+        invoke(handlerFor(newBundle(event = "end", expiresAt = now + 60)))
+
+        invoke(handlerFor(newBundle(event = "update", expiresAt = now - 1)))
+
+        assertCalledNever { notificationManager.cancel(any<String>(), any<Int>()) }
+    }
+
+    @Test
     fun handle_givenPushAfterExpiry_removesTheNotificationInsteadOfPosting() {
         val expired = System.currentTimeMillis() / 1000 - 1
         for (event in listOf("start", "update", "end")) {

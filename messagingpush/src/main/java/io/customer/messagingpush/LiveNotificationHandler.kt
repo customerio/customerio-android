@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush
 
 import android.app.Notification
@@ -11,6 +13,7 @@ import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
@@ -21,6 +24,7 @@ import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.livenotification.template.TemplateRenderResult
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.clock
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
@@ -169,15 +173,6 @@ internal class LiveNotificationHandler(
         }
         val isEnd = event == EVENT_END
 
-        val expiresAt = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
-        val timeLeftMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) - System.currentTimeMillis() }
-        if (timeLeftMs != null && timeLeftMs <= 0) {
-            SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
-            // One posted without a timeout can still be showing: Android below 8.0 has none.
-            notificationManager.cancel(activityId, notificationId(activityId))
-            return
-        }
-
         val store = SDKComponent.liveNotificationStore
         val timestamp = bundle.getString(TIMESTAMP_KEY)?.toLongOrNull()
 
@@ -289,15 +284,25 @@ internal class LiveNotificationHandler(
         // A terminal `end` notification must not, or swiping it would report a second end.
         val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType)
 
-        // The final state stays up past the expiry. It needs a timeout of its own for that: Android 14
-        // and older keep the replaced notification's timer when the new one has none.
-        val timeoutAfterMs = if (isEnd && timeLeftMs != null) FINAL_STATE_TIMEOUT_MS else timeLeftMs
-
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
             ?.createLiveNotification(parsedPayload, context)
             ?.withDefaultIntents(pendingIntent, deletePendingIntent)
-        val notification = appNotification ?: result?.let {
+
+        // Measured after the slow work above, which can outlast the expiry.
+        val expiresAt = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
+        val timeLeftMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) - SDKComponent.clock.currentTimeMillis() }
+        if (timeLeftMs != null && timeLeftMs <= 0) {
+            SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
+            // One posted without a timeout can still be showing: Android below 8.0 has none.
+            notificationManager.cancel(activityId, notifId)
+            return
+        }
+        // The final state stays up past the expiry. It needs a timeout of its own for that: Android 14
+        // and older keep the replaced notification's timer when the new one has none.
+        val timeoutAfterMs = if (isEnd && timeLeftMs != null) FINAL_STATE_TIMEOUT_MS else timeLeftMs
+
+        val notification = appNotification?.withTimeout(context, timeoutAfterMs) ?: result?.let {
             buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd, timeoutAfterMs = timeoutAfterMs)
         }
 
@@ -454,6 +459,13 @@ internal class LiveNotificationHandler(
     ): Notification = apply {
         if (contentIntent == null) contentIntent = clickIntent
         if (deleteIntent == null) deleteIntent = dismissIntent
+    }
+
+    /** Sets the timeout on an app-rendered notification, unless the app chose a shorter one. */
+    private fun Notification.withTimeout(context: Context, timeoutAfterMs: Long?): Notification {
+        if (timeoutAfterMs == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return this
+        if (timeoutAfter in 1..timeoutAfterMs) return this
+        return Notification.Builder.recoverBuilder(context, this).setTimeoutAfter(timeoutAfterMs).build()
     }
 
     /**

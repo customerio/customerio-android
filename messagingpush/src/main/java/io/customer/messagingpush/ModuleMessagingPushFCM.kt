@@ -61,6 +61,7 @@ class ModuleMessagingPushFCM @JvmOverloads constructor(
      * Starts a live notification locally for a built-in template type. The SDK
      * generates a unique activity id, renders the notification immediately, and
      * registers the instance with Customer.io so the backend can push updates.
+     * If it is never ended, it leaves the phone 8 hours after the start, as on iOS.
      *
      * The notification renders regardless of identity, but its lifecycle events
      * (start/end) are only reported to Customer.io for an **identified user** with a

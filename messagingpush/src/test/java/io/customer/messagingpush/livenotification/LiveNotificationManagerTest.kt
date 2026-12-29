@@ -17,6 +17,7 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeInRange
 import org.amshove.kluent.shouldBeTrue
 import org.amshove.kluent.shouldNotBeEmpty
 import org.junit.Test
@@ -203,6 +205,17 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
         // Defer the render (StandardTestDispatcher) so we can interleave the reset
         // between enqueue and execution deterministically.
         val scheduler = TestCoroutineScheduler()
+        val manager = managerRenderingOn(scheduler)
+
+        manager.start("act-1", type, attributes = emptyMap(), contentState = mapOf("title" to "Preparing"))
+        manager.cancelAllActivities()
+        scheduler.advanceUntilIdle()
+
+        // The queued render saw the bumped generation and dropped, so nothing was re-added.
+        SDKComponent.liveNotificationStore.trackedActivityIds().shouldBeEmpty()
+    }
+
+    private fun managerRenderingOn(scheduler: TestCoroutineScheduler): LiveNotificationManager {
         val deferred = StandardTestDispatcher(scheduler)
         SDKComponent.overrideDependency<DispatchersProvider>(
             object : DispatchersProvider {
@@ -211,14 +224,7 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
                 override val default: CoroutineDispatcher = deferred
             }
         )
-        val manager = LiveNotificationManager(lifecycleClient)
-
-        manager.start("act-1", type, attributes = emptyMap(), contentState = mapOf("title" to "Preparing"))
-        manager.cancelAllActivities()
-        scheduler.advanceUntilIdle()
-
-        // The queued render saw the bumped generation and dropped, so nothing was re-added.
-        SDKComponent.liveNotificationStore.trackedActivityIds().shouldBeEmpty()
+        return LiveNotificationManager(lifecycleClient)
     }
 
     @Test
@@ -277,5 +283,46 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
         manager.update("act-chain", type, attributes = emptyMap(), contentState = mapOf("status" to "Arriving"))
 
         Shadows.shadowOf(notificationManager).allNotifications.shouldNotBeEmpty()
+    }
+
+    @Test
+    fun update_givenLocalActivity_expiresEightHoursAfterItsStart() {
+        val twoHoursAgo = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2)
+
+        manager.updateSegments(ULID.generate(twoHoursAgo))
+
+        postedTimeout() shouldBeInRange minutes(359)..minutes(360)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun update_queuedBehindAPushWithAnExpiry_usesItInsteadOfEightHours() {
+        val activityId = ULID.generate()
+        val scheduler = TestCoroutineScheduler()
+        val manager = managerRenderingOn(scheduler)
+
+        manager.renderFromPush(activityId) {
+            SDKComponent.liveNotificationStore.setExpiresAt(activityId, System.currentTimeMillis() / 1000 + 3600)
+        }
+        manager.updateSegments(activityId)
+        scheduler.advanceUntilIdle()
+
+        postedTimeout() shouldBeInRange minutes(59)..minutes(60)
+    }
+
+    private fun minutes(count: Long) = TimeUnit.MINUTES.toMillis(count)
+
+    private fun LiveNotificationManager.updateSegments(activityId: String) {
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder().enableLiveNotificationTypes(LiveNotificationType.SEGMENTS).build()
+        ).attachToSDKComponent()
+
+        update(activityId, type, attributes = emptyMap(), contentState = mapOf("status" to "Arriving"))
+    }
+
+    private fun postedTimeout(): Long {
+        val notificationManager = SDKComponent.android().applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return Shadows.shadowOf(notificationManager).allNotifications.single().timeoutAfter
     }
 }

@@ -47,6 +47,9 @@ internal class LiveNotificationHandler(
 
         private const val EVENT_END = "end"
 
+        /** As long as newer Android versions let any notification stay. */
+        private val FINAL_STATE_TIMEOUT_MS = TimeUnit.DAYS.toMillis(3)
+
         /** Deterministic notification id for an [activityId] so successive events address the same notification. */
         internal fun notificationId(activityId: String): Int = activityId.hashCode() and 0x7FFFFFFF
 
@@ -286,12 +289,16 @@ internal class LiveNotificationHandler(
         // A terminal `end` notification must not, or swiping it would report a second end.
         val deletePendingIntent = if (isEnd) null else createDeleteIntent(context, notifId, activityId, activityType)
 
+        // The final state stays up past the expiry. It needs a timeout of its own for that: Android 14
+        // and older keep the replaced notification's timer when the new one has none.
+        val timeoutAfterMs = if (isEnd && timeLeftMs != null) FINAL_STATE_TIMEOUT_MS else timeLeftMs
+
         // The host app may fully render the notification; otherwise fall back to the SDK template.
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
             ?.createLiveNotification(parsedPayload, context)
             ?.withDefaultIntents(pendingIntent, deletePendingIntent)
         val notification = appNotification ?: result?.let {
-            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd, timeoutAfterMs = timeLeftMs)
+            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd, timeoutAfterMs = timeoutAfterMs)
         }
 
         // A logout/reset may have landed while the branding logo downloaded or the app

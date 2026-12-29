@@ -17,6 +17,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeInRange
 import org.amshove.kluent.shouldBeNull
@@ -660,6 +661,17 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         invoke(handlerFor(newBundle(expiresAt = System.currentTimeMillis() / 1000 + 3600)))
 
         posted.captured.timeoutAfter shouldBeInRange 3_540_000L..3_600_000L
+    }
+
+    @Test
+    fun handle_givenEndBeforeExpiry_keepsTheFinalStatePastTheExpiry() {
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        invoke(handlerFor(newBundle(event = "end", expiresAt = System.currentTimeMillis() / 1000 + 60)))
+
+        // Not 0: Android 14 and older would then remove it when the running notification's timer fires.
+        posted.captured.timeoutAfter shouldBeEqualTo TimeUnit.DAYS.toMillis(3)
     }
 
     @Test

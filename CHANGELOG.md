@@ -1,3 +1,9 @@
+## [5.5.2](https://github.com/customerio/customerio-android/compare/5.5.1...5.5.2) (2026-12-29)
+
+### Bug Fixes
+
+* **messagingpush:** remove a live notification when its activity expires ([#1033](https://github.com/customerio/customerio-android/issues/1033)) ([76f9f02](https://github.com/customerio/customerio-android/commit/76f9f02509c247c2f9c65a27f5dea6cbccaa46fe))
+
 ## [5.5.1](https://github.com/customerio/customerio-android/compare/5.5.0...5.5.1) (2026-12-29)
 
 ### Bug Fixes

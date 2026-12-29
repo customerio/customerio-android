@@ -24,6 +24,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldNotBeNull
@@ -367,6 +368,25 @@ internal class LiveNotificationCallbackTest : IntegrationTest() {
 
             posted.captured.timeoutAfter shouldBeEqualTo expected
         }
+    }
+
+    @Test
+    fun appReusingItsBuilder_doesNotCarryTheTimeoutIntoTheFinalState() {
+        val builder = Notification.Builder(contextMock, "channel").setSmallIcon(0)
+        attach(
+            object : CustomerIOLiveNotificationsCallback {
+                override fun createLiveNotification(payload: CustomerIOParsedPushPayload, context: Context): Notification =
+                    builder.build()
+            }
+        )
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+        val expiresAt = (System.currentTimeMillis() / 1000 + 60).toString()
+
+        invoke(bundle(customType).apply { putString("cioExpiresAt", expiresAt) })
+        invoke(bundle(customType, event = "end").apply { putString("cioExpiresAt", expiresAt) })
+
+        posted.captured.timeoutAfter shouldBeEqualTo TimeUnit.DAYS.toMillis(3)
     }
 
     @Test

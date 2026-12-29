@@ -294,6 +294,8 @@ internal class LiveNotificationHandler(
         val timeLeftMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) - SDKComponent.clock.currentTimeMillis() }
         if (timeLeftMs != null && timeLeftMs <= 0) {
             SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
+            // Keeps a later app update, which may only know the 8 hours, from bringing it back.
+            store.markEnded(activityId)
             // One posted without a timeout can still be showing: Android below 8.0 has none.
             notificationManager.cancel(activityId, notifId)
             return
@@ -465,7 +467,8 @@ internal class LiveNotificationHandler(
     private fun Notification.withTimeout(context: Context, timeoutAfterMs: Long?): Notification {
         if (timeoutAfterMs == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return this
         if (timeoutAfter in 1..timeoutAfterMs) return this
-        return Notification.Builder.recoverBuilder(context, this).setTimeoutAfter(timeoutAfterMs).build()
+        // A copy: an app that reuses its builder would carry this timeout into its final state.
+        return Notification.Builder.recoverBuilder(context, clone()).setTimeoutAfter(timeoutAfterMs).build()
     }
 
     /**

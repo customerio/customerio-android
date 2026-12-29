@@ -191,6 +191,7 @@ abstract class ReplayTestSupport : RobolectricTest() {
         restoreBoot = ::restoreBoot,
         identity = identity,
         freshFix = replayFreshFix,
+        locationModule = fakeLocationServices,
         assertDelivery = { record ->
             ReplayDeliveryAssertions.compare(
                 record,

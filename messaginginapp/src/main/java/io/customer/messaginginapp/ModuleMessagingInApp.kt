@@ -88,6 +88,19 @@ class ModuleMessagingInApp(
         return SDKComponent.visualInbox
     }
 
+    /**
+     * Holds queued popups, including one still loading, until [resumeMessageDisplay] or process exit.
+     * Visible popups, inline messages and the inbox are unaffected.
+     */
+    fun pauseMessageDisplay() {
+        SDKComponent.inAppMessagingManager.dispatch(InAppMessagingAction.SetMessageDisplayPaused(true))
+    }
+
+    /** Resumes automatic popups and checks the queue against the current screen. */
+    fun resumeMessageDisplay() {
+        SDKComponent.inAppMessagingManager.dispatch(InAppMessagingAction.SetMessageDisplayPaused(false))
+    }
+
     fun dismissMessage() {
         gistProvider.dismissMessage()
     }
@@ -138,6 +151,9 @@ class ModuleMessagingInApp(
     }
 
     override fun initialize() {
+        // Capture the initial pause setting before another initialization can replace this module.
+        SDKComponent.inAppMessagingManager
+
         // Creating the presenter registers the host activity tracker. It has to happen at startup so the
         // first modal already knows which activity is resumed. Hosts on the default ACTIVITY presentation
         // never create it.

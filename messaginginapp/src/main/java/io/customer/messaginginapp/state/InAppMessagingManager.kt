@@ -1,5 +1,6 @@
 package io.customer.messaginginapp.state
 
+import io.customer.messaginginapp.di.inAppModuleConfig
 import io.customer.messaginginapp.gist.presentation.GistListener
 import io.customer.sdk.core.di.SDKComponent
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +34,7 @@ internal data class InAppMessagingManager(val listener: GistListener? = null) {
     private fun createStore(): Store<InAppMessagingState> {
         return createThreadSafeStore(
             reducer = inAppMessagingReducer,
-            preloadedState = InAppMessagingState(),
+            preloadedState = InAppMessagingState(messageDisplayPaused = SDKComponent.inAppModuleConfig.messageDisplayPaused),
             applyMiddleware(
                 loggerMiddleware(),
                 routeChangeMiddleware(),

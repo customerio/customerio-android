@@ -142,6 +142,7 @@ public class SettingsActivity extends BaseActivity<ActivitySettingsBinding> {
         binding.settingsTestModeValuesGroup.check(getCheckedTestModeButtonId(config.isTestModeEnabled()));
         binding.settingsInAppMessagingValuesGroup.check(getCheckedInAppMessagingButtonId(config.isInAppMessagingEnabled()));
         binding.settingsLocationTrackingModeValuesGroup.check(getCheckedLocationTrackingModeButtonId(config.getLocationTrackingMode()));
+        binding.settingsMessageDisplayPaused.setChecked(config.isMessageDisplayPaused());
         binding.settingsModalPresentationValuesGroup.check(getCheckedModalPresentationButtonId(config.getModalPresentation()));
     }
 
@@ -202,7 +203,8 @@ public class SettingsActivity extends BaseActivity<ActivitySettingsBinding> {
                 featTestModeEnabled,
                 featInAppMessagingEnabled,
                 locationTrackingMode,
-                modalPresentation);
+                modalPresentation,
+                binding.settingsMessageDisplayPaused.isChecked());
     }
 
     @NonNull

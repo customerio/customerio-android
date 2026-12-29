@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 class UploadGateStorageTest : JUnit5Test() {
     private val queue = mutableListOf<String>()
     private var now = 1_000L
+    private var isOnline = true
     private val backoffs = mutableListOf<Long>()
     private val probeIndexes = ArrayDeque<Int>()
 
@@ -38,7 +39,8 @@ class UploadGateStorageTest : JUnit5Test() {
         savedFailures = savedFailures,
         onFailuresChanged = { savedCounts += it },
         random = random,
-        onBackoff = { backoffs += it }
+        onBackoff = { backoffs += it },
+        isOnline = { isOnline }
     )
 
     private fun flushSees(): List<String> = gate.read(Storage.Constants.Events)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
@@ -88,6 +90,68 @@ class UploadGateStorageTest : JUnit5Test() {
         flushSees() shouldBeEqualTo emptyList()
         now = 1_000 + 30_000
         flushSees() shouldBeEqualTo listOf("f1")
+    }
+
+    @Test
+    fun read_givenOfflineForTheLastAttemptsAndOnlineNow_expectOneFileBeforeTheBackoffEnds() {
+        queue += listOf("f1", "f2")
+        isOnline = false
+        repeat(4) {
+            failOnce()
+            now += backoffs.last()
+        }
+        failOnce()
+        flushSees() shouldBeEqualTo emptyList()
+
+        isOnline = true
+        flushSees() shouldBeEqualTo listOf("f1")
+
+        // That one failed with a connection, so the backoff holds, from its first delay
+        flushSees() shouldBeEqualTo emptyList()
+        backoffs.last() shouldBeEqualTo 30_000L
+    }
+
+    @Test
+    fun read_givenFailureWhileOnlineThenOfflineForAMoment_expectBackoffKept() {
+        queue += "f1"
+        failOnce()
+
+        isOnline = false
+        flushSees() shouldBeEqualTo emptyList()
+        isOnline = true
+        flushSees() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun read_givenOfflineThenUploadedOnceOnline_expectEveryFileAndNoSavedFailures() {
+        queue += listOf("f1", "f2", "f3")
+        isOnline = false
+        failOnce()
+
+        isOnline = true
+        flushSees() shouldBeEqualTo listOf("f1")
+        queue.remove("f1")
+
+        flushSees() shouldBeEqualTo listOf("f2", "f3")
+        savedCounts.last() shouldBeEqualTo 0
+    }
+
+    @Test
+    fun read_givenManyOfflineFailures_expectTheNextProcessToTryOneFileAndNotWaitLong() {
+        queue += listOf("f1", "f2")
+        isOnline = false
+        repeat(5) {
+            failOnce()
+            now += backoffs.last()
+        }
+        savedCounts.distinct() shouldBeEqualTo listOf(1)
+
+        isOnline = true
+        val nextProcess = gate(savedFailures = 1)
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo "f1"
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo ""
+        // The job's second retry comes 120 s after its first run
+        backoffs.last() shouldBeEqualTo 60_000L
     }
 
     @Test

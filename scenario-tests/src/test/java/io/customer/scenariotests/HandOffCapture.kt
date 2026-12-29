@@ -34,10 +34,11 @@ const val IDENTITY = "sdk.identity"
 
 /**
  * The SDK's decision to flush Segment's queue because the app went to the background
- * (`ApplicationLifecyclePlugin`, on Application Backgrounded): the hand-off log's
- * `ev=sdk.flush io=decision why=app_backgrounded`. The grader's I5 checks it. The plugin runs inside
- * Segment's event processing, so the record can come just after the runner saw time settle; it isn't
- * reported as late output.
+ * (`ApplicationLifecyclePlugin`: on Application Backgrounded with lifecycle events on, on the process
+ * lifecycle's stop with them off): the hand-off log's `ev=sdk.flush io=decision why=app_backgrounded`.
+ * The grader's I5 checks it. With lifecycle events on the plugin runs inside Segment's event
+ * processing, so the record can come just after the runner saw time settle; it isn't reported as late
+ * output.
  */
 const val FLUSH_REQUEST = "sdk.flush"
 

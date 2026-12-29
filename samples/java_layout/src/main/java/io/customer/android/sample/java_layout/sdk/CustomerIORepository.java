@@ -118,6 +118,7 @@ public class CustomerIORepository {
                             ))
                             // ACTIVITY (default) or HOST_WINDOW, picked on the Settings screen.
                             .setModalPresentation(sdkConfig.getModalPresentation())
+                            .setMessageDisplayPaused(sdkConfig.isMessageDisplayPaused())
                             .build()
             ));
         }

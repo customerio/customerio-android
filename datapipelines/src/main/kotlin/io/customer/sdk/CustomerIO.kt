@@ -48,6 +48,7 @@ import io.customer.sdk.data.model.CustomAttributes
 import io.customer.sdk.data.model.DeviceTokenType
 import io.customer.sdk.data.model.Region
 import io.customer.sdk.data.model.Settings
+import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric
 import io.customer.sdk.util.EventNames
 import io.customer.tracking.migration.MigrationProcessor
@@ -177,6 +178,11 @@ class CustomerIO private constructor(
     @Volatile
     private var lastSentPushEnabled: Boolean? = null
 
+    // The last device update from this process, so registering the token it sent again sends nothing. In memory only, as
+    // each process's first registration refreshes the device. Cleared by a device delete and when the profile changes.
+    @Volatile
+    private var lastSentDeviceUpdate: SentDeviceUpdate? = null
+
     init {
         // Set analytics logger and debug logs based on SDK logger configuration
         Analytics.debugLogsEnabled = logger.logLevel == CioLogLevel.DEBUG
@@ -197,7 +203,8 @@ class CustomerIO private constructor(
         // Add plugin to filter events based on SDK configuration
         analytics.add(ScreenFilterPlugin(moduleConfig.screenViewUse))
         analytics.add(IdentifyContextPlugin(SDKComponent.identifyHookRegistry, logger))
-        analytics.add(ApplicationLifecyclePlugin())
+        // Without lifecycle events there is no Application Backgrounded to flush on, so the process lifecycle's stop is used
+        analytics.add(ApplicationLifecyclePlugin(flushOnProcessStop = !moduleConfig.trackApplicationLifecycleEvents))
 
         // Register this instance as DataPipeline so modules can send track events directly
         SDKComponent.registerDependency<DataPipeline> { this }
@@ -223,6 +230,12 @@ class CustomerIO private constructor(
         eventBus.subscribe<Event.TrackPushMetricEvent> {
             DataPipelinesLogTail.input("bus.push_metric", { listOf("metric" to it.event.name, "delivery" to it.deliveryId) }, logInstance) {
                 trackMetric(TrackMetric.Push(metric = it.event, deliveryId = it.deliveryId, deviceToken = it.deviceToken))
+            }
+        }
+        eventBus.subscribe<Event.TrackPushCarouselCardOpenedEvent> {
+            DataPipelinesLogTail.input("bus.push_carousel_card_opened", { listOf("delivery" to it.deliveryId, "card" to it.cardId) }, logInstance) {
+                val opened = TrackMetric.Push(metric = Metric.Opened, deliveryId = it.deliveryId, deviceToken = it.deviceToken)
+                track(name = EventNames.METRIC_DELIVERY, properties = opened.asMap() + ("actionName" to it.cardId))
             }
         }
         eventBus.subscribe<Event.TrackInAppMetricEvent> {
@@ -465,6 +478,8 @@ class CustomerIO private constructor(
 
         if (isFirstTimeIdentifying || isChangingIdentifiedProfile) {
             logger.debug("first time identified or changing identified profile")
+            // The device updates sent so far were for the previous profile
+            lastSentDeviceUpdate = null
             val existingDeviceToken = registeredDeviceToken
             if (existingDeviceToken != null) {
                 dataPipelinesLogger.automaticTokenRegistrationForNewProfile(existingDeviceToken, userId)
@@ -600,18 +615,31 @@ class CustomerIO private constructor(
             dataPipelinesLogger.logStoringBlankPushToken()
             return
         }
+        // An untyped registration of the stored token keeps its stored type, as on iOS: the app forwarding its token
+        // before the push module's startup fetch returns must neither drop the type nor differ from that fetch.
+        val resolvedType = tokenType ?: globalPreferenceStore.getDeviceTokenType().takeIf { registeredDeviceToken == deviceToken }
+        val defaultAttributes = defaultDeviceAttributes()
+        if (isDeviceUpdateAlreadySent(deviceToken, resolvedType, defaultAttributes)) {
+            logger.debug("device token $deviceToken was already sent for this profile with the same attributes, skipping")
+            return
+        }
 
         dataPipelinesLogger.logStoringDevicePushToken(deviceToken, this.userId)
-        globalPreferenceStore.saveDeviceToken(deviceToken, tokenType)
+        globalPreferenceStore.saveDeviceToken(deviceToken, resolvedType)
 
         dataPipelinesLogger.logRegisteringPushToken(deviceToken, this.userId)
-        trackDeviceAttributes(token = deviceToken, tokenType = tokenType)
+        trackDeviceAttributes(token = deviceToken, tokenType = resolvedType, defaultAttributes = defaultAttributes)
     }
+
+    private fun defaultDeviceAttributes(): Map<String, Any?> =
+        if (moduleConfig.autoTrackDeviceAttributes) deviceStore.buildDeviceAttributes() else emptyMap()
 
     private fun trackDeviceAttributes(
         token: String?,
         tokenType: DeviceTokenType?,
-        customAddedAttributes: CustomAttributes = emptyMap()
+        customAddedAttributes: CustomAttributes = emptyMap(),
+        // Built by the caller when it already has them, so the check and the update read the device once
+        defaultAttributes: Map<String, Any?>? = null
     ) {
         if (token.isNullOrBlank()) {
             dataPipelinesLogger.logTrackingDevicesAttributesWithoutValidToken()
@@ -624,19 +652,13 @@ class CustomerIO private constructor(
             deleteDeviceToken(existingDeviceToken)
         }
 
-        val trackedAttributes = if (moduleConfig.autoTrackDeviceAttributes) {
-            val defaultAttributes = deviceStore.buildDeviceAttributes()
-            (defaultAttributes[PUSH_ENABLED_ATTRIBUTE] as? Boolean)?.let { lastSentPushEnabled = it }
-            // order matters! allow customer to override default values if they wish.
-            defaultAttributes + customAddedAttributes
-        } else {
-            customAddedAttributes
-        }
-        // Always applied, even with autoTrackDeviceAttributes off: the backend needs the type and setup check for every device.
-        val attributes = (trackedAttributes + pushSetupAttributes()).withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
+        val defaults = defaultAttributes ?: defaultDeviceAttributes()
+        (defaults[PUSH_ENABLED_ATTRIBUTE] as? Boolean)?.let { lastSentPushEnabled = it }
+        val attributes = deviceUpdateAttributes(defaults, tokenType, customAddedAttributes)
 
         // Update plugin with updated device information
         contextPlugin.deviceToken = token
+        lastSentDeviceUpdate = SentDeviceUpdate(token = token, tokenType = tokenType, attributes = attributes)
 
         logger.info("updating device attributes: $attributes")
         // Pin the token so it stays paired with this type: ContextPlugin only adds one when the event
@@ -647,6 +669,34 @@ class CustomerIO private constructor(
             serializationStrategy = JsonAnySerializer.serializersModule.serializer(),
             enrichment = { event -> event?.putInContextUnderKey("device", "token", token) }
         )
+    }
+
+    private fun deviceUpdateAttributes(
+        defaultAttributes: Map<String, Any?>,
+        tokenType: DeviceTokenType?,
+        customAddedAttributes: CustomAttributes
+    ): Map<String, Any?> {
+        // order matters! allow customer to override default values if they wish.
+        val trackedAttributes = defaultAttributes + customAddedAttributes
+        // Always applied, even with autoTrackDeviceAttributes off: the backend needs the type and setup check for every device.
+        return (trackedAttributes + pushSetupAttributes()).withDeviceTokenType(tokenType = tokenType, logger = dataPipelinesLogger)
+    }
+
+    /**
+     * Whether registering [deviceToken] would repeat the last device update this process sent for the current profile:
+     * same token, same type (or none given, which keeps the known one), and every attribute it would send unchanged.
+     */
+    private fun isDeviceUpdateAlreadySent(
+        deviceToken: String,
+        tokenType: DeviceTokenType?,
+        defaultAttributes: Map<String, Any?>
+    ): Boolean {
+        val sent = lastSentDeviceUpdate ?: return false
+        if (sent.token != deviceToken || contextPlugin.deviceToken != deviceToken || registeredDeviceToken != deviceToken) return false
+        if (tokenType != null && tokenType != sent.tokenType) return false
+
+        val attributes = deviceUpdateAttributes(defaultAttributes, sent.tokenType, emptyMap())
+        return attributes.all { (key, value) -> sent.attributes.containsKey(key) && sent.attributes[key] == value }
     }
 
     // Missing means unknown. Empty values clear ones left on the device by an earlier no_token.
@@ -663,6 +713,8 @@ class CustomerIO private constructor(
 
     private fun deleteDeviceToken(deviceToken: String?, enrichment: EnrichmentClosure? = null) {
         logger.info("deleting device token")
+        // The next registration re-creates the device
+        lastSentDeviceUpdate = null
 
         if (deviceToken.isNullOrBlank()) {
             logger.debug("No device token found to delete.")
@@ -890,3 +942,10 @@ class CustomerIO private constructor(
         }
     }
 }
+
+/** A device update sent from this process: its token, the type it was sent with, and every attribute it carried. */
+private data class SentDeviceUpdate(
+    val token: String,
+    val tokenType: DeviceTokenType?,
+    val attributes: Map<String, Any?>
+)

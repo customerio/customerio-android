@@ -32,6 +32,11 @@ interface CustomerIOPushNotificationCallback {
      * allowed as it can affect tracking and other metrics. Please override
      * [onNotificationClicked] instead to launch desired intent(s).
      * <p/>
+     * For a push carousel it is called once, when the carousel is first shown. Moving to another card keeps
+     * its changes. The SDK sets the carousel's style, views and intents after it, and removes any large icon, which
+     * from Android 12 would narrow the card's image. A tap on the carousel or one of its cards closes it unless you
+     * turn auto-cancel off, as for any push.
+     * <p/>
      * @see [onNotificationClicked] to override click action
      *
      * @param payload data received for the notification

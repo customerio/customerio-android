@@ -17,6 +17,7 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.util.DispatchersProvider
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeInRange
 import org.amshove.kluent.shouldBeTrue
 import org.amshove.kluent.shouldNotBeEmpty
 import org.junit.Test
@@ -277,5 +279,34 @@ internal class LiveNotificationManagerTest : IntegrationTest() {
         manager.update("act-chain", type, attributes = emptyMap(), contentState = mapOf("status" to "Arriving"))
 
         Shadows.shadowOf(notificationManager).allNotifications.shouldNotBeEmpty()
+    }
+
+    @Test
+    fun update_givenLocalActivity_expiresEightHoursAfterItsStart() {
+        val twoHoursAgo = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2)
+
+        timeoutAfterUpdating(ULID.generate(twoHoursAgo)) shouldBeInRange minutes(359)..minutes(360)
+    }
+
+    @Test
+    fun update_givenServerExpiry_usesItInsteadOfEightHours() {
+        val activityId = ULID.generate()
+        SDKComponent.liveNotificationStore.setExpiresAt(activityId, System.currentTimeMillis() / 1000 + 3600)
+
+        timeoutAfterUpdating(activityId) shouldBeInRange minutes(59)..minutes(60)
+    }
+
+    private fun minutes(count: Long) = TimeUnit.MINUTES.toMillis(count)
+
+    private fun timeoutAfterUpdating(activityId: String): Long {
+        ModuleMessagingPushFCM(
+            MessagingPushModuleConfig.Builder().enableLiveNotificationTypes(LiveNotificationType.SEGMENTS).build()
+        ).attachToSDKComponent()
+
+        manager.update(activityId, type, attributes = emptyMap(), contentState = mapOf("status" to "Arriving"))
+
+        val notificationManager = SDKComponent.android().applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return Shadows.shadowOf(notificationManager).allNotifications.single().timeoutAfter
     }
 }

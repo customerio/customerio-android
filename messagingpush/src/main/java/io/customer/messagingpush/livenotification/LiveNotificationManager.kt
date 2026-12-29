@@ -14,6 +14,7 @@ import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.extensions.applicationMetaData
 import io.customer.sdk.core.util.DispatchersProvider
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -208,6 +209,10 @@ internal class LiveNotificationManager(
             putString(LiveNotificationHandler.CIO_INSTANCE_ID_KEY, activityId)
             putString(LiveNotificationHandler.EVENT_KEY, event)
             putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
+            // The id holds the start time, so an update keeps the original expiry.
+            val expiresAt = SDKComponent.liveNotificationStore.expiresAt(activityId)
+                ?: ULID.timestampMillis(activityId)?.let { TimeUnit.MILLISECONDS.toSeconds(it + MAX_DURATION_MS) }
+            if (expiresAt != null) putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, expiresAt.toString())
             // Epoch seconds, matching the backend push wire contract.
             putString(LiveNotificationHandler.TIMESTAMP_KEY, (System.currentTimeMillis() / 1000).toString())
         }
@@ -340,6 +345,8 @@ internal class LiveNotificationManager(
     }
 
     companion object {
+        /** Customer.io expires an activity 8 hours after its start, as iOS does. */
+        private val MAX_DURATION_MS = TimeUnit.HOURS.toMillis(8)
         private const val EVENT_START = "start"
         private const val EVENT_UPDATE = "update"
         private const val EVENT_END = "end"

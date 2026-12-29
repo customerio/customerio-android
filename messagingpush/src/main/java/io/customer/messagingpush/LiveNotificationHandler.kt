@@ -41,7 +41,7 @@ internal class LiveNotificationHandler(
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
 
-        /** When the activity expires, in Unix seconds. Absent on local renders. */
+        /** When the activity expires, in Unix seconds. */
         const val CIO_EXPIRES_AT_KEY = "cioExpiresAt"
         const val PAYLOAD_KEY = "payload"
 
@@ -169,8 +169,8 @@ internal class LiveNotificationHandler(
         }
         val isEnd = event == EVENT_END
 
-        val timeLeftMs = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
-            ?.let { TimeUnit.SECONDS.toMillis(it) - System.currentTimeMillis() }
+        val expiresAt = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
+        val timeLeftMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) - System.currentTimeMillis() }
         if (timeLeftMs != null && timeLeftMs <= 0) {
             SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
             // One posted without a timeout can still be showing: Android below 8.0 has none.
@@ -329,6 +329,7 @@ internal class LiveNotificationHandler(
             notification != null -> {
                 notificationManager.notify(activityId, notifId, notification)
                 store.setActivityType(activityId, activityType)
+                if (!bypassOrderGuard && expiresAt != null) store.setExpiresAt(activityId, expiresAt)
             }
             isEnd -> {
                 // No renderable end-state, so there's nothing to leave in the shade:

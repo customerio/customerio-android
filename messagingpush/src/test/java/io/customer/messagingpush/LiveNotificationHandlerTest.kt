@@ -658,9 +658,11 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         val posted = slot<Notification>()
         every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
 
-        invoke(handlerFor(newBundle(expiresAt = System.currentTimeMillis() / 1000 + 3600)))
+        val expiresAt = System.currentTimeMillis() / 1000 + 3600
+        invoke(handlerFor(newBundle(activityId = "live-act-1", expiresAt = expiresAt)))
 
         posted.captured.timeoutAfter shouldBeInRange 3_540_000L..3_600_000L
+        SDKComponent.liveNotificationStore.expiresAt("live-act-1") shouldBeEqualTo expiresAt
     }
 
     @Test

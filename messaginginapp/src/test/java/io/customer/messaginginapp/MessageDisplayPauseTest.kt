@@ -188,6 +188,55 @@ class MessageDisplayPauseTest : IntegrationTest() {
         state.modalMessageState shouldBeEqualTo ModalMessageState.Loading(popup)
     }
 
+    private fun verifyPopupCloses(whileOpen: Boolean = false, userChange: () -> Unit) {
+        module().initialize()
+        val home = createInAppMessage(queueId = "home", pageRule = pageRuleEquals("home"))
+        SDKComponent.eventBus.publish(Event.UserChangedEvent("first", "anonymous"))
+        SDKComponent.eventBus.publish(Event.ScreenViewedEvent("home"))
+        manager.dispatch(InAppMessagingAction.ProcessMessageQueue(listOf(home)))
+        val activity = nextActivity().setup()
+        val engine = activity.get().window.decorView.engine()
+
+        if (whileOpen) engine.routeLoaded("home")
+        activity.get().findViewById<View>(R.id.modalGistViewLayout).visibility shouldBeEqualTo if (whileOpen) View.VISIBLE else View.GONE
+
+        // Off the main thread, so the popup finishes loading before its activity can react
+        runBlocking(Dispatchers.Default) {
+            userChange()
+            if (!whileOpen) engine.routeLoaded("home")
+        }
+        ShadowLooper.idleMainLooper()
+
+        activity.get().isFinishing.shouldBeTrue()
+        verify(exactly = if (whileOpen) 1 else 0) {
+            listener.messageShown(any())
+            queue.logView(any())
+        }
+        SDKComponent.eventBus.publish(Event.UserChangedEvent("second", "anonymous"))
+        manager.dispatch(InAppMessagingAction.ProcessMessageQueue(listOf(popup)))
+        activity.pause().stop().destroy()
+        state.modalMessageState shouldBeEqualTo ModalMessageState.Loading(popup)
+    }
+
+    @Test
+    fun signOut_givenLoadingPopup_expectItNeverShowsAndNextUsersPopupLoads() = verifyPopupCloses {
+        SDKComponent.eventBus.publish(Event.ResetEvent)
+    }
+
+    @Test
+    fun signOut_givenScreenChangeJustDroppedLoadingPopup_expectItNeverShows() = verifyPopupCloses {
+        SDKComponent.eventBus.publish(Event.ScreenViewedEvent("login"))
+        SDKComponent.eventBus.publish(Event.ResetEvent)
+    }
+
+    @Test
+    fun userSwitch_givenOpenPopup_expectItClosesWithoutDismissedEvent() {
+        verifyPopupCloses(whileOpen = true) {
+            SDKComponent.eventBus.publish(Event.UserChangedEvent("second", "anonymous"))
+        }
+        verify(exactly = 0) { listener.messageDismissed(any()) }
+    }
+
     @Test
     fun pauseMessageDisplay_givenWaitingForActivityResume_expectPopupHeldUntilDisplayResumes() {
         val module = module()

@@ -199,6 +199,15 @@ class EventUserTest : JUnitTest(dispatcher = StandardTestDispatcher()) {
     }
 
     @Test
+    fun profileAttributes_givenLogoutRightAfterLogin_expectEmpty() {
+        sdkInstance.identify("a", mapOf("plan" to "free"))
+        sdkInstance.clearIdentify()
+        newestFirst.runAll()
+
+        sdkInstance.profileAttributes shouldBeEqualTo emptyMap()
+    }
+
+    @Test
     fun events_givenLogoutThenLogin_expectNewAnonymousId() {
         givenIdentified("a")
         val anonymousId = sdkInstance.anonymousId

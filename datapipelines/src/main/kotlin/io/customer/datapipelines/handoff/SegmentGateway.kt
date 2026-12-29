@@ -139,7 +139,7 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     }
 
     /** Who events belong to. One value, so an event on another thread during a reset can't mix two sessions. */
-    private class Session(val userId: String?, val anonymousId: String)
+    private data class Session(val userId: String?, val anonymousId: String, val traits: JsonObject? = null)
 
     // Null until the first identify or reset. Until then Segment holds what an earlier launch saved
     @Volatile
@@ -149,14 +149,16 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
     private fun currentSession(): Session = session ?: synchronized(this) {
         session ?: Session(
             userId = onAnalytics(null) { userId() }?.ifEmpty { null },
-            anonymousId = onAnalytics("") { anonymousId() }
+            anonymousId = onAnalytics("") { anonymousId() },
+            traits = onAnalytics(null) { traits() }
         )
     }
 
     // Called under the lock, so the user saved last is the one of the last call
     private fun Analytics.saveUser(traits: JsonObject?) {
-        val user = currentSession()
-        (storage as? CustomerIOStorage)?.saveUser(UserInfo(anonymousId = user.anonymousId, userId = user.userId, traits = traits), analyticsScope)
+        val user = currentSession().copy(traits = traits)
+        session = user
+        (storage as? CustomerIOStorage)?.saveUser(UserInfo(anonymousId = user.anonymousId, userId = user.userId, traits = user.traits), analyticsScope)
     }
 
     /**
@@ -176,7 +178,9 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
 
     // Locked like reset, so neither it nor another identify can change the session halfway
     override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) = synchronized(this) {
-        session = Session(userId = userId, anonymousId = anonymousId())
+        val previous = currentSession()
+        // Until the new traits are encoded, the old ones stay only if they are this user's
+        session = Session(userId = userId, anonymousId = previous.anonymousId, traits = previous.traits.takeIf { previous.userId == userId })
         onAnalytics(Unit) {
             val encodedTraits = Json.encodeToJsonElement(serializationStrategy, traits).jsonObject
             identify(userId = userId, traits = encodedTraits, enrichment = withCurrentUser())
@@ -222,5 +226,5 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
 
     override fun anonymousId(): String = currentSession().anonymousId
 
-    override fun traits(): JsonObject? = onAnalytics(null) { traits() }
+    override fun traits(): JsonObject? = currentSession().traits
 }

@@ -1,3 +1,9 @@
+## [5.5.1](https://github.com/customerio/customerio-android/compare/5.5.0...5.5.1) (2026-12-29)
+
+### Bug Fixes
+
+* save the right user when identify and clearIdentify are called close together ([#1047](https://github.com/customerio/customerio-android/issues/1047)) ([601e9f8](https://github.com/customerio/customerio-android/commit/601e9f83e1bce013a5f5d85a8939dc981d9096be))
+
 ## [5.5.0](https://github.com/customerio/customerio-android/compare/5.4.2...5.5.0) (2026-12-28)
 
 ### Features

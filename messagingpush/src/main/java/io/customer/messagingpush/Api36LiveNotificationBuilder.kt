@@ -38,7 +38,6 @@ internal data class Api36LiveNotificationParams(
     val largeIcon: Bitmap?,
     val showProgress: Boolean,
     val ongoing: Boolean = true,
-    /** Milliseconds until the system removes the notification, or null for no timeout. */
     val timeoutAfterMs: Long? = null
 )
 

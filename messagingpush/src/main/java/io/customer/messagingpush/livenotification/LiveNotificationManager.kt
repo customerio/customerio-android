@@ -1,5 +1,3 @@
-@file:OptIn(InternalCustomerIOApi::class)
-
 package io.customer.messagingpush.livenotification
 
 import android.app.NotificationManager
@@ -7,14 +5,12 @@ import android.content.Context
 import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
-import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.LiveNotificationHandler
 import io.customer.messagingpush.di.liveNotificationStore
 import io.customer.messagingpush.extensions.getColorOrNull
 import io.customer.messagingpush.extensions.getMetaDataResource
 import io.customer.messagingpush.util.NotificationChannelCreator
 import io.customer.sdk.core.di.SDKComponent
-import io.customer.sdk.core.di.clock
 import io.customer.sdk.core.extensions.applicationMetaData
 import io.customer.sdk.core.util.DispatchersProvider
 import java.util.concurrent.ConcurrentHashMap
@@ -159,12 +155,7 @@ internal class LiveNotificationManager(
             )
             return
         }
-        // Services records an end for an expired activity as an undeliverable delivery, so like the
-        // dismiss receiver, don't report one.
-        val expiresAt = store.expiresAt(activityId)
-        if (expiresAt == null || expiresAt > SDKComponent.clock.currentTimeSeconds()) {
-            reportEnd(activityId, activityType)
-        }
+        reportEnd(activityId, activityType)
 
         if (lastBundle != null) {
             val endBundle = Bundle(lastBundle).apply {
@@ -175,8 +166,6 @@ internal class LiveNotificationManager(
         } else {
             // No cached content to render a terminal state (e.g. after process death):
             // cancel so a previously ongoing notification isn't left stuck and non-dismissible.
-            // No render follows to clear the stored expiry, so clear it here.
-            store.clearExpiresAt(activityId)
             notificationManager.cancel(activityId, LiveNotificationHandler.notificationId(activityId))
         }
     }

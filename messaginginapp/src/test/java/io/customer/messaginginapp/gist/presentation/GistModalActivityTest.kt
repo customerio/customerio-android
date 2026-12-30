@@ -1,6 +1,9 @@
 package io.customer.messaginginapp.gist.presentation
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.view.View
+import android.view.ViewGroup
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +18,7 @@ import io.customer.commontest.util.DispatchersProviderStub
 import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
+import io.customer.messaginginapp.R
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
@@ -39,9 +43,12 @@ import io.mockk.verify
 import kotlinx.coroutines.delay
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
+import org.amshove.kluent.shouldBeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.android.controller.ActivityController
 
 @RunWith(RobolectricTestRunner::class)
 class GistModalActivityTest : IntegrationTest() {
@@ -292,6 +299,93 @@ class GistModalActivityTest : IntegrationTest() {
         }
 
         scenario.close()
+    }
+
+    // endregion
+
+    // region Rotation
+
+    @Test
+    fun configurationChange_givenRotation_expectSameActivityKeptAndMessageNotDismissed() {
+        val (controller, messagingManager) = displayedModal()
+        val activity = controller.get()
+        val current = activity.resources.configuration
+
+        controller.configurationChange(
+            Configuration(current).apply {
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+                screenWidthDp = current.screenHeightDp
+                screenHeightDp = current.screenWidthDp
+            }
+        )
+
+        // A recreated activity would dismiss the message from onDestroy.
+        (controller.get() === activity).shouldBeTrue()
+        activity.isDestroyed.shouldBeFalse()
+        verify(exactly = 0) { messagingManager.dispatch(match<InAppMessagingAction.DismissMessage> { true }) }
+        // The height reported for the old screen size no longer applies.
+        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+
+        // Sent before the rotation (width 300) and delivered after it: before the new layout, then after it.
+        activity.onViewSizeChanged(width = 301, height = 640)
+        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+        activity.findViewById<View>(R.id.gistView).layout(0, 0, 470, 320)
+        activity.onViewSizeChanged(width = 301, height = 640)
+        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+        activity.onViewSizeChanged(width = 470, height = 200)
+        activity.messageHeight shouldBeEqualTo 200
+        controller.destroy()
+    }
+
+    @Test
+    fun configurationChange_givenSmallWidthChange_expectNewReportApplied() {
+        val (controller, _) = displayedModal()
+        val activity = controller.get()
+        val current = activity.resources.configuration
+
+        controller.configurationChange(Configuration(current).apply { screenWidthDp = current.screenWidthDp + 1 })
+        activity.findViewById<View>(R.id.gistView).layout(0, 0, 301, 900)
+        activity.onViewSizeChanged(width = 301, height = 200)
+
+        activity.messageHeight shouldBeEqualTo 200
+        controller.destroy()
+    }
+
+    @Test
+    fun configurationChange_givenWidthUnchanged_expectMessageHeightKept() {
+        val (controller, _) = displayedModal()
+        val current = controller.get().resources.configuration
+
+        controller.configurationChange(
+            Configuration(current).apply {
+                screenHeightDp = current.screenHeightDp - 100
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+            }
+        )
+
+        controller.get().messageHeight shouldBeEqualTo 640
+        controller.destroy()
+    }
+
+    private val GistModalActivity.messageHeight: Int
+        get() = findViewById<View>(R.id.gistView).layoutParams.height
+
+    /** A displayed modal, 300 wide, whose renderer reported a height of 640. */
+    private fun displayedModal(): Pair<ActivityController<GistModalActivity>, InAppMessagingManager> {
+        val messagingManager = initializeModuleMessagingInApp()
+        val testMessage = MessageBuilderMock.createMessage(queueId = "test-queue-id", persistent = false)
+        coEvery { mockMessageParser.parseExtras(any()) } returns ModalMessageExtras(
+            message = testMessage,
+            messagePosition = MessagePosition.CENTER
+        )
+        every { messagingManager.getCurrentState() } returns mockk(relaxed = true) {
+            every { modalMessageState } returns ModalMessageState.Displayed(testMessage)
+        }
+        val controller = Robolectric.buildActivity(GistModalActivity::class.java, createActivityIntent(testMessage)).setup()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        controller.get().findViewById<View>(R.id.gistView).layout(0, 0, 300, 640)
+        controller.get().onViewSizeChanged(width = 300, height = 640)
+        return controller to messagingManager
     }
 
     // endregion

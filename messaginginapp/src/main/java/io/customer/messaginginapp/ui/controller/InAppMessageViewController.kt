@@ -1,14 +1,20 @@
 package io.customer.messaginginapp.ui.controller
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import androidx.annotation.CallSuper
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
 import io.customer.messaginginapp.di.gistCustomAttributes
 import io.customer.messaginginapp.di.inAppMessagingManager
+import io.customer.messaginginapp.di.reservedActionRouter
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.engine.EngineWebConfiguration
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebViewListener
+import io.customer.messaginginapp.reservedactions.RESERVED_ACTION_LOG_TAG
+import io.customer.messaginginapp.reservedactions.ReservedAction
+import io.customer.messaginginapp.reservedactions.ReservedActionParser
+import io.customer.messaginginapp.reservedactions.ReservedActionPolicy
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.type.InAppMessage
 import io.customer.messaginginapp.type.InAppMessageError
@@ -19,6 +25,7 @@ import io.customer.messaginginapp.ui.bridge.InAppHostViewDelegate
 import io.customer.messaginginapp.ui.bridge.InAppMessageViewCallback
 import io.customer.messaginginapp.ui.bridge.InAppPlatformDelegate
 import io.customer.sdk.core.di.SDKComponent
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Base controller class for managing in-app message view behavior.
@@ -47,6 +54,9 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
     @Volatile
     @ThreadSafeProperty("Set on the UI thread in loadMessage and stopLoading, read in routeLoaded on the WebView bridge thread")
     private var isStopped: Boolean = false
+
+    /** Set by the first reserved action tapped in the current display of the message; see [ReservedActionPolicy.FIRST_TAP_ONLY]. */
+    private val reservedActionTaken = AtomicBoolean(false)
 
     @VisibleForTesting(otherwise = VisibleForTesting.PROTECTED)
     var engineWebViewDelegate: EngineWebViewDelegate? by threadSafe()
@@ -123,6 +133,7 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         shouldDispatchDisplayEvent?.let { this.shouldDispatchDisplayEvent = it }
         isFirstRouteOfMessage = true
         isStopped = false
+        reservedActionTaken.set(false)
         val store = inAppMessagingManager.getCurrentState()
         val uiMode = engineWebViewDelegate?.getView()?.context
             ?.resources?.configuration?.uiMode ?: 0
@@ -157,6 +168,21 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         val message = currentMessage ?: return
         val route = currentRoute ?: return
 
+        val reservedAction = ReservedActionParser.parse(action)
+        // Prepared before the tap is dispatched: the host's listeners could identify another profile
+        val runReservedAction = reservedAction?.let { SDKComponent.reservedActionRouter.prepare(it, message) }
+        // Only the action's type and name are logged: its values can hold profile data.
+        val actionForLogs = reservedAction?.toString() ?: action
+        if (runReservedAction != null) {
+            logger.debug("Tap on reserved action $reservedAction", RESERVED_ACTION_LOG_TAG)
+        } else if (reservedAction != null) {
+            logger.debug("Tap on $reservedAction, a ${ReservedAction.SCHEME}:// action this SDK does not handle", RESERVED_ACTION_LOG_TAG)
+        }
+        if (runReservedAction != null && ReservedActionPolicy.FIRST_TAP_ONLY && reservedActionTaken.getAndSet(true)) {
+            logger.debug("Ignoring repeat reserved action tap: $reservedAction on message ${message.queueId}", RESERVED_ACTION_LOG_TAG)
+            return
+        }
+
         var shouldLogAction = true
 
         // Dispatch the tap event to track metric and send a global callback
@@ -172,12 +198,18 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         // Check if we have a listener to handle the action
         actionListener?.let { listener ->
             val inAppMessage = InAppMessage.getFromGistMessage(message)
-            logViewEvent("Listener handling action: $action, name: $name")
+            logViewEvent("Listener handling action: $actionForLogs, name: ${if (reservedAction == null) name else actionForLogs}")
             listener.onActionClick(
                 message = inAppMessage,
                 actionValue = action,
                 actionName = name
             )
+        }
+
+        // Before the gist:// branch: the renderer wraps an "open URL" link as gist://loadPage?url=<url>.
+        if (runReservedAction != null) {
+            handleReservedAction(actionForLogs, message, runReservedAction)
+            return
         }
 
         when {
@@ -254,6 +286,30 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
 
         if (shouldLogAction) {
             logViewEvent("Action selected: $action")
+        }
+    }
+
+    /**
+     * Runs a reserved action and closes the message. The tap was already dispatched, so the click metric
+     * and the host's action callbacks fire as for any button. The action runs first: one that opens
+     * a screen starts its own activity, which stays up while the message animates out. The message then
+     * closes the way its close button closes it (see [ReservedActionPolicy.dismissAfterAction]).
+     */
+    private fun handleReservedAction(actionForLogs: String, message: Message, runAction: (Activity?) -> Unit) {
+        // Taps arrive on the WebView bridge thread. An action can start an activity, so it runs on the
+        // main thread, and the dismissal follows it in the same block.
+        // The posted block runs outside tap()'s catch-all, so it catches for itself: a failed activity start
+        // (for example an activity stripped by a manifest merge) must not crash the main thread.
+        viewDelegate.post {
+            try {
+                runAction(viewDelegate.findActivity())
+                if (ReservedActionPolicy.DISMISS_AFTER_ACTION) {
+                    logViewEvent("Dismissing after reserved action: $actionForLogs")
+                    inAppMessagingManager.dispatch(ReservedActionPolicy.dismissAfterAction(message))
+                }
+            } catch (ex: Exception) {
+                logViewEvent("Error running reserved action $actionForLogs: ${ex.message}")
+            }
         }
     }
 

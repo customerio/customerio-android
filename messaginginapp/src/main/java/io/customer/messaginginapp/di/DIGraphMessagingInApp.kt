@@ -30,13 +30,16 @@ import io.customer.messaginginapp.gist.utilities.ModalMessageParserDefault
 import io.customer.messaginginapp.inbox.NotificationInbox
 import io.customer.messaginginapp.inbox.VisualInbox
 import io.customer.messaginginapp.inbox.data.InboxRepository
+import io.customer.messaginginapp.reservedactions.InAppTapActions
 import io.customer.messaginginapp.reservedactions.ReservedActionRouter
+import io.customer.messaginginapp.reservedactions.TappingProfile
 import io.customer.messaginginapp.state.InAppMessagingManager
 import io.customer.messaginginapp.state.PendingQueuePassOnResume
 import io.customer.messaginginapp.store.InAppPreferenceStore
 import io.customer.messaginginapp.store.InAppPreferenceStoreImpl
 import io.customer.sdk.CustomerIOInstance
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.pipeline.DataPipeline
 import io.customer.sdk.core.util.HandlerMainThreadPoster
 import java.util.concurrent.ConcurrentHashMap
 
@@ -61,7 +64,15 @@ internal val SDKComponent.inAppPreferenceStore: InAppPreferenceStore
 
 /** Runs the reserved `customerio://` actions a message's buttons can use. */
 internal val SDKComponent.reservedActionRouter: ReservedActionRouter
-    get() = singleton<ReservedActionRouter> { ReservedActionRouter() }
+    get() = singleton<ReservedActionRouter> { ReservedActionRouter(inAppTapActions) }
+
+internal val SDKComponent.inAppTapActions: InAppTapActions
+    get() = singleton<InAppTapActions> {
+        // DataPipeline's identity is updated synchronously by identify()/clearIdentify(), unlike the in-app state
+        InAppTapActions(eventBus, logger) {
+            getOrNull<DataPipeline>()?.let { TappingProfile(userId = it.identifiedUserId, anonymousId = it.anonymousId) }
+        }
+    }
 
 internal val SDKComponent.inAppMessagingManager: InAppMessagingManager
     get() = singleton<InAppMessagingManager> { InAppMessagingManager(inAppMessaging) }

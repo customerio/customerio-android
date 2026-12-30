@@ -20,6 +20,15 @@ interface DataPipeline {
      */
     val isUserIdentified: Boolean
 
+    /**
+     * The id of the identified user, or null when no user is identified. Read on the caller's
+     * thread, so a module can pin work to the user who was identified when the work started.
+     */
+    val identifiedUserId: String?
+
+    /** The anonymous id events carry right now, whether or not a user is identified. */
+    val anonymousId: String
+
     // The API key and region the SDK was set up with, so modules use the same ones
     val cdpApiKey: String
     val region: Region

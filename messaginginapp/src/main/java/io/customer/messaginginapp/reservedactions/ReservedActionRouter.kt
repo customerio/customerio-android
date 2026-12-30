@@ -29,10 +29,9 @@ internal object ReservedActionPolicy {
 /**
  * Knows the reserved actions this SDK version can run. Called from the tap hub
  * (InAppMessageViewController.handleTap), which owns the tap metric, the repeat-tap gate and the
- * dismissal; this class only knows what each action does. It has no actions yet, so every
- * `customerio://` link keeps its normal handling.
+ * dismissal; this class only knows what each action does.
  */
-internal class ReservedActionRouter {
+internal class ReservedActionRouter(private val tapActions: InAppTapActions) {
     /**
      * Reads what [action], tapped in [message], needs from the moment of the tap (such as the identified
      * profile), and returns the work that runs it, or null when it does not know the action. The tap hub
@@ -42,5 +41,19 @@ internal class ReservedActionRouter {
      * Everything with an effect, logging included, belongs in the returned work: the work of a repeat tap is
      * dropped. The work gets the activity showing the message, null when the message view has none.
      */
-    fun prepare(action: ReservedAction, message: Message): ((Activity?) -> Unit)? = null
+    fun prepare(action: ReservedAction, message: Message): ((Activity?) -> Unit)? = when (action.host) {
+        TRACK_EVENT_HOST -> withoutActivity(tapActions.prepareTrackEvent(action))
+        SET_PROFILE_ATTRIBUTE_HOST -> withoutActivity(tapActions.prepareSetProfileAttribute(action))
+        else -> null
+    }
+
+    private fun withoutActivity(work: () -> Unit): (Activity?) -> Unit = { work() }
+
+    companion object {
+        /** `customerio://track-event?name=<event>&properties=<url-encoded JSON object, optional>` */
+        const val TRACK_EVENT_HOST = "track-event"
+
+        /** `customerio://set-profile-attribute?name=<attribute>&value=<url-encoded JSON literal>` */
+        const val SET_PROFILE_ATTRIBUTE_HOST = "set-profile-attribute"
+    }
 }

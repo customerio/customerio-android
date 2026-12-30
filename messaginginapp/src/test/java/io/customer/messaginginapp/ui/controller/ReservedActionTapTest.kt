@@ -264,11 +264,6 @@ class ReservedActionTapTest : JUnitTest() {
         tap.toString().contains("first-action(plan)") shouldBe true
     }
 
-    @Test
-    fun prepare_givenNoActionsYet_expectEveryLinkLeftToNormalHandling() {
-        ReservedActionRouter().prepare(firstAction, createInAppMessage()) shouldBe null
-    }
-
     internal interface Runs {
         fun run(action: ReservedAction, message: Message, activity: Activity?)
     }

@@ -6,8 +6,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.sdk.core.util.Logger
 import io.mockk.mockk
+import java.io.ByteArrayOutputStream
+import java.util.zip.DeflaterOutputStream
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.junit.Before
@@ -54,6 +57,46 @@ class PushPermissionControllerTest {
 
     private fun prefs() = application.getSharedPreferences("io.customer.sdk.inapp.pushPermission.${application.packageName}", Context.MODE_PRIVATE)
     private fun sdkHasAsked() = prefs().getBoolean("has_asked_push_permission", false)
+
+    private fun primerMessage(): Message {
+        val out = ByteArrayOutputStream()
+        DeflaterOutputStream(out).use { it.write("""<a href="customerio://request-push-permission">Allow</a>""".toByteArray()) }
+        return Message(
+            queueId = "primer",
+            properties = mapOf("gist" to mapOf("position" to "center", "encodedMessageHtml" to java.util.Base64.getEncoder().encodeToString(out.toByteArray())))
+        )
+    }
+
+    @Test
+    fun shouldSkip_givenUnknownState_expectPrimerHeldAndDecidedAgainLater() {
+        var undecided = 0
+        val controller = PushPermissionController(
+            context = application,
+            logger = mockk(relaxed = true),
+            foregroundActivity = { null },
+            onUndecided = { undecided++ }
+        )
+        setNotificationsEnabled(false)
+        // Asked before, on Android 13+, and no activity to read the rationale flag from
+        prefs().edit().putBoolean("has_asked_push_permission", true).commit()
+
+        controller.shouldSkip(primerMessage()) shouldBeEqualTo true
+        undecided shouldBeEqualTo 1
+    }
+
+    @Test
+    fun shouldSkip_givenPermissionGrantedAfterFirstDecision_expectSameQueuedPrimerSkipped() {
+        val primer = primerMessage()
+        setNotificationsEnabled(false)
+        controller.shouldSkip(primer) shouldBeEqualTo false
+
+        // The user allows notifications from the prompt an earlier primer opened
+        shadowOf(application).grantPermissions("android.permission.POST_NOTIFICATIONS")
+        setNotificationsEnabled(true)
+
+        // The message kind is remembered per queue id, the permission is read again
+        controller.shouldSkip(primer) shouldBeEqualTo true
+    }
 
     @Test
     fun requestPermission_givenNeverAsked_expectPromptActivityAndNotYetRecordedAsAsked() {

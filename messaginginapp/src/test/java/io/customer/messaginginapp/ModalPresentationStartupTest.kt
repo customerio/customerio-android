@@ -5,6 +5,7 @@ import io.customer.commontest.config.TestConfig
 import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.extensions.attachToSDKComponent
 import io.customer.messaginginapp.gist.presentation.hostwindow.HostActivityTracker
+import io.customer.messaginginapp.reservedactions.ResumedActivityTracker
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.messaginginapp.type.ModalPresentation
 import io.customer.sdk.core.util.Logger
@@ -24,6 +25,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ModalPresentationStartupTest : IntegrationTest() {
     private val tracker = mockk<HostActivityTracker>(relaxed = true)
+    private val resumedTracker = mockk<ResumedActivityTracker>(relaxed = true)
 
     override fun setup(testConfig: TestConfig) {
         super.setup(
@@ -32,6 +34,7 @@ class ModalPresentationStartupTest : IntegrationTest() {
                     sdk {
                         overrideDependency<Logger>(mockk(relaxed = true))
                         overrideDependency<HostActivityTracker>(tracker)
+                        overrideDependency<ResumedActivityTracker>(resumedTracker)
                     }
                 }
             }
@@ -64,15 +67,18 @@ class ModalPresentationStartupTest : IntegrationTest() {
         module.seedHostActivity(activity)
 
         verify(exactly = 1) { tracker.seed(activity) }
+        verify(exactly = 1) { resumedTracker.seed(activity) }
     }
 
     @Test
-    fun seedHostActivity_givenActivityPresentation_expectTrackerUntouched() {
+    fun seedHostActivity_givenActivityPresentation_expectOnlyResumedActivityTrackerSeeded() {
         val module = module(ModalPresentation.ACTIVITY)
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
         module.seedHostActivity(activity)
 
         verify(exactly = 0) { tracker.seed(any()) }
+        // The push primer skip rule reads the rationale flag from it in every presentation
+        verify(exactly = 1) { resumedTracker.seed(activity) }
     }
 }

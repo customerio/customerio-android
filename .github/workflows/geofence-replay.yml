@@ -1,23 +1,35 @@
-name: Geofence corpus replay
+name: Geofence replay
 
-# Replays the private recorded-drive corpus (customerio/mobile-replay-harness) against the geofence
-# module. A check of its own, so a corpus or harness problem never reddens the main Tests run.
+# Replays the geofence scenarios in the private harness (customerio/mobile-replay-harness) against this
+# checkout on the shared replay runner (:scenario-tests, REPLAY_MODULE=geofence), then grades them
+# with the harness gate (tools/datapipelines_gate.py --module geofence).
 #
-# Pilot: informative, not required. It skips cleanly when geofence code did not change, and when
-# the corpus key is unavailable (forks, bots, or before the secret is configured).
+# Advisory: a check of its own that is not required, so it reports and never blocks a merge, and a
+# harness problem never reddens the main Tests run.
+#   pull request  1 rep of every scenario when the PR touches what the replay builds on
+#   nightly       20 reps of every scenario on main
+#   manual        pr, nightly, or race (the four concurrent-* scenarios, 200 reps each)
 #
-# The corpus is private and this repo's logs are public: nothing below prints scenario content,
-# failure messages or uploads reports. See .github/scripts/geofence_replay_gate.py.
+# The harness is private and this repo's logs are public. Only the gate's public.log is printed:
+# scenario names, outcomes and counts. Never print or upload report.txt, dumps or scenario files.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [main, 'feature/**']
   push:
     branches: [main, feature/geofence-polygons]
+  schedule:
+    - cron: '11 4 * * *'   # nightly
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'pr: 1 rep of every scenario; nightly: 20 reps; race: the concurrent-* scenarios, 200 reps each'
+        type: choice
+        options: [nightly, pr, race]
+        default: nightly
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.schedule || github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -31,23 +43,38 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      mode: ${{ steps.decide.outputs.mode }}
+      reps: ${{ steps.decide.outputs.reps }}
+      timeout: ${{ steps.decide.outputs.timeout }}
     steps:
-      - name: Decide whether to replay
+      - name: Decide whether and how to replay
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_KEY: ${{ secrets.GEOFENCE_CORPUS_DEPLOY_KEY != '' }}
           EVENT: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
           PR: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
+          case "$EVENT" in
+            pull_request | push) mode='pr' ;;
+            schedule) mode='nightly' ;;
+            *) mode=${INPUT_MODE:-nightly} ;;
+          esac
+          case "$mode" in
+            pr) reps=1 timeout=30 ;;
+            nightly) reps=20 timeout=45 ;;
+            race) reps=200 timeout=90 ;;
+            *) echo "::error::Unknown mode: $mode"; exit 1 ;;
+          esac
+          { echo "mode=$mode"; echo "reps=$reps"; echo "timeout=$timeout"; } >> "$GITHUB_OUTPUT"
           if [ "$HAS_KEY" != "true" ]; then
-            echo "::notice::Corpus key unavailable (fork, bot, or secret not configured) — skipping replay."
+            echo "::notice::Harness key unavailable (fork, bot, or secret not configured): skipping replay."
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           case "$EVENT" in
-            workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
             pull_request) files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename') ;;
             push)
               if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
@@ -58,43 +85,51 @@ jobs:
               # skip: an extra replay costs minutes, a skipped one hides a regression. Same for a
               # failed call.
               if ! files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$AFTER" --jq '.files[].filename'); then
-                echo "::notice::Could not list the pushed changes — replaying to be safe."
+                echo "::notice::Could not list the pushed changes: replaying to be safe."
                 echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
               fi
               if [ "$(printf '%s\n' "$files" | grep -c .)" -ge 300 ]; then
-                echo "::notice::Push touches 300+ files, past what the compare API lists — replaying to be safe."
+                echo "::notice::Push touches 300+ files, past what the compare API lists: replaying to be safe."
                 echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
               fi ;;
+            *) echo "run=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
-          # The pin file is watched on purpose: bumping the corpus alone is a change worth replaying.
-          if printf '%s\n' "$files" | grep -Eq '^(geofence/|\.github/geofence-corpus\.ref$|\.github/workflows/geofence-replay\.yml$|\.github/scripts/geofence_replay_gate\.py$)'; then
+          # What :scenario-tests compiles the geofence replay against: the modules it depends on
+          # (geofence, datapipelines and messagingpush, with their project dependencies location,
+          # tracking-migration, core and base) and the shared test helpers, plus the build files, the
+          # runner script this workflow runs, the harness pin, this workflow and the Android setup.
+          # The pin file is watched on purpose: bumping the harness alone is a change worth replaying.
+          if printf '%s\n' "$files" | grep -Eq '^(geofence/|location/|datapipelines/|messagingpush/|tracking-migration/|core/|base/|common-test/|scenario-tests/|buildSrc/|gradle/|build\.gradle$|settings\.gradle$|gradle\.properties$|scripts/android-config\.gradle$|scripts/android-module-testing\.gradle$|scripts/geofence-replay/|\.github/geofence-corpus\.ref$|\.github/workflows/geofence-replay\.yml$|\.github/actions/setup-android/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No geofence changes — skipping replay."
+            echo "::notice::No geofence changes: skipping replay."
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
   replay:
-    name: Replay recorded drives
+    name: Replay (${{ needs.detect.outputs.mode }})
     needs: detect
     if: needs.detect.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ fromJSON(needs.detect.outputs.timeout) }}
+    env:
+      MODE: ${{ needs.detect.outputs.mode }}
+      REPS: ${{ needs.detect.outputs.reps }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read corpus pin
+      - name: Read harness pin
         id: pin
         run: |
           ref=$(tr -d '[:space:]' < .github/geofence-corpus.ref)
           if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "::error::Corpus setup failed: .github/geofence-corpus.ref must hold one full 40-character commit SHA, never a branch."
+            echo "::error::Harness setup failed: .github/geofence-corpus.ref must hold one full 40-character commit SHA, never a branch."
             exit 1
           fi
           echo "sha=$ref" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch corpus
-        id: corpus
+      - name: Fetch harness
+        id: harness
         continue-on-error: true
         uses: actions/checkout@v7
         with:
@@ -102,34 +137,91 @@ jobs:
           ref: ${{ steps.pin.outputs.sha }}
           ssh-key: ${{ secrets.GEOFENCE_CORPUS_DEPLOY_KEY }}
           persist-credentials: false
-          path: .corpus
+          path: .harness
 
-      - name: Check corpus
+      # The recent history of the harness's main only, to tell whether the pin is on it. One branch, so
+      # the public log names no other harness branch (a full-history checkout lists them all).
+      - name: Fetch harness main
+        id: harness_main
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          repository: customerio/mobile-replay-harness
+          ref: main
+          ssh-key: ${{ secrets.GEOFENCE_CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 200
+          path: .harness-main
+
+      - name: Check harness
+        env:
+          SHA: ${{ steps.pin.outputs.sha }}
         run: |
-          if [ "${{ steps.corpus.outcome }}" != "success" ]; then
-            echo "::error::Corpus setup failed: could not fetch mobile-replay-harness@${{ steps.pin.outputs.sha }}. Check the deploy key and that the pinned SHA exists."
+          if [ "${{ steps.harness.outcome }}" != "success" ]; then
+            echo "::error::Harness setup failed: could not fetch mobile-replay-harness@$SHA. Check the deploy key and that the pinned SHA exists."
             exit 1
           fi
-          count=$(find .corpus/scenarios -maxdepth 1 -name '*.scenario.ndjson' 2>/dev/null | wc -l | tr -d ' ')
+          # Not this repo's change: keeps the run manifest from calling the SDK checkout dirty
+          printf '%s\n' '.harness/' '.harness-main/' >> .git/info/exclude
+          if [ "${{ steps.harness_main.outcome }}" != "success" ]; then
+            echo "::warning::Could not fetch mobile-replay-harness main, so the pin $SHA was not checked against it."
+          elif ! git -C .harness-main cat-file -e "$SHA^{commit}" 2>/dev/null; then
+            # Only the last 200 commits of main were fetched. A pin that is absent is either older than
+            # that or not on main (an unmerged harness branch), and this clone cannot tell which.
+            echo "::warning::The harness pin $SHA is not among the 200 most recent commits of mobile-replay-harness main, so it could not be checked: it is older than that or not on main. If the harness change is not merged yet, merge it first and pin its main commit."
+          else
+            rc=0
+            git -C .harness-main merge-base --is-ancestor "$SHA" HEAD || rc=$?
+            case "$rc" in
+              0) ;;
+              1) echo "::warning::The harness pin $SHA is not on mobile-replay-harness main. Merge the harness change first, then pin its main commit." ;;
+              *) echo "::warning::Could not check whether the harness pin $SHA is on mobile-replay-harness main (git exited with $rc)." ;;
+            esac
+          fi
+          count=$(find .harness/scenarios/geofence -maxdepth 1 -name '*.scenario.ndjson' 2>/dev/null | wc -l | tr -d ' ')
           if [ "$count" -eq 0 ]; then
-            echo "::error::Corpus setup failed: mobile-replay-harness@${{ steps.pin.outputs.sha }} has no scenarios/*.scenario.ndjson."
+            echo "::error::Harness setup failed: mobile-replay-harness@$SHA has no scenarios/geofence/*.scenario.ndjson."
             exit 1
           fi
-          echo "Corpus @ ${{ steps.pin.outputs.sha }}: $count scenario file(s)."
+          echo "Harness @ $SHA: $count geofence scenario file(s)."
 
       - uses: ./.github/actions/setup-android
+        with:
+          robolectric-cache-id: sdk35
 
-      # Output goes to a file, not the log: a test that throws while replaying can put corpus
-      # content into Gradle's output. Only a build that could not run is shown, and only its tail.
-      - name: Run replay tests
-        env:
-          CIO_GEOFENCE_SCENARIOS: ${{ github.workspace }}/.corpus/scenarios
+      # The script keeps Gradle's output in a file and prints only the gate's public.log, and the tail
+      # of a build that could not run.
+      - name: Replay every scenario
+        if: env.MODE != 'race'
         run: |
-          if ! ./gradlew :geofence:testDebugUnitTest --tests 'io.customer.geofence.replay.*' > "$RUNNER_TEMP/gradle.log" 2>&1; then
-            grep -E '^(FAILURE|\* What went wrong|e: |> )' "$RUNNER_TEMP/gradle.log" | head -40
-            echo "::error::The geofence module did not build or its tests could not run."
-            exit 1
-          fi
+          REPLAY_REPS="$REPS" scripts/geofence-replay/run.sh --harness "$GITHUB_WORKSPACE/.harness" --out "$RUNNER_TEMP/replay"
 
-      - name: Grade replay
-        run: python3 .github/scripts/geofence_replay_gate.py geofence/build/test-results/testDebugUnitTest .corpus/scenarios
+      # The four scenarios that race several inputs in one step, in a subset the gate grades by itself
+      - name: Replay the concurrent scenarios
+        if: env.MODE == 'race'
+        run: |
+          REPLAY_REPS="$REPS" scripts/geofence-replay/run.sh --harness "$GITHUB_WORKSPACE/.harness" --out "$RUNNER_TEMP/replay" \
+            --only concurrent-crossing-during-refresh,concurrent-foreground-and-crossing,concurrent-identify-with-fix,concurrent-signout-during-registration
+
+      - name: Summary
+        if: always()
+        env:
+          SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          {
+            echo "### Geofence replay (android, $MODE, $REPS rep(s))"
+            echo "Harness \`$SHA\`."
+            if [ -f "$RUNNER_TEMP/replay/public.log" ]; then
+              echo '```'; cat "$RUNNER_TEMP/replay/public.log"; echo '```'
+            else
+              echo "No gate result: see the replay step's log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notify #squad-mobile-alerts of a scheduled failure
+        timeout-minutes: 2
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        uses: customerio/mobile-ci-tools/github-actions/slack-notify-scheduled-failure/v1@main
+        with:
+          slack_webhook_url: ${{ secrets.SLACK_NOTIFY_RELEASES_WEBHOOK_URL }}
+          label: geofence replay (${{ env.MODE }})

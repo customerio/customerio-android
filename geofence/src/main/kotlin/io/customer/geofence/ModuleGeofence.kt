@@ -106,54 +106,75 @@ class ModuleGeofence @JvmOverloads constructor(
         dispatchers = SDKComponent.dispatchersProvider
     )
 
+    /**
+     * One collector for the three events, because the bus delivers in publish order and separate
+     * collectors run in parallel on the default dispatcher. A fix whose handler was still running
+     * when sign-out cleared the cache could otherwise store the previous user's fix after the reset,
+     * and the next login would sync it as live. Here a fix, a sign-out and an identify are handled
+     * in the order they happened.
+     */
     private fun subscribeToEvents(
         eventBus: EventBus,
         sdkAndroid: AndroidSDKComponent,
         locationModule: ModuleLocation
     ) {
-        // Recovers from identify landing before the first fix.
-        eventBus.subscribe<Event.LocationFixAcquired> {
-            // Logged before the handler: a discarded fix is still a fix that arrived.
-            SDKComponent.geofenceLogger.logLocationFix(it.latitude, it.longitude)
-            sdkAndroid.geofenceServices.onLocationAcquired(
-                latitude = it.latitude,
-                longitude = it.longitude,
-                quality = GeofenceFixQuality(
-                    fixElapsedRealtimeMillis = it.fixElapsedRealtimeMillis,
-                    horizontalAccuracyMeters = it.horizontalAccuracyMeters
-                )
-            )
-        }
-
-        eventBus.subscribe<Event.UserChangedEvent> {
-            val userId = it.userId
-            if (!userId.isNullOrEmpty()) {
-                // A throw would cancel this subscription for the rest of the process:
-                // `EventBusImpl.subscribe` collects inside a bare `launch`.
-                try {
-                    SDKComponent.geofenceLogger.logIdentityChanged(identified = true)
-                    sdkAndroid.polygonGeofenceServiceController.beginUserSession(userId)
-                    val coordinator = foregroundCoordinator(sdkAndroid, locationModule)
-                    val anchor = coordinator.anchor()
-                    sdkAndroid.geofenceServices.onUserIdentified(
-                        latitude = anchor?.latitude,
-                        longitude = anchor?.longitude
-                    )
-                    coordinator.autoAcquireIfNeeded(anchor)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    SDKComponent.geofenceLogger.logSyncFailed("identify refresh failed: ${e.message}")
+        eventBus.subscribe<Event> { event ->
+            // A throw would cancel this subscription for the rest of the process:
+            // `EventBusImpl.subscribe` collects inside a bare `launch`.
+            try {
+                when (event) {
+                    is Event.LocationFixAcquired -> onLocationFixAcquired(sdkAndroid, event)
+                    is Event.UserChangedEvent -> onUserChanged(sdkAndroid, locationModule, event)
+                    is Event.ResetEvent -> onReset(sdkAndroid)
+                    else -> Unit
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                SDKComponent.geofenceLogger.logSyncFailed("event handling failed: ${e.message}")
             }
         }
+    }
 
-        // The sign-out signal: `clearIdentify()` fires it before `UserChangedEvent(null)`. Logged
-        // here, not on that event, so one sign-out is one record.
-        eventBus.subscribe<Event.ResetEvent> {
-            SDKComponent.geofenceLogger.logIdentityChanged(identified = false)
-            sdkAndroid.geofenceServices.onUserSignedOut()
-        }
+    /** Recovers from identify landing before the first fix. */
+    private fun onLocationFixAcquired(sdkAndroid: AndroidSDKComponent, event: Event.LocationFixAcquired) {
+        // Logged before the handler: a discarded fix is still a fix that arrived.
+        SDKComponent.geofenceLogger.logLocationFix(event.latitude, event.longitude)
+        sdkAndroid.geofenceServices.onLocationAcquired(
+            latitude = event.latitude,
+            longitude = event.longitude,
+            quality = GeofenceFixQuality(
+                fixElapsedRealtimeMillis = event.fixElapsedRealtimeMillis,
+                horizontalAccuracyMeters = event.horizontalAccuracyMeters
+            )
+        )
+    }
+
+    private fun onUserChanged(
+        sdkAndroid: AndroidSDKComponent,
+        locationModule: ModuleLocation,
+        event: Event.UserChangedEvent
+    ) {
+        val userId = event.userId
+        if (userId.isNullOrEmpty()) return
+        SDKComponent.geofenceLogger.logIdentityChanged(identified = true)
+        sdkAndroid.polygonGeofenceServiceController.beginUserSession(userId)
+        val coordinator = foregroundCoordinator(sdkAndroid, locationModule)
+        val anchor = coordinator.anchor()
+        sdkAndroid.geofenceServices.onUserIdentified(
+            latitude = anchor?.latitude,
+            longitude = anchor?.longitude
+        )
+        coordinator.autoAcquireIfNeeded(anchor)
+    }
+
+    /**
+     * The sign-out signal: `clearIdentify()` fires it before `UserChangedEvent(null)`. Logged here,
+     * not on that event, so one sign-out is one record.
+     */
+    private fun onReset(sdkAndroid: AndroidSDKComponent) {
+        SDKComponent.geofenceLogger.logIdentityChanged(identified = false)
+        sdkAndroid.geofenceServices.onUserSignedOut()
     }
 
     /**

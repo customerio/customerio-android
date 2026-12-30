@@ -37,7 +37,8 @@ internal data class Api36LiveNotificationParams(
     val countdownUntil: Long?,
     val largeIcon: Bitmap?,
     val showProgress: Boolean,
-    val ongoing: Boolean = true
+    val ongoing: Boolean = true,
+    val timeoutAfterMs: Long? = null
 )
 
 /** Builds promoted live notifications on API 36+ (BAKLAVA). */
@@ -126,6 +127,7 @@ internal object Api36LiveNotificationBuilder {
         params.accentColor?.let { builder.setColor(it) }
         params.pendingIntent?.let { builder.setContentIntent(it) }
         params.deleteIntent?.let { builder.setDeleteIntent(it) }
+        params.timeoutAfterMs?.let { builder.setTimeoutAfter(it) }
 
         return builder.build()
     }

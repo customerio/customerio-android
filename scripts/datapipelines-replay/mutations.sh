@@ -7,9 +7,9 @@
 # Usage: scripts/datapipelines-replay/mutations.sh [--harness <mobile-replay-harness checkout>] [--out <dir>]
 #   --harness  default: the mobile-replay-harness checkout beside this repo
 #   --out      default: scenario-tests/build/datapipelines-replay-mutations
-# Env: REPLAY_REPS (default 1), REPLAY_PROCESSES (see run.sh).
+# Env: REPLAY_REPS (default 1), REPLAY_PROCESSES, REPLAY_SKIP_PIN_CHECK (see run.sh).
 # Exit: 0 when every kind changed at least one scenario's grade, 1 when a kind changed none, 2 when a
-# run wasn't graded (its build failed, it has no manifest, rows are missing, the gate can't grade
+# run wasn't graded (the Segment pin doesn't match the harness's, its build failed, it has no manifest, rows are missing, the gate can't grade
 # them, or a rep has a dump on one side only). A run that wasn't graded never counts as caught, and
 # the next kind still runs.
 set -u
@@ -25,6 +25,9 @@ while [ $# -gt 0 ]; do
 done
 harness=$(cd "$harness" && pwd) || exit 64
 export REPLAY_REPS="${REPLAY_REPS:-1}"
+. scripts/datapipelines-replay/common.sh
+# Every run below would stop on it, and read as a failed build
+check_segment_pin "$harness" || exit 2
 
 # A run whose build failed may have written only some rows: compared, it would pass for a grade change
 built() {

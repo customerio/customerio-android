@@ -172,6 +172,8 @@ class FileScenario(
             "os.network" -> Input.Network(
                 fields["connected"] as? Boolean ?: throw IllegalArgumentException("line $line: os.network connected must be true or false")
             )
+            "os.time_passes" -> Input.TimePasses(count("seconds").also { require(it > 0) { "line $line: os.time_passes seconds must be more than 0" } })
+            "os.uploads_succeed" -> Input.UploadsSucceed
             else -> throw IllegalArgumentException("line $line: no input for '$ev'")
         }
 

@@ -49,12 +49,6 @@ class CustomerIODestinationTest : IntegrationTest() {
     fun givenFetchingSettingFails_expectCustomerIODestinationPluginStillBeEnabled() {
         // Verify plugin is present in analytics instance
         sdkInstance.analytics.find(CustomerIODestination::class) shouldNotBe null
-
-        // In 1.19.2, checkSettings() dispatched ToggleRunningAction(true) unconditionally,
-        // so StartupQueue released events even on settings failure. From 1.20.0 onward,
-        // ToggleRunningAction(true) is only dispatched on successful settings fetch, meaning
-        // events remain held in StartupQueue when settings fail. Asserting event flow here
-        // was validating that 1.19.2 bug, not an intentional contract.
     }
 
     @Test
@@ -66,11 +60,4 @@ class CustomerIODestinationTest : IntegrationTest() {
         integrations shouldNotBe null
         (integrations?.contains(CUSTOMER_IO_DATA_PIPELINES) ?: false) shouldBe true
     }
-
-    // Moved givenComplexEventWithNestedNulls_expectSuccessfulEventProcessingThroughDestination
-    // to DataPipelinesInteractionTests as givenComplexEventWithNestedNulls_expectSuccessfulEventProcessing.
-    // This fixture mocks HTTPClient to throw on settings fetch, so StartupQueue never releases events
-    // (same root cause as the first test above: ToggleRunningAction(true) is only dispatched on
-    // successful settings fetch from 1.20.0 onward). The moved test runs where settings succeed,
-    // making the assertion meaningful.
 }

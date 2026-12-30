@@ -31,6 +31,9 @@ class DeviceTokenRefreshRaceTest : JUnitTest(dispatcher = StandardTestDispatcher
     private val mockGlobalPreferenceStore = mockk<GlobalPreferenceStore>(relaxUnitFun = true).also {
         every { it.getDeviceToken() } answers { storedToken }
         every { it.getDeviceTokenType() } returns null
+        every { it.getPushSetupStatus() } returns null
+        every { it.getPushSetupReason() } returns null
+        every { it.getPushSetupDetail() } returns null
         every { it.saveDeviceToken(any(), any()) } answers { storedToken = firstArg() }
     }
     private lateinit var outputReaderPlugin: OutputReaderPlugin

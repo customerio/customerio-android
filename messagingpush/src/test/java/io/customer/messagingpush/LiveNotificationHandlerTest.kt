@@ -17,7 +17,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
 import org.amshove.kluent.shouldBeEqualTo
+import org.amshove.kluent.shouldBeInRange
 import org.amshove.kluent.shouldBeNull
 import org.amshove.kluent.shouldNotBeNull
 import org.json.JSONObject
@@ -68,13 +70,15 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
             put("status", "Status")
             put("title", "Status")
         },
-        timestamp: Long? = null
+        timestamp: Long? = null,
+        expiresAt: Long? = null
     ): Bundle {
         val bundle = Bundle()
         if (activityId != null) bundle.putString(LiveNotificationHandler.CIO_INSTANCE_ID_KEY, activityId)
         if (event != null) bundle.putString(LiveNotificationHandler.EVENT_KEY, event)
         if (activityType != null) bundle.putString(LiveNotificationHandler.NOTIFICATION_TYPE_KEY, activityType)
         if (timestamp != null) bundle.putString(LiveNotificationHandler.TIMESTAMP_KEY, timestamp.toString())
+        if (expiresAt != null) bundle.putString(LiveNotificationHandler.CIO_EXPIRES_AT_KEY, expiresAt.toString())
         // Template fields ride flattened at the top level, as the backend delivers them.
         for (key in data.keys()) bundle.putString(key, data.get(key).toString())
         return bundle
@@ -110,6 +114,7 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         LiveNotificationHandler.EVENT_KEY shouldBeEqualTo "event"
         LiveNotificationHandler.NOTIFICATION_TYPE_KEY shouldBeEqualTo "notification_type"
         LiveNotificationHandler.TIMESTAMP_KEY shouldBeEqualTo "timestamp"
+        LiveNotificationHandler.CIO_EXPIRES_AT_KEY shouldBeEqualTo "cioExpiresAt"
     }
 
     // --- Happy-path dispatch ---
@@ -644,5 +649,71 @@ internal class LiveNotificationHandlerTest : IntegrationTest() {
         verify(exactly = 0) {
             notificationManager.notify(activityId, any<Int>(), any<Notification>())
         }
+    }
+
+    // --- Expiry ---
+
+    @Test
+    fun handle_givenExpiry_postsWithTheTimeLeftAsTimeout() {
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        val expiresAt = System.currentTimeMillis() / 1000 + 3600
+        invoke(handlerFor(newBundle(activityId = "live-act-1", expiresAt = expiresAt)))
+
+        posted.captured.timeoutAfter shouldBeInRange 3_540_000L..3_600_000L
+        SDKComponent.liveNotificationStore.expiresAt("live-act-1") shouldBeEqualTo expiresAt
+    }
+
+    @Test
+    fun handle_givenEndBeforeExpiry_keepsTheFinalStatePastTheExpiry() {
+        val posted = slot<Notification>()
+        every { notificationManager.notify(any<String>(), any<Int>(), capture(posted)) } returns Unit
+
+        invoke(handlerFor(newBundle(event = "end", expiresAt = System.currentTimeMillis() / 1000 + 60)))
+
+        // Not 0: Android 14 and older would then remove it when the running notification's timer fires.
+        posted.captured.timeoutAfter shouldBeEqualTo TimeUnit.DAYS.toMillis(3)
+    }
+
+    @Test
+    fun handle_givenExpiredUpdateAfterEnd_keepsTheFinalState() {
+        val now = System.currentTimeMillis() / 1000
+        invoke(handlerFor(newBundle(event = "end", expiresAt = now + 60)))
+
+        invoke(handlerFor(newBundle(event = "update", expiresAt = now - 1)))
+
+        assertCalledNever { notificationManager.cancel(any<String>(), any<Int>()) }
+    }
+
+    @Test
+    fun handle_givenAppUpdateAfterAnExpiredPush_doesNotBringItBack() {
+        val now = System.currentTimeMillis() / 1000
+        invoke(handlerFor(newBundle(event = "update", expiresAt = now - 1)))
+
+        invoke(handlerFor(newBundle(event = "update", expiresAt = now + 3600)), bypassOrderGuard = true)
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
+    }
+
+    @Test
+    fun handle_givenExpiredPushSupersededByReset_doesNotStoreItAsEnded() {
+        val now = System.currentTimeMillis() / 1000
+
+        invoke(handlerFor(newBundle(activityId = "live-act-1", expiresAt = now - 1)), isSuperseded = { true })
+
+        SDKComponent.liveNotificationStore.isEnded("live-act-1") shouldBeEqualTo false
+    }
+
+    @Test
+    fun handle_givenPushAfterExpiry_removesTheNotificationInsteadOfPosting() {
+        val expired = System.currentTimeMillis() / 1000 - 1
+        for (event in listOf("start", "update", "end")) {
+            invoke(handlerFor(newBundle(activityId = event, event = event, expiresAt = expired)))
+
+            verify(exactly = 1) { notificationManager.cancel(event, LiveNotificationHandler.notificationId(event)) }
+        }
+
+        assertCalledNever { notificationManager.notify(any<String>(), any<Int>(), any<Notification>()) }
     }
 }

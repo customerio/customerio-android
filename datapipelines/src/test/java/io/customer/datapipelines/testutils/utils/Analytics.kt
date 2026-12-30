@@ -5,22 +5,19 @@ import com.segment.analytics.kotlin.core.Configuration
 import com.segment.analytics.kotlin.core.Connection
 import com.segment.analytics.kotlin.core.ErrorHandler
 import com.segment.analytics.kotlin.core.HTTPClient
-import com.segment.analytics.kotlin.core.platform.Plugin
-import com.segment.analytics.kotlin.core.platform.plugins.StartupQueue
+import com.segment.analytics.kotlin.core.System
 import io.customer.datapipelines.config.DataPipelinesModuleConfig
 import io.customer.datapipelines.extensions.updateAnalyticsConfig
+import io.customer.datapipelines.plugins.replaceStartupQueue
 import io.customer.datapipelines.testutils.stubs.TestCoroutineConfiguration
-import io.customer.datapipelines.testutils.stubs.TestStartupQueue
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkConstructor
-import io.mockk.spyk
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -40,21 +37,22 @@ val settingsDefault = """
 
 fun mockHTTPClient(settings: String = settingsDefault) {
     mockkConstructor(HTTPClient::class)
-    val settingsStream = ByteArrayInputStream(
-        settings.toByteArray()
-    )
     val httpConnection: HttpURLConnection = mockk()
-    val connection = object : Connection(httpConnection, settingsStream, null) {}
-    every { anyConstructed<HTTPClient>().settings("cdp.customer.io/v1") } returns connection
-    every { anyConstructed<HTTPClient>().settings("cdp-eu.customer.io/v1") } returns connection
+
+    // A new response for each request, as a stream that was read once is empty for the next analytics instance
+    fun connection() = object : Connection(httpConnection, ByteArrayInputStream(settings.toByteArray()), null) {}
+    every { anyConstructed<HTTPClient>().settings("cdp.customer.io/v1") } answers { connection() }
+    every { anyConstructed<HTTPClient>().settings("cdp-eu.customer.io/v1") } answers { connection() }
 }
 
-fun spyStore(scope: TestScope, dispatcher: TestDispatcher): Store {
-    val store = spyk(Store())
-    every { store getProperty "sovranScope" } propertyType CoroutineScope::class returns scope
-    every { store getProperty "syncQueue" } propertyType CoroutineContext::class returns dispatcher
-    every { store getProperty "updateQueue" } propertyType CoroutineContext::class returns dispatcher
-    return store
+/**
+ * A store that works on the test's threads. Its private fields are set directly: mocked ones would share a class loader
+ * with the Robolectric tests' mocks, where MockK can pick the same class name twice.
+ */
+fun createTestStore(scope: TestScope, dispatcher: TestDispatcher): Store = Store().also { store ->
+    listOf("sovranScope" to scope, "syncQueue" to dispatcher, "updateQueue" to dispatcher).forEach { (name, value) ->
+        Store::class.java.getDeclaredField(name).apply { isAccessible = true }.set(store, value)
+    }
 }
 
 fun createAnalyticsConfig(
@@ -78,29 +76,18 @@ fun createTestAnalyticsInstance(
 ): Analytics {
     val configuration = createAnalyticsConfig(moduleConfig = moduleConfig, application = application)
     return object : Analytics(configuration, testCoroutineConfiguration) {}.apply {
-        useTestStartupQueue()
+        replaceStartupQueue()
     }
-}
-
-/**
- * Replaces Segment's StartupQueue with [TestStartupQueue]. Segment adds StartupQueue,
- * ContextPlugin and UserInfoPlugin, all Before plugins, in that order, so every Before
- * plugin is re-added behind the test queue to keep production's order.
- *
- * The removed StartupQueue still subscribes to System state once its pending setup
- * coroutine runs. It is out of the timeline, so it never holds an event.
- */
-fun Analytics.useTestStartupQueue() {
-    val beforePlugins = findAll(Plugin::class).filter { it.type == Plugin.Type.Before }
-    val startupQueue = checkNotNull(beforePlugins.firstOrNull() as? StartupQueue) {
-        "Expected Segment's StartupQueue as the first Before plugin, found ${beforePlugins.map { it::class.simpleName }}"
-    }
-    beforePlugins.forEach { remove(it) }
-    add(TestStartupQueue())
-    beforePlugins.filter { it !== startupQueue }.forEach { add(it) }
 }
 
 fun Analytics.clearPersistentStorage() {
     val writeKey = configuration.writeKey
     File("/tmp/analytics-kotlin/$writeKey").deleteRecursively()
+}
+
+/** Sets the store's "running" state, as Segment does around its settings requests. */
+fun Analytics.setRunning(running: Boolean) {
+    analyticsScope.launch(analyticsDispatcher) {
+        store.dispatch(System.ToggleRunningAction(running), System::class)
+    }
 }

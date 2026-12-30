@@ -75,7 +75,7 @@ internal val SDKComponent.modalDisplayHold: ModalDisplayHold
 
 /** Runs the reserved `customerio://` actions a message's buttons can use. */
 internal val SDKComponent.reservedActionRouter: ReservedActionRouter
-    get() = singleton<ReservedActionRouter> { ReservedActionRouter(pushPermissionController, logger) }
+    get() = singleton<ReservedActionRouter> { ReservedActionRouter(pushPermissionController) }
 
 internal val SDKComponent.inAppMessagingManager: InAppMessagingManager
     get() = singleton<InAppMessagingManager> { InAppMessagingManager(inAppMessaging) }

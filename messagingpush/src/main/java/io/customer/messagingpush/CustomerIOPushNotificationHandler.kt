@@ -11,11 +11,13 @@ import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import io.customer.messagingpush.activity.createIntentForNotificationClick
+import io.customer.messagingpush.carousel.PushCarousel
 import io.customer.messagingpush.data.model.CustomerIOBackgroundPushPayload
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.backgroundPushCallbackFallback
 import io.customer.messagingpush.di.backgroundPushDeliveryMetrics
 import io.customer.messagingpush.di.liveNotificationManager
+import io.customer.messagingpush.di.pushCarouselNotifier
 import io.customer.messagingpush.di.pushLogger
 import io.customer.messagingpush.di.pushMessageProcessor
 import io.customer.messagingpush.di.pushModuleConfig
@@ -217,31 +219,56 @@ internal class CustomerIOPushNotificationHandler(
             notificationManager = notificationManager
         )
 
-        val requestCode = abs(System.currentTimeMillis().toInt())
-        bundle.putInt(NOTIFICATION_REQUEST_CODE, requestCode)
-
-        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val notificationBuilder = NotificationCompat.Builder(context, channelId)
+        // A carousel gets a builder of its own, since it can still fall back to this rich push after the app's callback changed it.
+        fun pushBuilder() = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(smallIcon)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
-            .setSound(defaultSoundUri)
+            .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             .setTicker(applicationName)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        tintColor?.let { color -> notificationBuilder.setColor(color) }
+            .apply { tintColor?.let { color -> setColor(color) } }
 
-        try {
-            // check for image in data and notification payload to cater for both simple and rich push
-            // data only payload (foreground and background)
-            // notification + data payload (foreground)
-            val notificationImage = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
-            if (notificationImage != null) {
-                addImage(context, notificationImage, notificationBuilder, body)
+        val display = context.resources.displayMetrics
+        val maxPictureWidth = display.widthPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
+        val maxPictureHeight = display.heightPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
+        // check for image in data and notification payload to cater for both simple and rich push
+        // data only payload (foreground and background)
+        // notification + data payload (foreground)
+        val imageUrl = bundle.getString(IMAGE_KEY) ?: remoteMessage.notification?.imageUrl?.toString()
+        val carouselJson = bundle.getString(PushCarousel.DATA_KEY)
+        val carousel = PushCarousel.parse(carouselJson)
+        if (carouselJson != null && carousel == null) pushLogger.logShowingPushCarouselFallback("the SDK can't draw or track the carousel")
+        val picture: Bitmap? = try {
+            if (carousel == null) {
+                imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight) }
+            } else {
+                val carouselNotifier = diGraph.pushCarouselNotifier
+                val files = carouselNotifier.filesForNewCarousel(deliveryId)
+                // The time a single rich push image gets today, so a carousel that falls back is no slower.
+                val deadline = BitmapDownloader.deadline()
+                val downloads = files.download(carousel, fallbackImageUrl = imageUrl, deadline)
+                // A card whose image fails is left out, as long as two cards remain to move between.
+                if (downloads.cards.size < carousel.cards.size) pushLogger.logPushCarouselCardsLeftOut(carousel.cards.size - downloads.cards.size)
+                if (downloads.cards.size >= PushCarousel.MIN_CARDS && carouselNotifier.post(files, carousel, downloads.cards, remoteMessage.data, title, body, pushBuilder())) return
+                pushLogger.logShowingPushCarouselFallback("fewer than two cards could be downloaded and drawn, or posting failed")
+                // When the cache can't take the image, as when storage is full, it's fetched into memory the way a rich push does, by the same deadline.
+                val fallbackImage = downloads.fallbackImage?.let { file -> BitmapDownloader.decodeFile(file, maxPictureWidth, maxPictureHeight) }
+                    ?: imageUrl?.let { url -> BitmapDownloader.download(url, maxPictureWidth, maxPictureHeight, deadline = deadline) }
+                files.delete()
+                fallbackImage
             }
         } catch (e: Exception) {
             e.printStackTrace()
+            null
         }
+
+        val requestCode = abs(System.currentTimeMillis().toInt())
+        bundle.putInt(NOTIFICATION_REQUEST_CODE, requestCode)
+
+        val notificationBuilder = pushBuilder()
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        picture?.let { addImage(context, it, notificationBuilder, body) }
 
         // set pending intent
         val payload = CustomerIOParsedPushPayload(
@@ -269,27 +296,13 @@ internal class CustomerIOPushNotificationHandler(
         notificationManager.notify(requestCode, notification)
     }
 
-    private fun addImage(
-        context: Context,
-        imageUrl: String,
-        builder: NotificationCompat.Builder,
-        body: String,
-        defaultLargeIcon: Bitmap? = null
-    ) {
+    private fun addImage(context: Context, bitmap: Bitmap, builder: NotificationCompat.Builder, body: String) {
         val style = NotificationCompat.BigPictureStyle()
-            .bigLargeIcon(defaultLargeIcon)
+            .bigLargeIcon(null as Bitmap?)
             .setSummaryText(body)
-        val display = context.resources.displayMetrics
-        BitmapDownloader.download(
-            imageUrl,
-            maxWidth = display.widthPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX),
-            maxHeight = display.heightPixels.coerceIn(1, MAX_BIG_PICTURE_DIMENSION_PX)
-        )?.let { bitmap ->
-            style.bigPicture(bitmap)
-            val iconSize = (MAX_LARGE_ICON_DP * display.density).roundToInt().coerceAtLeast(1)
-            val largeIcon = BitmapDownloader.squareIcon(bitmap, iconSize)
-            builder.setLargeIcon(largeIcon)
-            builder.setStyle(style)
-        }
+            .bigPicture(bitmap)
+        val iconSize = (MAX_LARGE_ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        builder.setLargeIcon(BitmapDownloader.cropCenter(bitmap, iconSize, iconSize))
+        builder.setStyle(style)
     }
 }

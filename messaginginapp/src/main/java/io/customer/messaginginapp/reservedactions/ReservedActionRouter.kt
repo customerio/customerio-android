@@ -3,12 +3,8 @@ package io.customer.messaginginapp.reservedactions
 import android.app.Activity
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.state.InAppMessagingAction
-import io.customer.sdk.core.util.Logger
 
-/**
- * Product defaults for reserved actions that are still open decisions. Each one lives here only, and
- * each is strict by default.
- */
+/** Product defaults for reserved actions. Each one lives here only. */
 internal object ReservedActionPolicy {
     /** Close the message after its reserved action runs. */
     const val DISMISS_AFTER_ACTION = true
@@ -31,23 +27,31 @@ internal object ReservedActionPolicy {
 }
 
 /**
- * Runs a [ReservedAction] tapped in a message. Called from the tap hub
+ * Knows the reserved actions this SDK version can run. Called from the tap hub
  * (InAppMessageViewController.handleTap), which owns the tap metric, the repeat-tap gate and the
  * dismissal; this class only knows what each action does.
  */
-internal class ReservedActionRouter(
-    private val pushPermission: PushPermissionController,
-    private val logger: Logger
-) {
+internal class ReservedActionRouter(private val pushPermission: PushPermissionController) {
     /**
-     * @param activity the activity showing the message, needed to ask for a permission; null when the
-     * message view has none.
+     * Reads what [action], tapped in [message], needs from the moment of the tap (such as the identified
+     * profile), and returns the work that runs it, or null when it does not know the action. The tap hub
+     * calls it on the WebView bridge thread before the host's listeners hear about the tap, since a listener
+     * could identify another profile, and runs the work on the main thread.
+     *
+     * Everything with an effect, logging included, belongs in the returned work: the work of a repeat tap is
+     * dropped. The work gets the activity showing the message, null when the message view has none.
      */
-    fun run(action: ReservedAction, message: Message, activity: Activity?) {
-        logger.debug("Running $action from message ${message.queueId ?: message.messageId}", RESERVED_ACTION_LOG_TAG)
-        when (action) {
-            ReservedAction.RequestPushPermission -> pushPermission.requestPermission(activity)
-            ReservedAction.OpenNotificationSettings -> pushPermission.openNotificationSettings(activity)
-        }
+    fun prepare(action: ReservedAction, message: Message): ((Activity?) -> Unit)? = when (action.host) {
+        REQUEST_PUSH_PERMISSION_HOST -> pushPermission::requestPermission
+        OPEN_NOTIFICATION_SETTINGS_HOST -> pushPermission::openNotificationSettings
+        else -> null
+    }
+
+    companion object {
+        /** `customerio://request-push-permission` */
+        const val REQUEST_PUSH_PERMISSION_HOST = "request-push-permission"
+
+        /** `customerio://open-notification-settings` */
+        const val OPEN_NOTIFICATION_SETTINGS_HOST = "open-notification-settings"
     }
 }

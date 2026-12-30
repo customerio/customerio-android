@@ -17,15 +17,19 @@ android {
 
 // The geofence adapter drives geofence's internal seams (registrar, API service, pipeline), which
 // Kotlin's `internal` keeps to the geofence module. Friend paths let this test module see them, as
-// geofence's own test source set does; never published. They name AGP's build output, so an AGP
-// upgrade that moves it breaks this compile (fix the two paths below).
-def geofenceFriends = [
-        "geofence/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar",
-        "geofence/build/tmp/kotlin-classes/debug",
-].collect { rootProject.file(it).absolutePath }.join(",")
+// geofence's own test source set does; never published. They name AGP's build output for the same
+// variant as the compile task (debug or release), so an AGP upgrade that moves it breaks this
+// compile (fix the two paths below).
+def geofenceFriends = { String variant ->
+    [
+            "geofence/build/intermediates/compile_library_classes_jar/${variant}/bundleLibCompileToJar${variant.capitalize()}/classes.jar",
+            "geofence/build/tmp/kotlin-classes/${variant}",
+    ].collect { rootProject.file(it).absolutePath }.join(",")
+}
 tasks.withType(KotlinCompile).configureEach {
     if (name.contains("UnitTest")) {
-        compilerOptions.freeCompilerArgs.add("-Xfriend-paths=$geofenceFriends")
+        def variant = name.contains("Release") ? "release" : "debug"
+        compilerOptions.freeCompilerArgs.add("-Xfriend-paths=${geofenceFriends(variant)}")
     }
 }
 

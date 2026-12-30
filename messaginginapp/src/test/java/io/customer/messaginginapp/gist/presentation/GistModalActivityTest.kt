@@ -46,6 +46,8 @@ import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkObject
 import io.mockk.verify
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
@@ -311,14 +313,21 @@ class GistModalActivityTest : IntegrationTest() {
 
     // region Full screen
 
-    private fun launchModal(fullScreen: Boolean, position: MessagePosition = MessagePosition.CENTER): ActivityScenario<GistModalActivity> {
+    private fun launchModal(
+        fullScreen: Boolean,
+        position: MessagePosition = MessagePosition.CENTER,
+        parsing: Job? = null
+    ): ActivityScenario<GistModalActivity> {
         val messagingManager = initializeModuleMessagingInApp()
         val message = Message(
             messageId = "test-message-id",
             queueId = "test-queue-id",
             properties = mapOf("gist" to mapOf("fullScreen" to fullScreen))
         )
-        coEvery { mockMessageParser.parseExtras(any()) } returns ModalMessageExtras(message = message, messagePosition = position)
+        coEvery { mockMessageParser.parseExtras(any()) } coAnswers {
+            parsing?.join()
+            ModalMessageExtras(message = message, messagePosition = position)
+        }
         every { messagingManager.getCurrentState() } returns mockk(relaxed = true) {
             every { modalMessageState } returns ModalMessageState.Displayed(message)
         }
@@ -362,6 +371,25 @@ class GistModalActivityTest : IntegrationTest() {
             activity.onViewSizeChanged(width = 300, height = 640)
             ShadowLooper.idleMainLooper()
             activity.findViewById<View>(R.id.gistView).layoutParams.height shouldBeEqualTo 640
+        }
+        scenario.close()
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "sw800dp-w800dp-h1280dp-mdpi")
+    fun fullScreenMessage_givenParsedAfterFirstLayout_expectTabletBox() {
+        val parsing = Job()
+        val scenario = launchModal(fullScreen = true, parsing = parsing)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+
+        parsing.complete()
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+
+        scenario.onActivity { activity ->
+            // Hidden until the message has loaded.
+            activity.findViewById<View>(R.id.modalGistViewLayout).visibility = View.VISIBLE
+            ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+            activity.findViewById<View>(R.id.gistView).layoutParams.width shouldBeEqualTo 640
         }
         scenario.close()
     }

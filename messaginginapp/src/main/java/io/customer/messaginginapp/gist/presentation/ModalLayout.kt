@@ -107,6 +107,8 @@ private fun ActivityGistBinding.applyFullScreenLayout() {
         // counts it twice and stops the message from scrolling to its end.
         WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
     }
+    // GistModalActivity can add this layout after the window already sent its insets.
+    ViewCompat.requestApplyInsets(layout)
     layout.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) update()
     }

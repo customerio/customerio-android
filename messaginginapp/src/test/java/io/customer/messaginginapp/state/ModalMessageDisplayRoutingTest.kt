@@ -35,10 +35,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ModalMessageDisplayRoutingTest : IntegrationTest() {
+    /**
+     * The middleware's `next`, as an interface of this test instead of a mocked `(Any) -> Any`. MockK inside a
+     * Robolectric sandbox counts proxy names from zero but defines proxies of `kotlin.*` types in the shared app
+     * class loader, so a mocked function type can take a name that a plain JUnit test in the same JVM also uses
+     * (LinkageError: duplicate class definition for `kotlin.jvm.functions.Function1$SubclassN`).
+     */
+    fun interface Next {
+        fun dispatch(action: Any): Any
+    }
+
     private val mockLogger = mockk<Logger>(relaxed = true)
     private val presenter = mockk<HostWindowModalPresenter>(relaxed = true)
     private val store: Store<InAppMessagingState> = mockk(relaxed = true)
-    private val nextFn: (Any) -> Any = mockk(relaxed = true)
+    private val next: Next = mockk(relaxed = true)
+    private val nextFn: (Any) -> Any = { next.dispatch(it) }
     private val application: Application get() = ApplicationProvider.getApplicationContext()
 
     override fun setup(testConfig: TestConfig) {
@@ -74,7 +85,7 @@ class ModalMessageDisplayRoutingTest : IntegrationTest() {
         started.component?.className shouldBeEqualTo GistModalActivity::class.java.name
         started.getStringExtra(ModalMessageParser.EXTRA_IN_APP_MODAL_POSITION) shouldBeEqualTo "BOTTOM"
         verify(exactly = 0) { presenter.present(any(), any()) }
-        verify(exactly = 1) { nextFn(action) }
+        verify(exactly = 1) { next.dispatch(action) }
     }
 
     @Test
@@ -86,10 +97,10 @@ class ModalMessageDisplayRoutingTest : IntegrationTest() {
 
         verify(exactly = 1) { presenter.present(message, MessagePosition.BOTTOM) }
         shadowOf(application).nextStartedActivity.shouldBeNull()
-        verify(exactly = 1) { nextFn(action) }
+        verify(exactly = 1) { next.dispatch(action) }
         // The store must report Loading before the presenter checks it.
         verifyOrder {
-            nextFn(action)
+            next.dispatch(action)
             presenter.present(message, MessagePosition.BOTTOM)
         }
     }
@@ -114,6 +125,6 @@ class ModalMessageDisplayRoutingTest : IntegrationTest() {
 
         verify(exactly = 0) { presenter.present(any(), any()) }
         shadowOf(application).nextStartedActivity.shouldBeNull()
-        verify(exactly = 1) { nextFn(match { it is InAppMessagingAction.ReportError }) }
+        verify(exactly = 1) { next.dispatch(match { it is InAppMessagingAction.ReportError }) }
     }
 }

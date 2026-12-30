@@ -29,10 +29,9 @@ internal object ReservedActionPolicy {
 /**
  * Knows the reserved actions this SDK version can run. Called from the tap hub
  * (InAppMessageViewController.handleTap), which owns the tap metric, the repeat-tap gate and the
- * dismissal; this class only knows what each action does. It has no actions yet, so every
- * `customerio://` link keeps its normal handling.
+ * dismissal; this class only knows what each action does.
  */
-internal class ReservedActionRouter {
+internal class ReservedActionRouter(private val pushPermission: PushPermissionController) {
     /**
      * Reads what [action], tapped in [message], needs from the moment of the tap (such as the identified
      * profile), and returns the work that runs it, or null when it does not know the action. The tap hub
@@ -42,5 +41,17 @@ internal class ReservedActionRouter {
      * Everything with an effect, logging included, belongs in the returned work: the work of a repeat tap is
      * dropped. The work gets the activity showing the message, null when the message view has none.
      */
-    fun prepare(action: ReservedAction, message: Message): ((Activity?) -> Unit)? = null
+    fun prepare(action: ReservedAction, message: Message): ((Activity?) -> Unit)? = when (action.host) {
+        REQUEST_PUSH_PERMISSION_HOST -> pushPermission::requestPermission
+        OPEN_NOTIFICATION_SETTINGS_HOST -> pushPermission::openNotificationSettings
+        else -> null
+    }
+
+    companion object {
+        /** `customerio://request-push-permission` */
+        const val REQUEST_PUSH_PERMISSION_HOST = "request-push-permission"
+
+        /** `customerio://open-notification-settings` */
+        const val OPEN_NOTIFICATION_SETTINGS_HOST = "open-notification-settings"
+    }
 }

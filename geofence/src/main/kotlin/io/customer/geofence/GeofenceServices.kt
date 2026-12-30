@@ -7,6 +7,7 @@ import io.customer.location.LocationCoordinates
 import io.customer.sdk.core.util.Clock
 import io.customer.sdk.data.store.SecureUserStore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -78,6 +79,20 @@ internal class GeofenceServicesImpl(
 
     private val explicitRefreshRequested = AtomicBoolean(false)
 
+    /**
+     * The newest fix the location module delivered, kept whether or not a sync was waiting for one.
+     * With nobody identified the fix is dropped below, and the identify that follows only sees it as
+     * an anchor, which can rank fences but never judge containment.
+     */
+    private val lastDeliveredFix = AtomicReference<DeliveredFix?>(null)
+
+    private class DeliveredFix(
+        val latitude: Double,
+        val longitude: Double,
+        val quality: GeofenceFixQuality,
+        val deliveredAtElapsedRealtimeMillis: Long
+    )
+
     override fun onMovementTriggerExit(
         latitude: Double?,
         longitude: Double?,
@@ -107,6 +122,25 @@ internal class GeofenceServicesImpl(
         // goes REMOTE and arms routing first. Else the first callback removes every live fence.
         // The controller reads the id under the lock that opens the session and fences the old one.
         polygonController.beginUserSessionForCurrentUser()
+        val fix = freshFixForFirstSync()
+        if (fix != null) {
+            // The first login after install or sign-out has no registration center, so the anchor is
+            // the location cache, which can't prove the device is inside a fence. A fix delivered
+            // moments ago can, and it lets the sync synthesize the enter that Play Services' initial
+            // trigger may not report for a device that is standing still.
+            // triggerSync checks permission before this runs.
+            @SuppressLint("MissingPermission")
+            val action: suspend (Double, Double) -> Result<Unit> = { lat, lng ->
+                repository.refreshFromLiveFix(lat, lng, fixQuality = fix.quality)
+            }
+            triggerSync(
+                reason = REASON_USER_IDENTIFIED,
+                latitude = fix.latitude,
+                longitude = fix.longitude,
+                action = action
+            )
+            return
+        }
         triggerSync(
             reason = REASON_USER_IDENTIFIED,
             latitude = latitude,
@@ -136,6 +170,9 @@ internal class GeofenceServicesImpl(
         longitude: Double,
         quality: GeofenceFixQuality
     ) {
+        if (LocationCoordinates.isValid(latitude, longitude)) {
+            lastDeliveredFix.set(DeliveredFix(latitude, longitude, quality, clock.elapsedRealtime()))
+        }
         if (!isAwaitingLocation()) return
         // The only freshness gate; the repository trusts these fixes as live. A stale fix keeps the
         // intent armed, since spending it would leave nothing to seed containment.
@@ -184,6 +221,9 @@ internal class GeofenceServicesImpl(
         // So a previous user's request can't drive a sync for the next user.
         explicitRefreshRequested.set(false)
         lastSkippedForNoLocation.set(false)
+        // The location module forgets its cached fix at sign-out, so a fix from before it can't seed
+        // the next login either.
+        lastDeliveredFix.set(null)
         cooldownFilter.clearAll()
         // Now, not in repository.reset(): its OS cleanup can be held up by a stalled GMS call or
         // the repository lock.
@@ -195,6 +235,20 @@ internal class GeofenceServicesImpl(
         scope.launch {
             runSafely("sign-out reset") { repository.reset() }
         }
+    }
+
+    /**
+     * The fix delivered before this identify, when it can stand in for a live one: no registration
+     * center yet (otherwise the center is the better anchor), and the fix both taken and delivered
+     * within [GeofenceConstants.MAX_LIVE_FIX_AGE_MS], the bound a requested fix has to meet.
+     */
+    private fun freshFixForFirstSync(): DeliveredFix? {
+        val fix = lastDeliveredFix.get() ?: return null
+        if (regionStore.getLastMovementTriggerLocation() != null) return null
+        val now = clock.elapsedRealtime()
+        if ((now - fix.deliveredAtElapsedRealtimeMillis) !in 0..GeofenceConstants.MAX_LIVE_FIX_AGE_MS) return null
+        if (!fix.quality.isFresh(now)) return null
+        return fix
     }
 
     private fun triggerSync(

@@ -36,6 +36,7 @@ public class CustomerIOSDKConfig {
         static final String TEST_MODE_ENABLED = "cio_sdk_test_mode";
         static final String IN_APP_MESSAGING_ENABLED = "cio_sdk_in_app_messaging_enabled";
         static final String LOCATION_TRACKING_MODE = "cio_sdk_location_tracking_mode";
+        static final String MESSAGE_DISPLAY_PAUSED = "cio_sdk_message_display_paused";
         static final String MODAL_PRESENTATION = "cio_sdk_modal_presentation";
     }
 
@@ -53,7 +54,8 @@ public class CustomerIOSDKConfig {
                 false,
                 true,
                 LocationTrackingMode.MANUAL,
-                ModalPresentation.ACTIVITY);
+                ModalPresentation.ACTIVITY,
+                false);
     }
 
     @NonNull
@@ -91,7 +93,8 @@ public class CustomerIOSDKConfig {
                 testModeEnabled,
                 inAppMessagingEnabled,
                 locationTrackingMode,
-                modalPresentation);
+                modalPresentation,
+                StringUtils.parseBoolean(bundle.get(Keys.MESSAGE_DISPLAY_PAUSED), defaultConfig.messageDisplayPaused));
         return Optional.of(config);
     }
 
@@ -135,6 +138,7 @@ public class CustomerIOSDKConfig {
         bundle.put(Keys.TEST_MODE_ENABLED, StringUtils.fromBoolean(config.testModeEnabled));
         bundle.put(Keys.IN_APP_MESSAGING_ENABLED, StringUtils.fromBoolean(config.inAppMessagingEnabled));
         bundle.put(Keys.LOCATION_TRACKING_MODE, config.locationTrackingMode.name());
+        bundle.put(Keys.MESSAGE_DISPLAY_PAUSED, StringUtils.fromBoolean(config.messageDisplayPaused));
         bundle.put(Keys.MODAL_PRESENTATION, config.modalPresentation.name());
         return bundle;
     }
@@ -157,6 +161,7 @@ public class CustomerIOSDKConfig {
     private final boolean applicationLifecycleTrackingEnabled;
     private final boolean testModeEnabled;
     private final boolean inAppMessagingEnabled;
+    private final boolean messageDisplayPaused;
     @NonNull
     private final LocationTrackingMode locationTrackingMode;
     @NonNull
@@ -175,7 +180,8 @@ public class CustomerIOSDKConfig {
                                boolean testModeEnabled,
                                boolean inAppMessagingEnabled,
                                @NonNull LocationTrackingMode locationTrackingMode,
-                               @NonNull ModalPresentation modalPresentation) {
+                               @NonNull ModalPresentation modalPresentation,
+                               boolean messageDisplayPaused) {
         this.cdpApiKey = cdpApiKey;
         this.siteId = siteId;
         this.apiHost = apiHost;
@@ -190,6 +196,7 @@ public class CustomerIOSDKConfig {
         this.inAppMessagingEnabled = inAppMessagingEnabled;
         this.locationTrackingMode = locationTrackingMode;
         this.modalPresentation = modalPresentation;
+        this.messageDisplayPaused = messageDisplayPaused;
     }
 
     @NonNull
@@ -227,6 +234,10 @@ public class CustomerIOSDKConfig {
 
     public boolean isTestModeEnabled() {
         return testModeEnabled;
+    }
+
+    public boolean isMessageDisplayPaused() {
+        return messageDisplayPaused;
     }
 
     public boolean isInAppMessagingEnabled() {

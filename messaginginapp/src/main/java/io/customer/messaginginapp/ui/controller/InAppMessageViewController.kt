@@ -1,5 +1,6 @@
 package io.customer.messaginginapp.ui.controller
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import androidx.annotation.CallSuper
 import androidx.annotation.UiThread
@@ -14,7 +15,6 @@ import io.customer.messaginginapp.reservedactions.RESERVED_ACTION_LOG_TAG
 import io.customer.messaginginapp.reservedactions.ReservedAction
 import io.customer.messaginginapp.reservedactions.ReservedActionParser
 import io.customer.messaginginapp.reservedactions.ReservedActionPolicy
-import io.customer.messaginginapp.reservedactions.ReservedActionUrls
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.type.InAppMessage
 import io.customer.messaginginapp.type.InAppMessageError
@@ -169,13 +169,16 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         val route = currentRoute ?: return
 
         val reservedAction = ReservedActionParser.parse(action)
+        // Prepared before the tap is dispatched: the host's listeners could identify another profile
+        val runReservedAction = reservedAction?.let { SDKComponent.reservedActionRouter.prepare(it, message) }
         // Only the action's type and name are logged: its values can hold profile data.
-        if (reservedAction != null) {
+        val actionForLogs = reservedAction?.toString() ?: action
+        if (runReservedAction != null) {
             logger.debug("Tap on reserved action $reservedAction", RESERVED_ACTION_LOG_TAG)
-        } else if (action.contains(ReservedActionUrls.SCHEME, ignoreCase = true)) {
-            logger.debug("Tap on a ${ReservedActionUrls.SCHEME}:// action this SDK does not handle", RESERVED_ACTION_LOG_TAG)
+        } else if (reservedAction != null) {
+            logger.debug("Tap on $reservedAction, a ${ReservedAction.SCHEME}:// action this SDK does not handle", RESERVED_ACTION_LOG_TAG)
         }
-        if (reservedAction != null && ReservedActionPolicy.FIRST_TAP_ONLY && reservedActionTaken.getAndSet(true)) {
+        if (runReservedAction != null && ReservedActionPolicy.FIRST_TAP_ONLY && reservedActionTaken.getAndSet(true)) {
             logger.debug("Ignoring repeat reserved action tap: $reservedAction on message ${message.queueId}", RESERVED_ACTION_LOG_TAG)
             return
         }
@@ -195,7 +198,7 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         // Check if we have a listener to handle the action
         actionListener?.let { listener ->
             val inAppMessage = InAppMessage.getFromGistMessage(message)
-            logViewEvent("Listener handling action: $action, name: $name")
+            logViewEvent("Listener handling action: $actionForLogs, name: ${if (reservedAction == null) name else actionForLogs}")
             listener.onActionClick(
                 message = inAppMessage,
                 actionValue = action,
@@ -204,8 +207,8 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
         }
 
         // Before the gist:// branch: the renderer wraps an "open URL" link as gist://loadPage?url=<url>.
-        if (reservedAction != null) {
-            handleReservedAction(reservedAction, message)
+        if (runReservedAction != null) {
+            handleReservedAction(actionForLogs, message, runReservedAction)
             return
         }
 
@@ -288,24 +291,24 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
 
     /**
      * Runs a reserved action and closes the message. The tap was already dispatched, so the click metric
-     * and the host's action callbacks fire as for any button. The action runs first: a permission prompt
-     * or the settings screen is its own activity and stays up while the message animates out. The
-     * message then closes the way its close button closes it (see [ReservedActionPolicy.dismissAfterAction]).
+     * and the host's action callbacks fire as for any button. The action runs first: one that opens
+     * a screen starts its own activity, which stays up while the message animates out. The message then
+     * closes the way its close button closes it (see [ReservedActionPolicy.dismissAfterAction]).
      */
-    private fun handleReservedAction(reservedAction: ReservedAction, message: Message) {
-        // Taps arrive on the WebView bridge thread. The permission prompt and the settings screen start
-        // activities, so the action runs on the main thread, and the dismissal follows it in the same block.
+    private fun handleReservedAction(actionForLogs: String, message: Message, runAction: (Activity?) -> Unit) {
+        // Taps arrive on the WebView bridge thread. An action can start an activity, so it runs on the
+        // main thread, and the dismissal follows it in the same block.
         // The posted block runs outside tap()'s catch-all, so it catches for itself: a failed activity start
         // (for example an activity stripped by a manifest merge) must not crash the main thread.
         viewDelegate.post {
             try {
-                SDKComponent.reservedActionRouter.run(reservedAction, message, viewDelegate.findActivity())
+                runAction(viewDelegate.findActivity())
                 if (ReservedActionPolicy.DISMISS_AFTER_ACTION) {
-                    logViewEvent("Dismissing after reserved action: $reservedAction")
+                    logViewEvent("Dismissing after reserved action: $actionForLogs")
                     inAppMessagingManager.dispatch(ReservedActionPolicy.dismissAfterAction(message))
                 }
             } catch (ex: Exception) {
-                logViewEvent("Error running reserved action $reservedAction: ${ex.message}")
+                logViewEvent("Error running reserved action $actionForLogs: ${ex.message}")
             }
         }
     }

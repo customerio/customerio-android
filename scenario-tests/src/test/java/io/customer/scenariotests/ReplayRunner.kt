@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import com.google.firebase.messaging.RemoteMessage
 import io.customer.datapipelines.di.registerSegmentCoroutineConfiguration
+import io.customer.datapipelines.di.registerSegmentRequestFactory
 import io.customer.messagingpush.CustomerIOFirebaseMessagingService
 import io.customer.messagingpush.ModuleMessagingPushFCM
 import io.customer.sdk.CustomerIO
@@ -15,6 +16,7 @@ import io.customer.sdk.CustomerIOConfigBuilder
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.core.di.setupAndroidComponent
 import io.customer.sdk.core.util.CioLogLevel
+import io.customer.sdk.core.util.Clock
 import io.customer.sdk.core.util.Logger
 import io.customer.sdk.events.Metric
 import io.customer.sdk.events.TrackMetric as SdkTrackMetric
@@ -34,7 +36,7 @@ class RunResult(
     val network: List<ParityInterceptor.Request> = emptyList(),
     /** What the app's storage holds after the last step: each SharedPreferences file, normalized ([StorageSnapshot]). */
     val storage: Map<String, String> = emptyMap(),
-    /** Where Segment's uploads went ([UploadListener.modeOf]): the grader checks upload attempts only for `listener`. */
+    /** Where Segment's uploads went ([UploadListener.modeOf]), for the dump; the grader no longer reads it. */
     val uploadMode: String = UploadListener.UNREACHABLE
 )
 
@@ -54,7 +56,11 @@ internal class ReplayRunner(private val application: Application, private val wr
     private val parity = ParityNetwork.fromEnvironment()
     private val segment = SegmentThreads()
     private val uploads = UploadListener.fromEnvironment(capture)
+    private val clock = ReplayClock()
     private lateinit var mode: RunMode
+
+    // Whether the scenario turns uploads into successes at some point ([UploadListener.answers])
+    private var answersUploads = false
 
     // Whether the app initialized the SDK in the current process: the OS delivers a new token only then
     private var initialized = false
@@ -76,6 +82,7 @@ internal class ReplayRunner(private val application: Application, private val wr
 
     fun run(scenario: FileScenario): RunResult {
         sdkConfig = scenario.sdkConfig
+        answersUploads = uploads != null && scenario.inputs.any { it.input == Input.UploadsSucceed }
         try {
             scenario.groups.forEachIndexed { index, group ->
                 step = index
@@ -95,6 +102,8 @@ internal class ReplayRunner(private val application: Application, private val wr
             capture.malformedLines().forEach { notes += "unparsed hand-off line: $it" }
             // A Segment the runner doesn't control would make every timing result meaningless
             if (everInitialized && segment.instancesBuilt == 0) notes += "Segment coroutine hook never used: Segment ran on its own threads"
+            // The SDK's stored user lands on a thread time passing doesn't count: wait for it to reach disk
+            StoredUserWrites.settle()
             val storage = StorageSnapshot.of(application, writeKey)
             return RunResult(capture.emittedSnapshot(), notes.toList(), parity?.requests().orEmpty(), storage, UploadListener.modeOf(uploads))
         } finally {
@@ -132,6 +141,9 @@ internal class ReplayRunner(private val application: Application, private val wr
             Input.AppBackgrounded -> attempt(input) { leaveApp() }
             Input.AppForegrounded -> attempt(input) { returnToApp() }
             is Input.Network -> mode.networkConnected = fed.connected
+            is Input.TimePasses -> clock.advance(fed.seconds)
+            Input.UploadsSucceed -> uploads?.takeIf { answersUploads }?.succeedFromNow()
+                ?: run { notes += "os.uploads_succeed: no upload listener in this run (${UploadListener.modeOf(uploads)})" }
             else -> attempt(input) { call(CustomerIO.instance(), fed) }
         }
     }
@@ -231,10 +243,19 @@ internal class ReplayRunner(private val application: Application, private val wr
         logProcessState("the user left the app")
     }
 
-    /** The user returns to the app: the Activities left start and resume again, or the launcher Activity opens. */
+    /**
+     * The user returns to the app: the Activities left restart and resume, as a device brings a
+     * stopped Activity back (`onRestart`, then `onStart`), or the launcher Activity opens. A stopped
+     * Activity has to go through restart: the framework clears its stopped flag only there, and with
+     * the flag still set its next stop is skipped, so leaving the app a second time would never reach
+     * the process lifecycle.
+     */
     private fun returnToApp() {
-        if (left.isEmpty()) left += launcherActivity().create()
-        left.forEach { it.start().resume() }
+        if (left.isEmpty()) {
+            onScreen += launcherActivity().create().start().resume()
+        } else {
+            left.forEach { it.restart().resume() }
+        }
         onScreen += left
         left.clear()
         logProcessState("the user returned to the app")
@@ -268,7 +289,8 @@ internal class ReplayRunner(private val application: Application, private val wr
             val lifecycle = owner.javaClass.getMethod("getLifecycle").invoke(owner)
             lifecycle.javaClass.getMethod("getCurrentState").invoke(lifecycle)
         }.getOrElse { error -> "unreadable (${error.javaClass.simpleName})" }
-        println("process lifecycle after $moment: $state")
+        // With the SDK's clock, to read a run's upload backoff timing by hand
+        println("process lifecycle after $moment: $state (SDK clock elapsedRealtime=${clock.elapsedRealtime()} ms)")
     }
 
     private fun launcherActivity(): ActivityController<Activity> = Robolectric.buildActivity(Activity::class.java, launcherIntent())
@@ -314,9 +336,11 @@ internal class ReplayRunner(private val application: Application, private val wr
         }
         initialized = false
         launchPending = true
-        // The seams a process has before the app touches the SDK: its log, its dispatchers, the OS
+        // The seams a process has before the app touches the SDK: its log, its clock, its dispatchers, the OS
         SDKComponent.overrideDependency<Logger>(capture)
+        SDKComponent.overrideDependency<Clock>(clock)
         parity?.installForProcess()
+        if (answersUploads) uploads?.let { SDKComponent.registerSegmentRequestFactory(it.answers) }
         SDKComponent.registerSegmentCoroutineConfiguration(segment::coroutineConfiguration)
         mode.installDispatchers()
         os.install(SDKComponent.setupAndroidComponent(application))
@@ -358,8 +382,12 @@ internal class ReplayRunner(private val application: Application, private val wr
         // wait for, and would be graded in the wrong step
         val settled = capture.emittedSnapshot().size
         Thread.sleep(LATE_MS)
-        // Upload attempts aren't hand-offs: Segment makes them on its own threads, whenever it flushes
-        val late = capture.emittedSnapshot().drop(settled).filter { it.io != Emitted.MARKER && it.io != Emitted.NET }
+        // Upload attempts aren't hand-offs: Segment makes them on its own threads, whenever it flushes.
+        // Nor are decisions: the flush request comes from a plugin inside Segment's event processing,
+        // which can pass through Segment's state store, on threads the runner can't count, and the
+        // upload gate's verdict from Segment's flush, so either can land just after time settled.
+        // The grader bounds the flush request by the step's markers instead.
+        val late = capture.emittedSnapshot().drop(settled).filter { it.io != Emitted.MARKER && it.io != Emitted.NET && it.io != Emitted.DECISION }
         if (late.isNotEmpty()) notes += "late output after step $step: " + late.joinToString(", ") { it.ev }
         // Settled check, for the run's log only (a note would fail runs where the SDK itself is right):
         // whether Segment has applied the user the inputs so far leave identified

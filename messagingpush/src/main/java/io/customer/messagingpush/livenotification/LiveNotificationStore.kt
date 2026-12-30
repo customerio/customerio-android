@@ -102,6 +102,7 @@ internal class LiveNotificationStore(context: Context) {
                     remove(TS_PREFIX + it)
                     remove(TYPE_PREFIX + it)
                     remove(END_PREFIX + it)
+                    remove(EXPIRY_PREFIX + it)
                 }
             }
         }
@@ -148,6 +149,16 @@ internal class LiveNotificationStore(context: Context) {
         prefs.edit { remove(TYPE_PREFIX + activityId) }
     }
 
+    // --- Server-sent expiry (per activity_id) ---
+
+    /** The expiry the server last sent for [activityId], in Unix seconds, or null if none. */
+    fun expiresAt(activityId: String): Long? =
+        prefs.getString(EXPIRY_PREFIX + activityId, null)?.toLongOrNull()
+
+    fun setExpiresAt(activityId: String, expiresAt: Long) {
+        prefs.edit { putString(EXPIRY_PREFIX + activityId, expiresAt.toString()) }
+    }
+
     /** Every activity id the SDK currently tracks (rendered and not yet ended). */
     fun trackedActivityIds(): Set<String> =
         prefs.all.keys
@@ -155,11 +166,11 @@ internal class LiveNotificationStore(context: Context) {
             .map { it.removePrefix(TYPE_PREFIX) }
             .toSet()
 
-    /** Clears all per-activity state (timestamps + types + ended markers). Used on logout/reset. */
+    /** Clears all per-activity state (timestamps + types + ended markers + expiries). Used on logout/reset. */
     fun clearAllActivities() {
         prefs.edit {
             prefs.all.keys
-                .filter { it.startsWith(TS_PREFIX) || it.startsWith(TYPE_PREFIX) || it.startsWith(END_PREFIX) }
+                .filter { it.startsWith(TS_PREFIX) || it.startsWith(TYPE_PREFIX) || it.startsWith(END_PREFIX) || it.startsWith(EXPIRY_PREFIX) }
                 .forEach { remove(it) }
         }
     }
@@ -177,6 +188,7 @@ internal class LiveNotificationStore(context: Context) {
         private const val TS_PREFIX = "ts:"
         private const val TYPE_PREFIX = "type:"
         private const val END_PREFIX = "end:"
+        private const val EXPIRY_PREFIX = "expiry:"
 
         // Old built-in namespace, replaced by `io.customer.livenotifications.` — used only by migrate().
         private const val LEGACY_ACTIVITY_TYPE_PREFIX = "io.customer.liveactivities."

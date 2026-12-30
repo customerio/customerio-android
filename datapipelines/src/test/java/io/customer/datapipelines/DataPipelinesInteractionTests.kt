@@ -574,10 +574,12 @@ class DataPipelinesInteractionTests : JUnitTest() {
         val givenIdentifier = String.random
         val givenToken = String.random
 
-        every { globalPreferenceStore.getDeviceToken() } returns givenToken
+        // No token yet when the profile is identified, so identify sends no device update
+        every { globalPreferenceStore.getDeviceToken() } returns null
         sdkInstance.identify(givenIdentifier)
         outputReaderPlugin.reset()
 
+        every { globalPreferenceStore.getDeviceToken() } returns givenToken
         sdkInstance.registerDeviceToken(givenToken)
 
         outputReaderPlugin.identifyEvents.count() shouldBeEqualTo 0

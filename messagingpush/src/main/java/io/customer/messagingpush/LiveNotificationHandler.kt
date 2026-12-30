@@ -1,3 +1,5 @@
+@file:OptIn(InternalCustomerIOApi::class)
+
 package io.customer.messagingpush
 
 import android.app.Notification
@@ -11,6 +13,7 @@ import android.os.Bundle
 import androidx.annotation.ColorInt
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
+import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messagingpush.activity.createIntentForNotificationClick
 import io.customer.messagingpush.data.model.CustomerIOParsedPushPayload
 import io.customer.messagingpush.di.liveNotificationStore
@@ -21,6 +24,8 @@ import io.customer.messagingpush.livenotification.template.TemplateRegistry
 import io.customer.messagingpush.livenotification.template.TemplateRenderResult
 import io.customer.messagingpush.util.PushTrackingUtil
 import io.customer.sdk.core.di.SDKComponent
+import io.customer.sdk.core.di.clock
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -39,9 +44,15 @@ internal class LiveNotificationHandler(
         const val EVENT_KEY = "event"
         const val NOTIFICATION_TYPE_KEY = "notification_type"
         const val TIMESTAMP_KEY = "timestamp"
+
+        /** When the activity expires, in Unix seconds. */
+        const val CIO_EXPIRES_AT_KEY = "cioExpiresAt"
         const val PAYLOAD_KEY = "payload"
 
         private const val EVENT_END = "end"
+
+        /** As long as newer Android versions let any notification stay. */
+        private val FINAL_STATE_TIMEOUT_MS = TimeUnit.DAYS.toMillis(3)
 
         /** Deterministic notification id for an [activityId] so successive events address the same notification. */
         internal fun notificationId(activityId: String): Int = activityId.hashCode() and 0x7FFFFFFF
@@ -52,6 +63,7 @@ internal class LiveNotificationHandler(
             EVENT_KEY,
             NOTIFICATION_TYPE_KEY,
             TIMESTAMP_KEY,
+            CIO_EXPIRES_AT_KEY,
             PAYLOAD_KEY,
             PushTrackingUtil.DELIVERY_ID_KEY,
             PushTrackingUtil.DELIVERY_TOKEN_KEY
@@ -276,8 +288,25 @@ internal class LiveNotificationHandler(
         val appNotification = SDKComponent.pushModuleConfig.liveNotificationCallback
             ?.createLiveNotification(parsedPayload, context)
             ?.withDefaultIntents(pendingIntent, deletePendingIntent)
-        val notification = appNotification ?: result?.let {
-            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd)
+
+        // Measured after the slow work above, which can outlast the expiry.
+        val expiresAt = bundle.getString(CIO_EXPIRES_AT_KEY)?.toLongOrNull()
+        val timeLeftMs = expiresAt?.let { TimeUnit.SECONDS.toMillis(it) - SDKComponent.clock.currentTimeMillis() }
+        if (timeLeftMs != null && timeLeftMs <= 0) {
+            SDKComponent.logger.debug("Dropping $event for expired live notification '$activityId'.")
+            // Keeps a later app update, which may only know the 8 hours, from bringing it back.
+            // Not after a logout: that just cleared the store.
+            if (!isSuperseded()) store.markEnded(activityId)
+            // One posted without a timeout can still be showing: Android below 8.0 has none.
+            notificationManager.cancel(activityId, notifId)
+            return
+        }
+        // The final state stays up past the expiry. It needs a timeout of its own for that: Android 14
+        // and older keep the replaced notification's timer when the new one has none.
+        val timeoutAfterMs = if (isEnd && timeLeftMs != null) FINAL_STATE_TIMEOUT_MS else timeLeftMs
+
+        val notification = appNotification?.withTimeout(context, timeoutAfterMs) ?: result?.let {
+            buildSdkNotification(context, channelId, effectiveSmallIcon, it, pendingIntent, deletePendingIntent, ongoing = !isEnd, timeoutAfterMs = timeoutAfterMs)
         }
 
         // A logout/reset may have landed while the branding logo downloaded or the app
@@ -308,6 +337,7 @@ internal class LiveNotificationHandler(
             notification != null -> {
                 notificationManager.notify(activityId, notifId, notification)
                 store.setActivityType(activityId, activityType)
+                if (!bypassOrderGuard && expiresAt != null) store.setExpiresAt(activityId, expiresAt)
             }
             isEnd -> {
                 // No renderable end-state, so there's nothing to leave in the shade:
@@ -345,7 +375,8 @@ internal class LiveNotificationHandler(
         result: TemplateRenderResult,
         pendingIntent: PendingIntent,
         deletePendingIntent: PendingIntent?,
-        ongoing: Boolean
+        ongoing: Boolean,
+        timeoutAfterMs: Long?
     ): Notification = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA -> {
             Api36LiveNotificationBuilder.build(
@@ -369,7 +400,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }
@@ -391,7 +423,8 @@ internal class LiveNotificationHandler(
                     countdownUntil = result.countdownUntil,
                     largeIcon = result.largeIcon,
                     showProgress = result.showProgress,
-                    ongoing = ongoing
+                    ongoing = ongoing,
+                    timeoutAfterMs = timeoutAfterMs
                 )
             )
         }
@@ -429,6 +462,14 @@ internal class LiveNotificationHandler(
     ): Notification = apply {
         if (contentIntent == null) contentIntent = clickIntent
         if (deleteIntent == null) deleteIntent = dismissIntent
+    }
+
+    /** Sets the timeout on an app-rendered notification, unless the app chose a shorter one. */
+    private fun Notification.withTimeout(context: Context, timeoutAfterMs: Long?): Notification {
+        if (timeoutAfterMs == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return this
+        if (timeoutAfter in 1..timeoutAfterMs) return this
+        // A copy: an app that reuses its builder would carry this timeout into its final state.
+        return Notification.Builder.recoverBuilder(context, clone()).setTimeoutAfter(timeoutAfterMs).build()
     }
 
     /**

@@ -26,11 +26,12 @@ internal enum class PushPrimerKind {
 internal object PushPrimerDetector {
     private const val ENCODED_HTML_KEY = "encodedMessageHtml"
 
-    private val requestPermissionMarkers = markersFor(ReservedActionUrls.REQUEST_PUSH_PERMISSION)
-    private val openSettingsMarkers = markersFor(ReservedActionUrls.OPEN_NOTIFICATION_SETTINGS)
+    private val requestPermissionMarkers = markersFor(ReservedActionRouter.REQUEST_PUSH_PERMISSION_HOST)
+    private val openSettingsMarkers = markersFor(ReservedActionRouter.OPEN_NOTIFICATION_SETTINGS_HOST)
 
     /** The URL as written, and percent-encoded as it appears inside a loadPage link. */
-    private fun markersFor(url: String): List<String> = listOf(url, url.replace(":", "%3A").replace("/", "%2F"))
+    private fun markersFor(host: String): List<String> =
+        listOf("${ReservedAction.SCHEME}://$host", "${ReservedAction.SCHEME}%3A%2F%2F$host")
 
     /**
      * The kind of push permission message [message] is, or null when it is none or cannot be told.

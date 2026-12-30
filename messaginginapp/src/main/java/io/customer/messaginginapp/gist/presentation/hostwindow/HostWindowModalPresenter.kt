@@ -122,9 +122,9 @@ internal class HostWindowModalPresenter(
         if (current !== presentation) return
         val state = stateSource.currentState
         when {
-            state is ModalPresentationState.Loading && state.message == presentation.message -> Unit
+            state is ModalPresentationState.Loading && state.message.instanceId == presentation.message.instanceId -> Unit
 
-            state is ModalPresentationState.Displayed && state.message == presentation.message -> {
+            state is ModalPresentationState.Displayed && state.message.instanceId == presentation.message.instanceId -> {
                 if (!presentation.displayed) {
                     presentation.displayed = true
                     presentation.window?.onMessageDisplayed(animate = true)
@@ -159,7 +159,7 @@ internal class HostWindowModalPresenter(
         // was already queued on the main thread. Reading it here keeps the replacement window from
         // reporting the message a second time, and the late reconcile from animating it in again.
         val state = stateSource.currentState
-        if (state is ModalPresentationState.Displayed && state.message == presentation.message) {
+        if (state is ModalPresentationState.Displayed && state.message.instanceId == presentation.message.instanceId) {
             presentation.displayed = true
         }
         val carryOver = presentation.displayed
@@ -195,9 +195,10 @@ internal class HostWindowModalPresenter(
         if (presentation.displayed) window?.dismiss { } else window?.release()
     }
 
+    // By instance: the retry of a load that a pause cancelled is an equal message.
     private fun isActive(message: Message): Boolean = when (val state = stateSource.currentState) {
-        is ModalPresentationState.Loading -> state.message == message
-        is ModalPresentationState.Displayed -> state.message == message
+        is ModalPresentationState.Loading -> state.message.instanceId == message.instanceId
+        is ModalPresentationState.Displayed -> state.message.instanceId == message.instanceId
         ModalPresentationState.Idle -> false
     }
 

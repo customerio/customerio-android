@@ -3,7 +3,6 @@ package io.customer.messaginginapp.gist.presentation
 import android.content.Intent
 import android.content.res.Configuration
 import android.view.View
-import android.view.ViewGroup
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -40,6 +39,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
@@ -323,47 +323,22 @@ class GistModalActivityTest : IntegrationTest() {
         (controller.get() === activity).shouldBeTrue()
         activity.isDestroyed.shouldBeFalse()
         verify(exactly = 0) { messagingManager.dispatch(match<InAppMessagingAction.DismissMessage> { true }) }
-        // The height reported for the old screen size no longer applies.
-        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
 
-        // Sent before the rotation (width 300) and delivered after it: before the new layout, then after it.
-        activity.onViewSizeChanged(width = 301, height = 640)
-        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
-        activity.findViewById<View>(R.id.gistView).layout(0, 0, 470, 320)
-        activity.onViewSizeChanged(width = 301, height = 640)
-        activity.messageHeight shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+        // The message reports its size for the new width, and the popup follows it.
         activity.onViewSizeChanged(width = 470, height = 200)
         activity.messageHeight shouldBeEqualTo 200
         controller.destroy()
     }
 
     @Test
-    fun configurationChange_givenSmallWidthChange_expectNewReportApplied() {
+    fun onViewSizeChanged_givenReportFromAnotherThread_expectHeightSetBeforeNextLayout() {
         val (controller, _) = displayedModal()
-        val activity = controller.get()
-        val current = activity.resources.configuration
 
-        controller.configurationChange(Configuration(current).apply { screenWidthDp = current.screenWidthDp + 1 })
-        activity.findViewById<View>(R.id.gistView).layout(0, 0, 301, 900)
-        activity.onViewSizeChanged(width = 301, height = 200)
+        // The renderer reports on its own thread. If the height waited for the main thread, a layout at the
+        // old height could run first, and a message as tall as the view would keep switching between the two.
+        thread { controller.get().onViewSizeChanged(width = 300, height = 200) }.join()
 
-        activity.messageHeight shouldBeEqualTo 200
-        controller.destroy()
-    }
-
-    @Test
-    fun configurationChange_givenWidthUnchanged_expectMessageHeightKept() {
-        val (controller, _) = displayedModal()
-        val current = controller.get().resources.configuration
-
-        controller.configurationChange(
-            Configuration(current).apply {
-                screenHeightDp = current.screenHeightDp - 100
-                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
-            }
-        )
-
-        controller.get().messageHeight shouldBeEqualTo 640
+        controller.get().messageHeight shouldBeEqualTo 200
         controller.destroy()
     }
 

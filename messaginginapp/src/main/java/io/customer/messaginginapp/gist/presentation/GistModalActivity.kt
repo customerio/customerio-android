@@ -2,18 +2,15 @@ package io.customer.messaginginapp.gist.presentation
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.animation.doOnEnd
-import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import io.customer.base.internal.InternalCustomerIOApi
 import io.customer.messaginginapp.databinding.ActivityGistBinding
@@ -32,8 +29,6 @@ import io.customer.messaginginapp.state.ModalMessageState
 import io.customer.messaginginapp.ui.bridge.ModalInAppMessageViewCallback
 import io.customer.sdk.core.di.SDKComponent
 import io.customer.sdk.tracking.TrackableScreen
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -41,10 +36,6 @@ import kotlinx.coroutines.launch
 class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, TrackableScreen {
     private lateinit var binding: ActivityGistBinding
     private var messagePosition: MessagePosition = MessagePosition.CENTER
-    private var screenWidthDp: Int = 0
-
-    // The message's width before the last screen width change, in pixels
-    private var outdatedMessageWidth: Int? = null
 
     // Store the message that this activity is displaying to avoid dismissing wrong messages
     // when multiple modal activities exist during transitions (race condition fix)
@@ -121,32 +112,6 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
         binding = ActivityGistBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.applySystemBarInsets()
-        screenWidthDp = resources.configuration.screenWidthDp
-    }
-
-    /**
-     * Rotation and resizing keep this activity, and with it the message's current state. The message can
-     * be measured against the view height, so a height from the old orientation would keep limiting it.
-     * Go back to full height and let the renderer report the new one. Only for a width change: some
-     * messages report again only when their own size changes, and a height change alone may not do that.
-     */
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (!::binding.isInitialized || newConfig.screenWidthDp == screenWidthDp) return
-        screenWidthDp = newConfig.screenWidthDp
-        outdatedMessageWidth = binding.gistView.width.takeIf { it > 0 }
-        binding.gistView.updateLayoutParams { height = ViewGroup.LayoutParams.MATCH_PARENT }
-    }
-
-    // A report sent just before the width changed can arrive after it. It has the old width, and not the
-    // current one once the view is laid out again. The renderer reports whole CSS pixels, so its width
-    // can differ from the view's by up to one of them.
-    private fun isOutdatedReport(width: Int): Boolean {
-        val outdatedWidth = outdatedMessageWidth ?: return false
-        val tolerance = ceil(resources.displayMetrics.density)
-        val view = binding.gistView
-        return abs(width - outdatedWidth) <= tolerance &&
-            (view.isLayoutRequested || abs(width - view.width) > tolerance)
     }
 
     private fun setupMessage(message: Message) {
@@ -290,10 +255,9 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
 
     override fun onViewSizeChanged(width: Int, height: Int) {
         logger.debug("GistModelActivity Size changed: $width x $height")
+        val params = binding.gistView.layoutParams
+        params.height = height
         runOnUiThread {
-            if (isOutdatedReport(width)) return@runOnUiThread
-            val params = binding.gistView.layoutParams
-            params.height = height
             binding.modalGistViewLayout.updateViewLayout(binding.gistView, params)
         }
     }

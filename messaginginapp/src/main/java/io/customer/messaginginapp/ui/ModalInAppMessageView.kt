@@ -7,6 +7,7 @@ import androidx.annotation.AttrRes
 import androidx.annotation.StyleRes
 import androidx.annotation.UiThread
 import io.customer.messaginginapp.gist.data.model.Message
+import io.customer.messaginginapp.gist.data.model.engine.RendererSafeAreaInsets
 import io.customer.messaginginapp.ui.bridge.AndroidInAppPlatformDelegate
 import io.customer.messaginginapp.ui.bridge.InAppHostViewDelegateImpl
 import io.customer.messaginginapp.ui.bridge.ModalInAppMessageViewCallback
@@ -39,6 +40,11 @@ internal class ModalInAppMessageView @JvmOverloads constructor(
     @UiThread
     internal fun setup(message: Message, shouldDispatchDisplayEvent: Boolean = true) {
         controller.loadMessage(message = message, shouldDispatchDisplayEvent = shouldDispatchDisplayEvent)
+    }
+
+    @UiThread
+    internal fun updateSafeAreaInsets(insets: RendererSafeAreaInsets) {
+        controller.updateSafeAreaInsets(insets)
     }
 
     @UiThread

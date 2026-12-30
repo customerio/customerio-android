@@ -66,6 +66,9 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
      */
     var actionListener: InlineMessageActionListener? = null
 
+    /** Sent to the renderer with each message. See [RendererCapability]. */
+    protected open val rendererCapabilities: List<String> = emptyList()
+
     protected fun logViewEvent(message: String) {
         logger.debug("[InApp][$type] $message")
     }
@@ -135,7 +138,8 @@ internal abstract class InAppMessageViewController<ViewCallback : InAppMessageVi
             properties = message.properties,
             customAttributes = SDKComponent.gistCustomAttributes.toMap(),
             colorScheme = store.colorScheme.resolve(uiMode),
-            key = store.publicKey
+            key = store.publicKey,
+            capabilities = rendererCapabilities
         )
 
         currentMessage = message

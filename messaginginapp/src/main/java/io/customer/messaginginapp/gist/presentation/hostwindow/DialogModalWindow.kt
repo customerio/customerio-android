@@ -24,6 +24,7 @@ import io.customer.messaginginapp.R
 import io.customer.messaginginapp.databinding.ActivityGistBinding
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.gist.data.model.isFullScreen
 import io.customer.messaginginapp.gist.presentation.applyMessagePosition
 import io.customer.messaginginapp.gist.presentation.applySystemBarInsets
 import io.customer.messaginginapp.gist.utilities.MessageOverlayColorParser
@@ -42,13 +43,16 @@ import io.customer.sdk.core.util.Logger
 internal class DialogModalWindow(
     override val host: Activity,
     private val message: Message,
-    private val position: MessagePosition,
+    position: MessagePosition,
     private val shouldDispatchDisplayEvent: Boolean,
     private val listener: ModalWindowListener,
     private val logger: Logger,
     /** Runs a block on the main thread. Injectable so tests can observe the hand-off. */
     private val postToMain: (() -> Unit) -> Unit = { block -> host.runOnUiThread(block) }
 ) : ModalWindow, ModalInAppMessageViewCallback {
+
+    /** Position doesn't apply to a full-screen message, so it always animates like a centered one. */
+    private val position = if (message.isFullScreen) MessagePosition.CENTER else position
 
     /** True while the exit animation runs. The window then consumes every touch and key, so nothing reaches the message or the host behind it. */
     private var dismissing = false
@@ -87,7 +91,7 @@ internal class DialogModalWindow(
         // After setContentView, which points the view tree at the dialog's own lifecycle.
         dialog.window?.decorView?.setViewTreeLifecycleOwner(rendererLifecycleOwner)
         rendererLifecycleOwner.registry.currentState = Lifecycle.State.CREATED
-        binding.applySystemBarInsets()
+        binding.applySystemBarInsets(fullScreen = message.isFullScreen)
 
         // Back is handled here instead of through Dialog.cancel, which would remove the window at once and
         // report the cancellation only afterwards. Like GistModalActivity's finish, Back animates the
@@ -122,6 +126,7 @@ internal class DialogModalWindow(
      */
     override fun onViewSizeChanged(width: Int, height: Int) {
         logger.debug("HostWindowModalWindow size changed: $width x $height")
+        if (message.isFullScreen) return
         postToMain {
             if (released) return@postToMain
             val params = binding.gistView.layoutParams
@@ -139,7 +144,7 @@ internal class DialogModalWindow(
         // Windows are only created for the resumed host, so the renderer starts resumed.
         rendererLifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
         binding.gistView.setup(message, shouldDispatchDisplayEvent)
-        binding.applyMessagePosition(position)
+        binding.applyMessagePosition(position, fullScreen = message.isFullScreen)
         dialog.show()
         shown = true
     }

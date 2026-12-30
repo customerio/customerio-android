@@ -1,6 +1,12 @@
 package io.customer.messaginginapp.gist.presentation
 
 import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,11 +21,13 @@ import io.customer.commontest.util.DispatchersProviderStub
 import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
+import io.customer.messaginginapp.R
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.gist.utilities.ModalAnimationUtil
 import io.customer.messaginginapp.gist.utilities.ModalMessageExtras
 import io.customer.messaginginapp.gist.utilities.ModalMessageParser
 import io.customer.messaginginapp.state.InAppMessagingAction
@@ -34,14 +42,19 @@ import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.spyk
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.delay
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
+import org.amshove.kluent.shouldNotBeEqualTo
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 class GistModalActivityTest : IntegrationTest() {
@@ -292,6 +305,85 @@ class GistModalActivityTest : IntegrationTest() {
         }
 
         scenario.close()
+    }
+
+    // endregion
+
+    // region Full screen
+
+    private fun launchModal(fullScreen: Boolean, position: MessagePosition = MessagePosition.CENTER): ActivityScenario<GistModalActivity> {
+        val messagingManager = initializeModuleMessagingInApp()
+        val message = Message(
+            messageId = "test-message-id",
+            queueId = "test-queue-id",
+            properties = mapOf("gist" to mapOf("fullScreen" to fullScreen))
+        )
+        coEvery { mockMessageParser.parseExtras(any()) } returns ModalMessageExtras(message = message, messagePosition = position)
+        every { messagingManager.getCurrentState() } returns mockk(relaxed = true) {
+            every { modalMessageState } returns ModalMessageState.Displayed(message)
+        }
+        val scenario = ActivityScenario.launch<GistModalActivity>(createActivityIntent(message))
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        return scenario
+    }
+
+    private fun GistModalActivity.dispatchStatusBarInset(top: Int): View {
+        val layout = findViewById<View>(R.id.modalGistViewLayout)
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, top, 0, 0)).build()
+        ViewCompat.dispatchApplyWindowInsets(layout, insets)
+        return layout
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun fullScreenMessage_expectWindowUnderBarsAndCutoutAndRendererHeightIgnored() {
+        val scenario = launchModal(fullScreen = true)
+
+        scenario.onActivity { activity ->
+            activity.dispatchStatusBarInset(top = 100).paddingTop shouldBeEqualTo 0
+            activity.window.attributes.layoutInDisplayCutoutMode shouldNotBeEqualTo
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            activity.onViewSizeChanged(width = 300, height = 640)
+            ShadowLooper.idleMainLooper()
+            activity.findViewById<View>(R.id.gistView).layoutParams.height shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        scenario.close()
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun normalMessage_expectOverlayClearOfBarsAndCutoutModeAndRendererHeightAsBefore() {
+        val scenario = launchModal(fullScreen = false)
+
+        scenario.onActivity { activity ->
+            activity.dispatchStatusBarInset(top = 100).paddingTop shouldBeEqualTo 100
+            activity.window.attributes.layoutInDisplayCutoutMode shouldNotBeEqualTo
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            activity.onViewSizeChanged(width = 300, height = 640)
+            ShadowLooper.idleMainLooper()
+            activity.findViewById<View>(R.id.gistView).layoutParams.height shouldBeEqualTo 640
+        }
+        scenario.close()
+    }
+
+    private fun exitAnimationPosition(fullScreen: Boolean): MessagePosition {
+        val positions = mutableListOf<MessagePosition>()
+        mockkObject(ModalAnimationUtil)
+        try {
+            every { ModalAnimationUtil.createExitAnimation(any(), capture(positions)) } answers { callOriginal() }
+            val scenario = launchModal(fullScreen = fullScreen, position = MessagePosition.TOP)
+            scenario.onActivity { it.finish() }
+            scenario.close()
+        } finally {
+            unmockkObject(ModalAnimationUtil)
+        }
+        return positions.first()
+    }
+
+    @Test
+    fun finish_givenPositionTop_expectFullScreenMessageAnimatedAsCenteredAndNormalMessageAsTop() {
+        exitAnimationPosition(fullScreen = true) shouldBeEqualTo MessagePosition.CENTER
+        exitAnimationPosition(fullScreen = false) shouldBeEqualTo MessagePosition.TOP
     }
 
     // endregion

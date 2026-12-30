@@ -11,7 +11,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentDialog
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.findViewTreeLifecycleOwner
@@ -26,13 +29,17 @@ import io.customer.messaginginapp.gist.data.listeners.GistQueue
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebView
+import io.customer.messaginginapp.gist.utilities.ModalAnimationUtil
 import io.customer.messaginginapp.testutils.core.IntegrationTest
 import io.customer.sdk.core.util.DispatchersProvider
 import io.customer.sdk.core.util.Logger
 import io.customer.sdk.core.util.ScopeProvider
 import io.mockk.clearMocks
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.spyk
+import io.mockk.unmockkObject
 import io.mockk.verify
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
@@ -79,8 +86,9 @@ class DialogModalWindowTest : IntegrationTest() {
 
     private fun host(): Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-    private fun message(persistent: Boolean = false, overlayColor: String? = null): Message {
+    private fun message(persistent: Boolean = false, overlayColor: String? = null, fullScreen: Boolean = false): Message {
         val gist = mutableMapOf<String, Any?>("persistent" to persistent)
+        if (fullScreen) gist["fullScreen"] = true
         overlayColor?.let { gist["overlayColor"] = it }
         return Message(messageId = "message-id", queueId = "queue-id", priority = 1, properties = mapOf("gist" to gist))
     }
@@ -250,6 +258,50 @@ class DialogModalWindowTest : IntegrationTest() {
         gistView.layoutParams.height shouldBeEqualTo heightBefore
         handedToMain.single().invoke()
         gistView.layoutParams.height shouldBeEqualTo 640
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun fullScreenMessage_expectWindowUnderBarsAndRendererHeightIgnored() {
+        val window = window(message = message(fullScreen = true))
+        window.show()
+        window.onMessageDisplayed(animate = false)
+        val decorView = ShadowDialog.getLatestDialog().window!!.decorView
+        val layout = decorView.findViewById<View>(io.customer.messaginginapp.R.id.modalGistViewLayout)
+        val gistView = decorView.findViewById<View>(io.customer.messaginginapp.R.id.gistView)
+
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 100, 0, 0)).build()
+        ViewCompat.dispatchApplyWindowInsets(layout, insets)
+        layout.paddingTop shouldBeEqualTo 0
+        ShadowDialog.getLatestDialog().window!!.attributes.layoutInDisplayCutoutMode shouldBeEqualTo
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+
+        window.onViewSizeChanged(width = 300, height = 640)
+        ShadowLooper.idleMainLooper()
+        gistView.layoutParams.height shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+    }
+
+    private fun animationPositions(fullScreen: Boolean): List<MessagePosition> {
+        val positions = mutableListOf<MessagePosition>()
+        mockkObject(ModalAnimationUtil)
+        try {
+            every { ModalAnimationUtil.createEnterAnimation(any(), any(), capture(positions)) } answers { callOriginal() }
+            every { ModalAnimationUtil.createExitAnimation(any(), capture(positions)) } answers { callOriginal() }
+            val window = window(message = message(fullScreen = fullScreen), position = MessagePosition.TOP)
+            window.show()
+            window.onMessageDisplayed(animate = true)
+            window.dismiss {}
+        } finally {
+            unmockkObject(ModalAnimationUtil)
+        }
+        return positions
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun animations_givenPositionTop_expectFullScreenMessageAnimatedAsCenteredAndNormalMessageAsTop() {
+        animationPositions(fullScreen = true) shouldBeEqualTo listOf(MessagePosition.CENTER, MessagePosition.CENTER)
+        animationPositions(fullScreen = false) shouldBeEqualTo listOf(MessagePosition.TOP, MessagePosition.TOP)
     }
 
     @Test

@@ -71,7 +71,7 @@ class InAppTapActionSubscriptionTest : JUnitTest() {
         analytics.add(outputReaderPlugin)
     }
 
-    private fun trackTap(userId: String) = Event.InAppTrackEvent(userId = userId, name = "wishlist_added", properties = mapOf("category" to "sneakers", "count" to 2L))
+    private fun trackTap(userId: String?, anonymousId: String = "anonymous-at-tap") = Event.InAppTrackEvent(userId = userId, anonymousId = anonymousId, name = "wishlist_added", properties = mapOf("category" to "sneakers", "count" to 2L))
     private fun attributesTap(userId: String) = Event.InAppProfileAttributesEvent(userId = userId, attributes = mapOf("interest_sneakers" to true))
     private val tappedTracks get() = outputReaderPlugin.trackEvents.filter { it.event == "wishlist_added" }
     private val tappedTraits get() = outputReaderPlugin.identifyEvents.filter { it.traits.containsKey("interest_sneakers") }
@@ -126,6 +126,30 @@ class InAppTapActionSubscriptionTest : JUnitTest() {
         trackHandler.captured.invoke(tap)
 
         tappedTracks.size shouldBeEqualTo 0
+    }
+
+    @Test
+    fun inAppTrackEvent_givenAnonymousTap_expectTrackedUnderAnonymousId() = runTest {
+        val anonymousId = sdkInstance.anonymousId
+
+        trackHandler.captured.invoke(trackTap(userId = null, anonymousId = anonymousId))
+
+        val tracked = tappedTracks.single()
+        tracked.userId shouldBeEqualTo ""
+        tracked.anonymousId shouldBeEqualTo anonymousId
+    }
+
+    @Test
+    fun inAppTrackEvent_givenAnonymousTapThenIdentified_expectStillTrackedAnonymously() = runTest {
+        val tap = trackTap(userId = null, anonymousId = sdkInstance.anonymousId)
+        sdkInstance.identify("user-1")
+
+        trackHandler.captured.invoke(tap)
+
+        val tracked = tappedTracks.single()
+        tracked.userId shouldBeEqualTo ""
+        tracked.anonymousId shouldBeEqualTo tap.anonymousId
+        sdkInstance.userId shouldBeEqualTo "user-1"
     }
 
     @Test

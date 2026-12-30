@@ -97,9 +97,9 @@ TEST_VARIANT="Debug"
 if [ "$SAMPLE_MODULE" = "java_layout" ]; then
     TEST_VARIANT="TokenDebug"
 fi
-# SDK modules with device tests (messaginginapp) live at the root, samples under samples/
+# SDK modules with device tests (messaginginapp, messagingpush) live at the root, samples under samples/
 GRADLE_PROJECT=":samples:${SAMPLE_MODULE}"
-if [ "$SAMPLE_MODULE" = "messaginginapp" ]; then
-    GRADLE_PROJECT=":messaginginapp"
+if [ "$SAMPLE_MODULE" = "messaginginapp" ] || [ "$SAMPLE_MODULE" = "messagingpush" ]; then
+    GRADLE_PROJECT=":${SAMPLE_MODULE}"
 fi
 ./gradlew "${GRADLE_PROJECT}:connected${TEST_VARIANT}AndroidTest" --no-daemon --stacktrace -PuseKsp=true

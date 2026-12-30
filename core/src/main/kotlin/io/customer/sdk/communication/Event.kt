@@ -46,6 +46,14 @@ sealed class Event {
         val deviceToken: String
     ) : Event()
 
+    /** A tap on one card of a push carousel. It is the delivery's `opened`, naming the card that was tapped. */
+    @InternalCustomerIOApi
+    data class TrackPushCarouselCardOpenedEvent(
+        val deliveryId: String,
+        val deviceToken: String,
+        val cardId: String
+    ) : Event()
+
     data class TrackInAppMetricEvent(
         val deliveryID: String,
         val event: Metric,
@@ -57,6 +65,28 @@ sealed class Event {
         val token: String,
         val tokenType: DeviceTokenType? = null
     ) : Event()
+
+    /**
+     * Published by the push module when it could not get a push token.
+     * [reason] is a shared snake_case code; [detail] is the raw FCM, FIS or Play Services code, or empty.
+     */
+    @InternalCustomerIOApi
+    data class PushTokenUnavailableEvent(
+        val reason: String,
+        val detail: String
+    ) : Event() {
+        @InternalCustomerIOApi
+        companion object {
+            /** A temporary network, server or Play Services update problem, not a setup problem. */
+            const val REASON_SERVICE_UNAVAILABLE = "service_unavailable"
+
+            /** The app's Firebase config is missing or Firebase failed to initialize. */
+            const val REASON_FIREBASE_NOT_CONFIGURED = "firebase_not_configured"
+
+            /** Firebase rejected the app's config, e.g. a bad API key. */
+            const val REASON_FIREBASE_BAD_CONFIG = "firebase_bad_config"
+        }
+    }
 
     /**
      * Published by the location module on every fresh location fix. Other modules
@@ -130,12 +160,17 @@ sealed class Event {
 
     /**
      * Published by the in-app module when a message button asks to track an event
-     * (`customerio://track-event`). [userId] is the profile identified at tap time. The data pipelines
-     * module tracks the event for that profile only if it is still the identified one, and drops it otherwise.
+     * (`customerio://track-event`). The data pipelines module tracks it for whoever tapped: for the
+     * identified profile [userId] only if it is still the identified one, and for an anonymous person
+     * under the anonymous id of the tap, even if a profile was identified since.
+     *
+     * @param userId the profile identified at tap time, or null when nobody was
+     * @param anonymousId the anonymous id at tap time
      */
     @InternalCustomerIOApi
     data class InAppTrackEvent(
-        val userId: String,
+        val userId: String?,
+        val anonymousId: String,
         val name: String,
         val properties: Map<String, Any?>
     ) : Event()

@@ -17,6 +17,9 @@ import java.math.BigDecimal
  */
 internal object ReservedActionJson {
     private val elementAdapter = Gson().getAdapter(JsonElement::class.java)
+    private val quotedText = Regex(""""(\\.|[^"\\])*"""")
+    private val word = Regex("[A-Za-z]+")
+    private val jsonWords = setOf("true", "false", "null", "e", "E") // e and E are number exponents
 
     /** [json] as a value, or null when it is not valid JSON. JSON `null` returns [JsonNull]. */
     fun parseElement(json: String): JsonElement? = runCatching {
@@ -24,6 +27,8 @@ internal object ReservedActionJson {
         reader.isLenient = false
         val element = elementAdapter.read(reader)
         if (reader.peek() != JsonToken.END_DOCUMENT) return null
+        // Gson reads TRUE or Null as literals even when strict; JSON literals are lowercase
+        if (word.findAll(json.replace(quotedText, "")).any { it.value !in jsonWords }) return null
         element
     }.getOrNull()
 

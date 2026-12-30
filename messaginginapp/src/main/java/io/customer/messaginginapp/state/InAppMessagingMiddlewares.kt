@@ -8,10 +8,10 @@ import io.customer.messaginginapp.di.hostWindowModalPresenter
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.inAppModuleConfig
 import io.customer.messaginginapp.di.inAppSseLogger
-import io.customer.messaginginapp.di.modalDisplayHold
 import io.customer.messaginginapp.di.pendingQueuePassOnResume
 import io.customer.messaginginapp.di.pollingLifecycleManager
 import io.customer.messaginginapp.di.processLifecycleOwner
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.isMessageAnonymous
@@ -126,10 +126,14 @@ private fun handleMessageDisplay(logger: Logger, action: InAppMessagingAction.Di
 /**
  * Middleware to handle modal message display actions.
  */
-internal fun displayModalMessageMiddleware() = middleware { store, next, action ->
+internal fun displayModalMessageMiddleware() = middleware<InAppMessagingState> { store, next, action ->
     val logger = SDKComponent.logger
+    val cancelled = store.state.cancelledInstanceIds
     when {
         action is InAppMessagingAction.LoadMessage -> handleModalMessageDisplay(logger, store, action, next)
+        action is InAppMessagingAction.DisplayMessage && action.message.instanceId in cancelled -> Unit
+        action is InAppMessagingAction.EngineAction.MessageLoadingFailed && action.message.instanceId in cancelled -> Unit
+        action is InAppMessagingAction.DismissMessage && action.message.instanceId in cancelled -> Unit
         action is InAppMessagingAction.DisplayMessage && isStaleModalDisplay(store.state.modalMessageState, action.message) -> {
             // A route can finish loading after its message was dismissed (for example by the load timeout) or
             // replaced. Reporting it as displayed would mark a message with no view as on screen, log a view
@@ -156,12 +160,6 @@ private fun isStaleModalDisplay(state: ModalMessageState, message: Message): Boo
 }
 
 private fun handleModalMessageDisplay(logger: Logger, store: Store<InAppMessagingState>, action: InAppMessagingAction.LoadMessage, next: (Any) -> Any) {
-    // A reserved action sent the user to the system prompt or the notification settings. The message stays
-    // queued, with the state unchanged, and the hold passes the queue again once the user is back in the app.
-    if (SDKComponent.modalDisplayHold.isHeld) {
-        logger.debug("Not showing message: ${action.message.queueId}, the user is on a screen a reserved action opened. It stays queued until the app is back in the foreground")
-        return
-    }
     // A modal needs a visible app. A process that was started without UI (for example by a push, a
     // worker, or an accessibility or keyboard service) must not launch an activity from the background:
     // the OS may block it, which would leave the modal state stuck in Loading, or allow it and show a
@@ -271,6 +269,12 @@ internal fun routeChangeMiddleware() = middleware<InAppMessagingState> { store, 
  * Middleware to process messages in the queue.
  */
 internal fun processMessages() = middleware<InAppMessagingState> { store, next, action ->
+    if (action is InAppMessagingAction.SetMessageDisplayPaused) {
+        if (store.state.messageDisplayPaused == action.paused) return@middleware store.state
+        next(action)
+        if (!action.paused) store.dispatch(InAppMessagingAction.ReprocessMessageQueue)
+        return@middleware store.state
+    }
     if (action is InAppMessagingAction.ReprocessMessageQueue) {
         // Runs inside the store lock, so the queue read here is the one a concurrent clear or reset leaves
         store.dispatch(
@@ -282,14 +286,22 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
         return@middleware store.state
     }
     if (action is InAppMessagingAction.ProcessMessageQueue) {
+        // A stream opened before a reset can still deliver a snapshot; it belongs to the previous identity.
+        if (action.streamKey != null && action.streamKey != QueueFetchKey.from(store.state)) {
+            return@middleware store.state
+        }
         // A live SSE snapshot wins over an HTTP response requested before it arrived.
         if (action.expectedSseRevision != null && action.expectedSseRevision != store.state.sseMessageRevision) {
             return@middleware store.state
         }
         val notShownMessages = action.messages
-            .filter { message ->
-                // filter out the messages that are already shown
-                message.queueId != null && !store.state.shownMessageQueueIds.contains(message.queueId)
+            .mapNotNull { message ->
+                when {
+                    message.queueId == null || message.queueId in store.state.shownMessageQueueIds -> null
+                    // The retry of a cancelled load is an instance of its own, so late results of the old one can't count for it.
+                    message.instanceId in store.state.cancelledInstanceIds -> message.copy()
+                    else -> message
+                }
             }
             .distinctBy(Message::queueId)
             .sortedWith(compareBy(nullsLast()) { it.priority })
@@ -338,6 +350,7 @@ internal fun processMessages() = middleware<InAppMessagingState> { store, next, 
         }
 
         // Handle modal messages
+        if (store.state.messageDisplayPaused) return@middleware store.state
         val modalMessageToBeShown = modalMessages.firstOrNull { it.matchesRoute(store.state.currentRoute) }
 
         if (modalMessageToBeShown != null && !isCurrentMessageDisplaying && !isCurrentMessageBeingProcessed) {

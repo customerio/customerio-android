@@ -5,14 +5,19 @@ import com.segment.analytics.kotlin.core.BaseEvent
 import com.segment.analytics.kotlin.core.IdentifyEvent
 import com.segment.analytics.kotlin.core.ScreenEvent
 import com.segment.analytics.kotlin.core.TrackEvent
+import com.segment.analytics.kotlin.core.UserInfo
 import com.segment.analytics.kotlin.core.emptyJsonObject
 import com.segment.analytics.kotlin.core.platform.EnrichmentClosure
 import io.customer.datapipelines.di.segmentGatewayFactory
+import io.customer.datapipelines.storage.CustomerIOStorage
 import io.customer.sdk.core.di.SDKComponent
 import java.lang.ref.WeakReference
+import java.util.UUID
 import java.util.WeakHashMap
 import kotlinx.serialization.SerializationStrategy
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 /**
  * Every call the SDK makes into Segment, and the identity reads behind its getters. Going through
@@ -23,9 +28,9 @@ import kotlinx.serialization.json.JsonObject
  * overload and serializer it used before.
  */
 internal interface SegmentGateway {
-    fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure? = null)
+    fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>)
 
-    /** The anonymous identify: Segment fills in the user when it processes the event. */
+    /** Sets traits on the user of this moment, or on the anonymous id when nobody is identified. */
     fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>)
 
     fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure? = null)
@@ -61,9 +66,9 @@ internal class LoggingSegmentGateway(
     private val instance: Int? = DataPipelinesLogTail.currentInstance
 ) : SegmentGateway {
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) {
-        DataPipelinesLogTail.handOff(instance, "segment.identify", userId = userId, properties = { DataPipelinesLogTail.encode(serializationStrategy, traits) }, enrichment = enrichment)
-        delegate.identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = enrichment)
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) {
+        DataPipelinesLogTail.handOff(instance, "segment.identify", userId = userId, properties = { DataPipelinesLogTail.encode(serializationStrategy, traits) })
+        delegate.identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy)
     }
 
     override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) {
@@ -118,7 +123,7 @@ internal class LoggingSegmentGateway(
 }
 
 /**
- * Makes each call on the instance unchanged.
+ * Makes each call on the instance, with the event's user fixed to the one at the time of the call.
  *
  * The instance is held weakly: [gateways] is keyed by the same instance, so a strong reference here
  * would keep every instance, including shut-down ones, alive for the life of the process. Callers
@@ -133,31 +138,93 @@ internal class AnalyticsSegmentGateway(analytics: Analytics) : SegmentGateway {
         return analytics.block()
     }
 
-    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) =
-        onAnalytics(Unit) { identify(userId = userId, traits = traits, serializationStrategy = serializationStrategy, enrichment = enrichment) }
+    /** Who events belong to. One value, so an event on another thread during a reset can't mix two sessions. */
+    private data class Session(val userId: String?, val anonymousId: String, val traits: JsonObject? = null)
 
-    override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) =
-        onAnalytics(Unit) { identify(traits = traits, serializationStrategy = serializationStrategy) }
+    // Null until the first identify or reset. Until then Segment holds what an earlier launch saved
+    @Volatile
+    private var session: Session? = null
+
+    // The lock keeps a reset from landing between the two reads
+    private fun currentSession(): Session = session ?: synchronized(this) {
+        session ?: Session(
+            userId = onAnalytics(null) { userId() }?.ifEmpty { null },
+            anonymousId = onAnalytics("") { anonymousId() },
+            traits = onAnalytics(null) { traits() }
+        )
+    }
+
+    // Called under the lock, so the user saved last is the one of the last call
+    private fun Analytics.saveUser(traits: JsonObject?) {
+        val user = currentSession().copy(traits = traits)
+        session = user
+        (storage as? CustomerIOStorage)?.saveUser(UserInfo(anonymousId = user.anonymousId, userId = user.userId, traits = user.traits), analyticsScope)
+    }
+
+    /**
+     * Segment fills in an event's user on a background thread, by which time a later identify or reset may
+     * have run, or an earlier one may still be waiting. This sets the user of this moment instead.
+     * [enrichment] runs last, so a user it sets wins.
+     */
+    private fun withCurrentUser(enrichment: EnrichmentClosure? = null): EnrichmentClosure {
+        val eventSession = currentSession()
+        return { event ->
+            event?.anonymousId = eventSession.anonymousId
+            // Empty when nobody was identified, as on iOS, so the event doesn't go to whoever logs in next
+            event?.userId = eventSession.userId.orEmpty()
+            if (enrichment == null) event else enrichment(event)
+        }
+    }
+
+    // Locked like reset, so neither it nor another identify can change the session halfway
+    override fun <T> identify(userId: String, traits: T, serializationStrategy: SerializationStrategy<T>) = synchronized(this) {
+        val previous = currentSession()
+        // Until the new traits are encoded, the old ones stay only if they are this user's
+        session = Session(userId = userId, anonymousId = previous.anonymousId, traits = previous.traits.takeIf { previous.userId == userId })
+        onAnalytics(Unit) {
+            val encodedTraits = Json.encodeToJsonElement(serializationStrategy, traits).jsonObject
+            identify(userId = userId, traits = encodedTraits, enrichment = withCurrentUser())
+            saveUser(encodedTraits)
+        }
+    }
+
+    override fun <T> identify(traits: T, serializationStrategy: SerializationStrategy<T>) = synchronized(this) {
+        // Set first, so events on other threads don't wait for the lock
+        session = currentSession()
+        onAnalytics(Unit) {
+            val encodedTraits = Json.encodeToJsonElement(serializationStrategy, traits).jsonObject
+            identify(traits = encodedTraits, enrichment = withCurrentUser())
+            saveUser(encodedTraits)
+        }
+    }
 
     override fun <T> track(name: String, properties: T, serializationStrategy: SerializationStrategy<T>, enrichment: EnrichmentClosure?) =
-        onAnalytics(Unit) { track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = enrichment) }
+        onAnalytics(Unit) { track(name = name, properties = properties, serializationStrategy = serializationStrategy, enrichment = withCurrentUser(enrichment)) }
 
     override fun track(name: String, properties: JsonObject) =
-        onAnalytics(Unit) { track(name, properties) }
+        onAnalytics(Unit) { track(name, properties, withCurrentUser()) }
 
     override fun <T> screen(title: String, properties: T, serializationStrategy: SerializationStrategy<T>) =
-        onAnalytics(Unit) { screen(title = title, properties = properties, serializationStrategy = serializationStrategy) }
+        onAnalytics(Unit) { screen(title = title, properties = properties, serializationStrategy = serializationStrategy, enrichment = withCurrentUser()) }
 
-    override fun screen(title: String) = onAnalytics(Unit) { screen(title) }
+    override fun screen(title: String) = onAnalytics(Unit) { screen(title, enrichment = withCurrentUser()) }
 
     override fun process(event: BaseEvent, enrichment: EnrichmentClosure?) =
-        onAnalytics(Unit) { process(event, enrichment) }
+        onAnalytics(Unit) { process(event, withCurrentUser(enrichment)) }
 
-    override fun reset() = onAnalytics(Unit) { reset() }
+    override fun reset() = synchronized(this) {
+        onAnalytics(Unit) {
+            reset()
+            // Not Segment's new one: an earlier identify it still works on can put the old one back before it's read here
+            session = Session(userId = null, anonymousId = UUID.randomUUID().toString())
+            saveUser(traits = null)
+        }
+    }
 
-    override fun userId(): String? = onAnalytics(null) { userId() }
+    // Segment's own answers can still be the previous user's after an identify or reset
+    override fun userId(): String? = currentSession().userId
 
-    override fun anonymousId(): String = onAnalytics("") { anonymousId() }
+    override fun anonymousId(): String = currentSession().anonymousId
 
-    override fun traits(): JsonObject? = onAnalytics(null) { traits() }
+    override fun traits(): JsonObject? = currentSession().traits
 }

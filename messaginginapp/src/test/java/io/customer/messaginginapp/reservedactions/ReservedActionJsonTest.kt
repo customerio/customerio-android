@@ -30,6 +30,11 @@ class ReservedActionJsonTest {
         ReservedActionJson.parseLiteralOrString("two words") shouldBeEqualTo "two words"
         ReservedActionJson.parseLiteralOrString("true story") shouldBeEqualTo "true story"
         ReservedActionJson.parseLiteralOrString("{broken") shouldBeEqualTo "{broken"
+        // JSON literals are lowercase; Gson alone would read these as a boolean and null
+        ReservedActionJson.parseLiteralOrString("TRUE") shouldBeEqualTo "TRUE"
+        ReservedActionJson.parseLiteralOrString("Null") shouldBeEqualTo "Null"
+        ReservedActionJson.parseObject("""{"sale":TRUE}""").shouldBeNull()
+        ReservedActionJson.parseObject("""{"say \"TRUE\"":"NULL","n":1E2}""") shouldBeEqualTo mapOf("say \"TRUE\"" to "NULL", "n" to 100.0)
         ReservedActionJson.parseLiteralOrString("") shouldBeEqualTo ""
     }
 

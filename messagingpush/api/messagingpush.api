@@ -63,8 +63,10 @@ public final class io/customer/messagingpush/ModuleMessagingPushFCM : io/custome
 	public synthetic fun getModuleConfig ()Lio/customer/sdk/core/module/CustomerIOModuleConfig;
 	public fun getModuleName ()Ljava/lang/String;
 	public fun initialize ()V
+	public final fun pushCarouselSelection (Lio/customer/messagingpush/data/model/CustomerIOParsedPushPayload;)Lio/customer/messagingpush/carousel/PushCarouselSelection;
 	public final fun startLiveNotification (Lio/customer/messagingpush/livenotification/LiveNotificationData;)Ljava/lang/String;
 	public final fun startLiveNotification (Ljava/lang/String;Ljava/util/Map;)Ljava/lang/String;
+	public final fun trackCarouselCardOpened (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public final fun updateLiveNotification (Ljava/lang/String;Lio/customer/messagingpush/livenotification/LiveNotificationData;)V
 	public final fun updateLiveNotification (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V
 }
@@ -80,6 +82,19 @@ public final class io/customer/messagingpush/activity/NotificationClickReceiverA
 }
 
 public final class io/customer/messagingpush/activity/NotificationClickReceiverActivity$Companion {
+}
+
+public final class io/customer/messagingpush/carousel/PushCarouselSelection {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lio/customer/messagingpush/carousel/PushCarouselSelection;
+	public static synthetic fun copy$default (Lio/customer/messagingpush/carousel/PushCarouselSelection;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/customer/messagingpush/carousel/PushCarouselSelection;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCardId ()Ljava/lang/String;
+	public final fun getDeepLink ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class io/customer/messagingpush/config/PushClickBehavior : java/lang/Enum {

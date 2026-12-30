@@ -1,140 +1,151 @@
 package io.customer.messaginginapp.reservedactions
 
-import org.amshove.kluent.shouldBe
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.junit.jupiter.api.Test
 
+/** How a `customerio://` link is read. The iOS SDK has the same cases: change both together. */
 class ReservedActionParserTest {
-
-    @Test
-    fun parse_givenRawReservedUrls_expectMatchingActions() {
-        ReservedActionParser.parse("customerio://request-push-permission") shouldBe ReservedAction.RequestPushPermission
-        ReservedActionParser.parse("customerio://open-notification-settings") shouldBe ReservedAction.OpenNotificationSettings
+    private fun assertParsed(action: String, host: String, vararg query: Pair<String, String>) {
+        ReservedActionParser.parse(action) shouldBeEqualTo ReservedAction(host, mapOf(*query))
     }
 
     @Test
-    fun parse_givenCaseWhitespaceTrailingSlashOrQuery_expectStillRecognized() {
-        ReservedActionParser.parse("  CustomerIO://Request-Push-Permission/ ") shouldBe ReservedAction.RequestPushPermission
-        ReservedActionParser.parse("customerio://open-notification-settings?source=primer") shouldBe ReservedAction.OpenNotificationSettings
+    fun parse_givenPlainLink_expectHostAndDecodedQuery() {
+        assertParsed("customerio://track-event?name=a&properties=%7B%22k%22%3A1%7D", "track-event", "name" to "a", "properties" to """{"k":1}""")
+        assertParsed("customerio://some-action", "some-action")
     }
 
     @Test
-    fun parse_givenLoadPageWrappedUrl_expectUnwrapped() {
-        ReservedActionParser.parse("gist://loadPage?url=customerio://request-push-permission") shouldBe ReservedAction.RequestPushPermission
-        ReservedActionParser.parse("gist://loadPage?url=customerio%3A%2F%2Fopen-notification-settings") shouldBe ReservedAction.OpenNotificationSettings
-        ReservedActionParser.parse("gist://loadPage?url= customerio://request-push-permission") shouldBe ReservedAction.RequestPushPermission
-        // The renderer's own format: the inner URL's query separators escaped once
-        ReservedActionParser.parse("gist://loadPage?url=customerio://open-notification-settings?source=primer%26step=2") shouldBe ReservedAction.OpenNotificationSettings
-    }
-
-    private fun query(action: String): Map<String, String>? = ReservedActionParser.reservedUrl(action)?.query
-
-    @Test
-    fun reservedUrl_givenCapturedDeviceStrings_expectEachValueDecodedOnce() {
-        // As the renderer sent them on a device: wrapped, with only the inner `&` escaped as %26
-        query("gist://loadPage?url=customerio://track-event?name=wishlist_added%26properties=%7B%22category%22%3A%22sneakers%22%7D") shouldBeEqualTo
-            mapOf("name" to "wishlist_added", "properties" to """{"category":"sneakers"}""")
-        query("gist://loadPage?url=customerio://set-profile-attribute?name=interest_sneakers%26value=true") shouldBeEqualTo
-            mapOf("name" to "interest_sneakers", "value" to "true")
-        query("gist://loadPage?url=customerio://set-profile-attribute?name=email%26value=%22blocked%40example.com%22") shouldBeEqualTo
-            mapOf("name" to "email", "value" to "\"blocked@example.com\"")
+    fun parse_givenMixedCaseSchemeAndHost_expectLowercasedHost() {
+        assertParsed("CustomerIO://Some-Action?name=Plan", "some-action", "name" to "Plan")
+        assertParsed("GIST://LoadPage?url=customerio://some-action", "some-action")
     }
 
     @Test
-    fun reservedUrl_givenAmpersandInsideWrappedValue_expectValueKept() {
-        query("gist://loadPage?url=customerio://set-profile-attribute?name=team%26value=%22R%26D%22") shouldBeEqualTo
-            mapOf("name" to "team", "value" to "\"R&D\"")
-        query("gist://loadPage?url=customerio://track-event?name=show_liked%26properties=%7B%22title%22%3A%22Tom%20%26%20Jerry%22%7D") shouldBeEqualTo
-            mapOf("name" to "show_liked", "properties" to """{"title":"Tom & Jerry"}""")
+    fun parse_givenSurroundingSpaces_expectIgnored() {
+        assertParsed("  customerio://some-action?name=a ", "some-action", "name" to "a")
+        assertParsed("gist://loadPage?url= customerio://some-action?name=a", "some-action", "name" to "a")
     }
 
     @Test
-    fun reservedUrl_givenEncodedSpecialCharacters_expectDecodedExactlyOnce() {
-        // Raw form, wrapped form and fully encoded form of the same values
-        val expected = mapOf("name" to "50%off", "value" to "\"R&D #1 a=b %41\"")
-        query("customerio://set-profile-attribute?name=50%25off&value=%22R%26D%20%231%20a%3Db%20%2541%22") shouldBeEqualTo expected
-        query("gist://loadPage?url=customerio://set-profile-attribute?name=50%25off%26value=%22R%26D%20%231%20a%3Db%20%2541%22") shouldBeEqualTo expected
-        query("gist://loadPage?url=customerio%3A%2F%2Fset-profile-attribute%3Fname%3D50%2525off%26value%3D%2522R%2526D%2520%25231%2520a%253Db%2520%252541%2522") shouldBeEqualTo expected
-        // A raw `=` inside a value stays in the value
-        query("customerio://set-profile-attribute?name=formula&value=a=b") shouldBeEqualTo mapOf("name" to "formula", "value" to "a=b")
-    }
-
-    @Test
-    fun reservedUrl_givenRawFragment_expectDroppedButEncodedHashKept() {
-        query("customerio://track-event?name=a#ignored") shouldBeEqualTo mapOf("name" to "a")
-        query("customerio://track-event?name=a%23b") shouldBeEqualTo mapOf("name" to "a#b")
-    }
-
-    @Test
-    fun parse_givenValueJavaUriRejects_expectActionStillRecognized() {
-        ReservedActionParser.parse("""customerio://request-push-permission?source={"a": "b c"}""") shouldBe ReservedAction.RequestPushPermission
-        ReservedActionParser.parse("customerio://open-notification-settings?bad=%zz") shouldBe ReservedAction.OpenNotificationSettings
+    fun parse_givenPathAfterHost_expectPathIgnored() {
+        assertParsed("customerio://some-action/", "some-action")
+        assertParsed("customerio://some-action/extra?name=a", "some-action", "name" to "a")
     }
 
     @Test
     fun parse_givenOtherActions_expectNull() {
-        ReservedActionParser.parse("gist://close").shouldBeNull()
-        ReservedActionParser.parse("gist://loadPage?url=https://customer.io").shouldBeNull()
-        ReservedActionParser.parse("gist://loadPage").shouldBeNull()
-        ReservedActionParser.parse("gist://loadPage?url=").shouldBeNull()
-        ReservedActionParser.parse("customerio://something-else").shouldBeNull()
-        ReservedActionParser.parse("customerio://").shouldBeNull()
-        ReservedActionParser.parse("myapp://request-push-permission").shouldBeNull()
-        ReservedActionParser.parse("https://request-push-permission").shouldBeNull()
-        ReservedActionParser.parse("request-push-permission").shouldBeNull()
-        ReservedActionParser.parse("not a uri %%").shouldBeNull()
-        ReservedActionParser.parse("").shouldBeNull()
+        listOf(
+            "customerio:some-action",
+            "customerio://",
+            "https://customer.io/some-action",
+            "myapp://some-action",
+            "gist://close",
+            "gist://showMessage?messageId=abc",
+            "gist://loadPage?url=https://customer.io",
+            "gist://loadPage?curl=customerio://some-action",
+            "gist://loadPage?url=",
+            "gist://loadPage",
+            "",
+            "not a uri %%"
+        ).forEach { ReservedActionParser.parse(it).shouldBeNull() }
+    }
+
+    // As the renderer sent them on a device: wrapped, with only the inner `&` escaped as %26
+    @Test
+    fun parse_givenCapturedWrappedLinks_expectValuesDecodedOnce() {
+        assertParsed(
+            "gist://loadPage?url=customerio://track-event?name=wishlist_added%26properties=%7B%22category%22%3A%22sneakers%22%7D",
+            "track-event",
+            "name" to "wishlist_added",
+            "properties" to """{"category":"sneakers"}"""
+        )
+        assertParsed(
+            "gist://loadPage?url=customerio://set-profile-attribute?name=email%26value=%22blocked%40example.com%22",
+            "set-profile-attribute",
+            "name" to "email",
+            "value" to "\"blocked@example.com\""
+        )
     }
 
     @Test
-    fun parse_givenTrackEvent_expectNameAndDecodedProperties() {
-        val expected = ReservedAction.TrackEvent(name = "wishlist_added", propertiesJson = """{"category":"sneakers"}""")
+    fun parse_givenEscapedAmpersandInsideWrappedValue_expectAmpersandKept() {
+        assertParsed("gist://loadPage?url=customerio://x?name=team%26value=%22R%26D%22", "x", "name" to "team", "value" to "\"R&D\"")
+        assertParsed(
+            "gist://loadPage?url=customerio://x?name=watched%26properties=%7B%22show%22%3A%22Tom%20%26%20Jerry%22%7D",
+            "x",
+            "name" to "watched",
+            "properties" to """{"show":"Tom & Jerry"}"""
+        )
+    }
 
-        ReservedActionParser.parse("customerio://track-event?name=wishlist_added&properties=%7B%22category%22%3A%22sneakers%22%7D") shouldBeEqualTo expected
-        // Wrapped raw by the renderer's openUrl
-        ReservedActionParser.parse("gist://loadPage?url=customerio://track-event?name=wishlist_added&properties=%7B%22category%22%3A%22sneakers%22%7D") shouldBeEqualTo expected
-        // The renderer's own format, captured on device: only the inner `&` escaped
-        ReservedActionParser.parse("gist://loadPage?url=customerio://track-event?name=wishlist_added%26properties=%7B%22category%22%3A%22sneakers%22%7D") shouldBeEqualTo expected
-        // Wrapped percent-encoded
-        ReservedActionParser.parse("gist://loadPage?url=customerio%3A%2F%2Ftrack-event%3Fname%3Dwishlist_added%26properties%3D%257B%2522category%2522%253A%2522sneakers%2522%257D") shouldBeEqualTo expected
-        // JSON that arrives already decoded
-        ReservedActionParser.parse("""customerio://track-event?name=wishlist_added&properties={"category":"sneakers"}""") shouldBeEqualTo expected
+    // Only the renderer's wrapping escapes the separators, so in a plain link `%26` always belongs to a value
+    @Test
+    fun parse_givenEscapedKeyInsidePlainLinkValue_expectKeptInValue() {
+        assertParsed("customerio://x?name=a&value=b%26name=c", "x", "name" to "a", "value" to "b&name=c")
     }
 
     @Test
-    fun parse_givenTrackEventWithoutParameters_expectEmptyNameAndNoProperties() {
-        ReservedActionParser.parse("customerio://track-event") shouldBeEqualTo ReservedAction.TrackEvent(name = "", propertiesJson = null)
-        ReservedActionParser.parse("customerio://track-event?name=a&name=b") shouldBeEqualTo ReservedAction.TrackEvent(name = "a", propertiesJson = null)
+    fun parse_givenEscapedAmpersandBeforeKeyInOtherCase_expectNotASeparator() {
+        assertParsed("gist://loadPage?url=customerio://x?name=a%26Value=1", "x", "name" to "a&Value=1")
     }
 
     @Test
-    fun parse_givenLiteralPercentInValue_expectDecodedOnlyOnce() {
-        val expected = ReservedAction.TrackEvent(name = "50%off", propertiesJson = null)
-
-        ReservedActionParser.parse("customerio://track-event?name=50%25off") shouldBeEqualTo expected
-        ReservedActionParser.parse("gist://loadPage?url=customerio://track-event?name=50%25off") shouldBeEqualTo expected
-        ReservedActionParser.parse("gist://loadPage?url=customerio://track-event?name=50%25off&properties=%7B%7D") shouldBeEqualTo
-            ReservedAction.TrackEvent(name = "50%off", propertiesJson = "{}")
+    fun parse_givenRawAmpersandInWrappedLink_expectSplit() {
+        assertParsed("gist://loadPage?url=customerio://x?name=saved&properties=%7B%22a%22%3A%22x%26y%22%7D", "x", "name" to "saved", "properties" to """{"a":"x&y"}""")
     }
 
     @Test
-    fun parse_givenPlusSign_expectKeptAsPlus() {
-        ReservedActionParser.parse("customerio://track-event?name=a+b") shouldBeEqualTo ReservedAction.TrackEvent(name = "a+b", propertiesJson = null)
-        ReservedActionParser.parse("customerio://track-event?name=a%20b") shouldBeEqualTo ReservedAction.TrackEvent(name = "a b", propertiesJson = null)
+    fun parse_givenFullyEncodedWrappedLink_expectValuesDecodedOnce() {
+        assertParsed("gist://loadPage?url=customerio%3A%2F%2Fx%3Fname%3Dteam%26value%3D%2522R%2526D%2522", "x", "name" to "team", "value" to "\"R&D\"")
+        assertParsed("gist://loadPage?url=customerio%3a%2f%2fx%3fname%3dplan", "x", "name" to "plan")
     }
 
     @Test
-    fun parse_givenSetProfileAttribute_expectNameAndRawValue() {
-        ReservedActionParser.parse("customerio://set-profile-attribute?name=interest_sneakers&value=true") shouldBeEqualTo
-            ReservedAction.SetProfileAttribute(name = "interest_sneakers", rawValue = "true")
-        ReservedActionParser.parse("gist://loadPage?url=customerio://set-profile-attribute?name=email&value=%22blocked%40example.com%22") shouldBeEqualTo
-            ReservedAction.SetProfileAttribute(name = "email", rawValue = "\"blocked@example.com\"")
-        ReservedActionParser.parse("gist://loadPage?url=customerio://set-profile-attribute?name=interest_sneakers%26value=true") shouldBeEqualTo
-            ReservedAction.SetProfileAttribute(name = "interest_sneakers", rawValue = "true")
-        ReservedActionParser.parse("gist://loadPage?url=customerio://set-profile-attribute?name=email%26value=%22blocked%40example.com%22") shouldBeEqualTo
-            ReservedAction.SetProfileAttribute(name = "email", rawValue = "\"blocked@example.com\"")
-        ReservedActionParser.parse("customerio://set-profile-attribute?name=tier") shouldBeEqualTo
-            ReservedAction.SetProfileAttribute(name = "tier", rawValue = null)
+    fun parse_givenUrlNotFirstLoadPageParameter_expectRead() {
+        assertParsed("gist://loadPage?source=button&url=customerio%3A%2F%2Fx%3Fname%3Dplan%26value%3D42", "x", "name" to "plan", "value" to "42")
+        assertParsed("gist://loadPage?source=button&url=customerio://x?name=plan%26value=42", "x", "name" to "plan", "value" to "42")
+    }
+
+    @Test
+    fun parse_givenEncodedPercentHashEqualsAndPlus_expectEachDecodedOnce() {
+        assertParsed("customerio://x?value=%2250%25%20off%20%23deal%20a%3Db%22", "x", "value" to "\"50% off #deal a=b\"")
+        assertParsed("customerio://x?value=%2541", "x", "value" to "%41")
+        assertParsed("customerio://x?name=Added%20to%20cart&value=a%2Bb", "x", "name" to "Added to cart", "value" to "a+b")
+    }
+
+    @Test
+    fun parse_givenRawPlus_expectPlusKept() {
+        assertParsed("customerio://x?value=a+b", "x", "value" to "a+b")
+    }
+
+    @Test
+    fun parse_givenRawFragment_expectFragmentDropped() {
+        assertParsed("customerio://x?value=1#section", "x", "value" to "1")
+    }
+
+    @Test
+    fun parse_givenParameterWithoutEquals_expectMissingAndEmptyValueKept() {
+        assertParsed("customerio://x?name=plan&value", "x", "name" to "plan")
+        assertParsed("customerio://x?name=plan&value=", "x", "name" to "plan", "value" to "")
+    }
+
+    @Test
+    fun parse_givenRepeatedParameter_expectFirstKept() {
+        assertParsed("customerio://x?name=a&name=b", "x", "name" to "a")
+    }
+
+    // java.net.URI rejects both of these
+    @Test
+    fun parse_givenBrokenEncodingOrRawJson_expectRawValue() {
+        assertParsed("customerio://x?value=100%", "x", "value" to "100%")
+        assertParsed("""customerio://x?value={"a": "b c"}""", "x", "value" to """{"a": "b c"}""")
+    }
+
+    @Test
+    fun toString_expectNameButNoValue() {
+        ReservedActionParser.parse("customerio://x?name=plan&value=secret").toString() shouldBeEqualTo "x(plan)"
+        ReservedActionParser.parse("customerio://x?value=secret").toString() shouldBeEqualTo "x"
     }
 }

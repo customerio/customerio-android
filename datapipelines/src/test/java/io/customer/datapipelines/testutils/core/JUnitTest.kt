@@ -3,7 +3,9 @@ package io.customer.datapipelines.testutils.core
 import com.segment.analytics.kotlin.core.Analytics
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.core.JUnit5Test
+import io.customer.datapipelines.testutils.stubs.FakeProcessStops
 import io.customer.datapipelines.testutils.stubs.JvmClock
+import io.customer.datapipelines.util.ProcessStops
 import io.customer.sdk.CustomerIO
 import io.customer.sdk.core.util.Clock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,7 +24,11 @@ abstract class JUnitTest(
     protected val delegate: UnitTestDelegate = UnitTestDelegate("Test", dispatcher)
     private val defaultTestConfiguration: DataPipelinesTestConfig = testConfiguration {
         diGraph {
-            sdk { overrideDependency<Clock>(JvmClock()) }
+            sdk {
+                overrideDependency<Clock>(JvmClock())
+                // The process lifecycle needs the main looper, which JVM tests don't have
+                overrideDependency<ProcessStops>(FakeProcessStops())
+            }
         }
     }
 

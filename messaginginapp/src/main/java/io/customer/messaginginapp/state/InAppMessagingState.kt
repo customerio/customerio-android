@@ -18,12 +18,17 @@ internal data class InAppMessagingState(
     val anonymousId: String? = null,
     val currentRoute: String? = null,
     val sessionId: String = "",
+    val messageDisplayPaused: Boolean = false,
+    // A cancelled renderer can report results even after the same queue ID has been retried.
+    val cancelledInstanceIds: Set<String> = emptySet(),
     val modalMessageState: ModalMessageState = ModalMessageState.Initial,
     val queuedInlineMessagesState: QueuedInlineMessagesState = QueuedInlineMessagesState(),
     val messagesInQueue: Set<Message> = emptySet(),
     // Distinguishes a live SSE queue snapshot from an older HTTP fetch still in flight.
     val sseMessageRevision: Long = 0,
     val inboxMessages: Set<InboxMessage> = emptySet(),
+    // Same as sseMessageRevision, for inboxMessages.
+    val sseInboxRevision: Long = 0,
     // Client-side tombstones: queueIds of inbox messages the user dismissed locally. A subsequent
     // poll's /queue response can still echo a just-deleted message (eventual consistency / cached
     // queue), which would otherwise resurrect it. We filter incoming messages against this set, and
@@ -67,11 +72,13 @@ internal data class InAppMessagingState(
         append("anonymousId=$anonymousId,\n")
         append("currentRoute=$currentRoute,\n")
         append("sessionId='$sessionId',\n")
+        append("messageDisplayPaused=$messageDisplayPaused,\n")
         append("modalMessageState=$modalMessageState,\n")
         append("embeddedMessagesState=$queuedInlineMessagesState,\n")
         append("messagesInQueue=${messagesInQueue.map(Message::queueId)},\n")
         append("sseMessageRevision=$sseMessageRevision,\n")
         append("inboxMessages=${inboxMessages.map(InboxMessage::deliveryId)},\n")
+        append("sseInboxRevision=$sseInboxRevision,\n")
         append("deletedInboxMessageIds=$deletedInboxMessageIds,\n")
         append("failedInboxDeletes=${failedInboxDeletes.keys},\n")
         append("shownMessageQueueIds=$shownMessageQueueIds,\n")
@@ -90,11 +97,13 @@ internal data class InAppMessagingState(
             if (anonymousId != other.anonymousId) put("anonymousId", anonymousId to other.anonymousId)
             if (currentRoute != other.currentRoute) put("currentRoute", currentRoute to other.currentRoute)
             if (sessionId != other.sessionId) put("sessionId", sessionId to other.sessionId)
+            if (messageDisplayPaused != other.messageDisplayPaused) put("messageDisplayPaused", messageDisplayPaused to other.messageDisplayPaused)
             if (modalMessageState != other.modalMessageState) put("modalMessageState", modalMessageState to other.modalMessageState)
             if (queuedInlineMessagesState != other.queuedInlineMessagesState) put("embeddedMessagesState", queuedInlineMessagesState to other.queuedInlineMessagesState)
             if (messagesInQueue != other.messagesInQueue) put("messagesInQueue", messagesInQueue to other.messagesInQueue)
             if (sseMessageRevision != other.sseMessageRevision) put("sseMessageRevision", sseMessageRevision to other.sseMessageRevision)
             if (inboxMessages != other.inboxMessages) put("inboxMessages", inboxMessages to other.inboxMessages)
+            if (sseInboxRevision != other.sseInboxRevision) put("sseInboxRevision", sseInboxRevision to other.sseInboxRevision)
             if (deletedInboxMessageIds != other.deletedInboxMessageIds) put("deletedInboxMessageIds", deletedInboxMessageIds to other.deletedInboxMessageIds)
             if (failedInboxDeletes != other.failedInboxDeletes) put("failedInboxDeletes", failedInboxDeletes.keys to other.failedInboxDeletes.keys)
             if (shownMessageQueueIds != other.shownMessageQueueIds) put("shownMessageQueueIds", shownMessageQueueIds to other.shownMessageQueueIds)
@@ -135,19 +144,21 @@ internal sealed class InlineMessageState {
 }
 
 internal sealed class ModalMessageState {
+    open val message: Message? = null
+
     object Initial : ModalMessageState() {
         override fun toString() = "Initial"
     }
 
-    data class Loading(val message: Message) : ModalMessageState() {
+    data class Loading(override val message: Message) : ModalMessageState() {
         override fun toString() = "Loading(message=${message.queueId})"
     }
 
-    data class Displayed(val message: Message) : ModalMessageState() {
+    data class Displayed(override val message: Message) : ModalMessageState() {
         override fun toString() = "Displayed(message=${message.queueId})"
     }
 
-    data class Dismissed(val message: Message) : ModalMessageState() {
+    data class Dismissed(override val message: Message) : ModalMessageState() {
         override fun toString() = "Dismissed(message=${message.queueId})"
     }
 }

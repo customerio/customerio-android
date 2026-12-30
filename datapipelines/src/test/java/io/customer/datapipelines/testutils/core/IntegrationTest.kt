@@ -3,6 +3,7 @@ package io.customer.datapipelines.testutils.core
 import com.segment.analytics.kotlin.core.Analytics
 import io.customer.commontest.config.TestConfig
 import io.customer.commontest.core.RobolectricTest
+import io.customer.datapipelines.testutils.stubs.HeldDispatcher
 import io.customer.sdk.CustomerIO
 import kotlinx.coroutines.test.TestDispatcher
 
@@ -11,7 +12,9 @@ import kotlinx.coroutines.test.TestDispatcher
  * This class should be used for running integration tests using Robolectric.
  */
 abstract class IntegrationTest : RobolectricTest() {
-    private val delegate: UnitTestDelegate = UnitTestDelegate(applicationMock)
+    /** Segment's network work, the settings request included. Hold it to keep the settings pending. */
+    protected val network = HeldDispatcher(isHeld = false)
+    private val delegate: UnitTestDelegate = UnitTestDelegate(applicationMock, networkIODispatcher = network)
     private val defaultTestConfiguration: DataPipelinesTestConfig = testConfiguration {}
 
     val testDispatcher: TestDispatcher get() = delegate.testDispatcher

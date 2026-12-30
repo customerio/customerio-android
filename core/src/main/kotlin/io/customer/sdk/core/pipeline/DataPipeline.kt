@@ -26,6 +26,9 @@ interface DataPipeline {
      */
     val identifiedUserId: String?
 
+    /** The anonymous id events carry right now, whether or not a user is identified. */
+    val anonymousId: String
+
     // The API key and region the SDK was set up with, so modules use the same ones
     val cdpApiKey: String
     val region: Region

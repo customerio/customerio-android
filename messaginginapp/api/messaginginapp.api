@@ -1,8 +1,9 @@
 public final class io/customer/messaginginapp/MessagingInAppModuleConfig : io/customer/sdk/core/module/CustomerIOModuleConfig {
-	public synthetic fun <init> (Ljava/lang/String;Lio/customer/sdk/data/model/Region;Lio/customer/messaginginapp/type/InAppEventListener;Lio/customer/messaginginapp/type/ColorScheme;Lio/customer/messaginginapp/type/InboxEventListener;Lio/customer/messaginginapp/type/NotificationInboxAccessibilityLabels;Lio/customer/messaginginapp/type/ModalPresentation;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/customer/sdk/data/model/Region;Lio/customer/messaginginapp/type/InAppEventListener;Lio/customer/messaginginapp/type/ColorScheme;ZLio/customer/messaginginapp/type/InboxEventListener;Lio/customer/messaginginapp/type/NotificationInboxAccessibilityLabels;Lio/customer/messaginginapp/type/ModalPresentation;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getColorScheme ()Lio/customer/messaginginapp/type/ColorScheme;
 	public final fun getEventListener ()Lio/customer/messaginginapp/type/InAppEventListener;
 	public final fun getInboxEventListener ()Lio/customer/messaginginapp/type/InboxEventListener;
+	public final fun getMessageDisplayPaused ()Z
 	public final fun getModalPresentation ()Lio/customer/messaginginapp/type/ModalPresentation;
 	public final fun getNotificationInboxAccessibilityLabels ()Lio/customer/messaginginapp/type/NotificationInboxAccessibilityLabels;
 	public final fun getRegion ()Lio/customer/sdk/data/model/Region;
@@ -18,6 +19,7 @@ public final class io/customer/messaginginapp/MessagingInAppModuleConfig$Builder
 	public final fun setColorScheme (Lio/customer/messaginginapp/type/ColorScheme;)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
 	public final fun setEventListener (Lio/customer/messaginginapp/type/InAppEventListener;)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
 	public final fun setInboxEventListener (Lio/customer/messaginginapp/type/InboxEventListener;)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
+	public final fun setMessageDisplayPaused (Z)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
 	public final fun setModalPresentation (Lio/customer/messaginginapp/type/ModalPresentation;)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
 	public final fun setNotificationInboxAccessibilityLabels (Lio/customer/messaginginapp/type/NotificationInboxAccessibilityLabels;)Lio/customer/messaginginapp/MessagingInAppModuleConfig$Builder;
 }
@@ -42,6 +44,8 @@ public final class io/customer/messaginginapp/ModuleMessagingInApp : io/customer
 	public fun onMessageCancelled (Lio/customer/messaginginapp/gist/data/model/Message;)V
 	public fun onMessageDismissed (Lio/customer/messaginginapp/gist/data/model/Message;)V
 	public fun onMessageShown (Lio/customer/messaginginapp/gist/data/model/Message;)V
+	public final fun pauseMessageDisplay ()V
+	public final fun resumeMessageDisplay ()V
 	public final fun setColorScheme (Lio/customer/messaginginapp/type/ColorScheme;)V
 	public final fun setInboxEventListener (Lio/customer/messaginginapp/type/InboxEventListener;)V
 }

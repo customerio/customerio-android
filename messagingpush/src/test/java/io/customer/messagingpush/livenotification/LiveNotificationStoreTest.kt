@@ -71,6 +71,7 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
         store.setActivityType("a1", "type.a")
         store.setActivityType("a2", "type.b")
         store.setLastTimestamp("a1", 5L)
+        store.setExpiresAt("a1", 6L)
 
         store.trackedActivityIds() shouldContainSame setOf("a1", "a2")
 
@@ -79,6 +80,7 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
         store.trackedActivityIds().shouldBeEmpty()
         store.activityType("a1").shouldBeNull()
         store.lastTimestamp("a1").shouldBeNull()
+        store.expiresAt("a1").shouldBeNull()
     }
 
     @Test
@@ -88,10 +90,12 @@ internal class LiveNotificationStoreTest : IntegrationTest() {
 
         store.setLastTimestamp("old", 1L, now = now - ttl - 1)
         store.setActivityType("old", "io.customer.livenotifications.segments", now = now - ttl - 1)
+        store.setExpiresAt("old", 2L)
 
         store.trimStaleTimestamps(ttlMs = ttl, now = now)
 
         store.activityType("old").shouldBeNull()
+        store.expiresAt("old").shouldBeNull()
     }
 
     @Test

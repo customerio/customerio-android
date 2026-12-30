@@ -2,6 +2,7 @@ package io.customer.datapipelines.plugins
 
 import com.segment.analytics.kotlin.core.Storage
 import io.customer.commontest.core.JUnit5Test
+import io.customer.datapipelines.testutils.utils.decisionLines
 import io.customer.sdk.core.util.Clock
 import io.mockk.every
 import io.mockk.mockk
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test
 class UploadGateStorageTest : JUnit5Test() {
     private val queue = mutableListOf<String>()
     private var now = 1_000L
+    private var isOnline = true
     private val backoffs = mutableListOf<Long>()
     private val probeIndexes = ArrayDeque<Int>()
 
@@ -37,7 +39,8 @@ class UploadGateStorageTest : JUnit5Test() {
         savedFailures = savedFailures,
         onFailuresChanged = { savedCounts += it },
         random = random,
-        onBackoff = { backoffs += it }
+        onBackoff = { backoffs += it },
+        isOnline = { isOnline }
     )
 
     private fun flushSees(): List<String> = gate.read(Storage.Constants.Events)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
@@ -87,6 +90,68 @@ class UploadGateStorageTest : JUnit5Test() {
         flushSees() shouldBeEqualTo emptyList()
         now = 1_000 + 30_000
         flushSees() shouldBeEqualTo listOf("f1")
+    }
+
+    @Test
+    fun read_givenOfflineForTheLastAttemptsAndOnlineNow_expectOneFileBeforeTheBackoffEnds() {
+        queue += listOf("f1", "f2")
+        isOnline = false
+        repeat(4) {
+            failOnce()
+            now += backoffs.last()
+        }
+        failOnce()
+        flushSees() shouldBeEqualTo emptyList()
+
+        isOnline = true
+        flushSees() shouldBeEqualTo listOf("f1")
+
+        // That one failed with a connection, so the backoff holds, from its first delay
+        flushSees() shouldBeEqualTo emptyList()
+        backoffs.last() shouldBeEqualTo 30_000L
+    }
+
+    @Test
+    fun read_givenFailureWhileOnlineThenOfflineForAMoment_expectBackoffKept() {
+        queue += "f1"
+        failOnce()
+
+        isOnline = false
+        flushSees() shouldBeEqualTo emptyList()
+        isOnline = true
+        flushSees() shouldBeEqualTo emptyList()
+    }
+
+    @Test
+    fun read_givenOfflineThenUploadedOnceOnline_expectEveryFileAndNoSavedFailures() {
+        queue += listOf("f1", "f2", "f3")
+        isOnline = false
+        failOnce()
+
+        isOnline = true
+        flushSees() shouldBeEqualTo listOf("f1")
+        queue.remove("f1")
+
+        flushSees() shouldBeEqualTo listOf("f2", "f3")
+        savedCounts.last() shouldBeEqualTo 0
+    }
+
+    @Test
+    fun read_givenManyOfflineFailures_expectTheNextProcessToTryOneFileAndNotWaitLong() {
+        queue += listOf("f1", "f2")
+        isOnline = false
+        repeat(5) {
+            failOnce()
+            now += backoffs.last()
+        }
+        savedCounts.distinct() shouldBeEqualTo listOf(1)
+
+        isOnline = true
+        val nextProcess = gate(savedFailures = 1)
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo "f1"
+        nextProcess.read(Storage.Constants.Events) shouldBeEqualTo ""
+        // The job's second retry comes 120 s after its first run
+        backoffs.last() shouldBeEqualTo 60_000L
     }
 
     @Test
@@ -212,5 +277,55 @@ class UploadGateStorageTest : JUnit5Test() {
 
         restarted.read(Storage.Constants.Events) shouldBeEqualTo "f2,f3"
         savedCounts shouldBeEqualTo listOf(3, 0)
+    }
+
+    @Test
+    fun read_givenLogTailOn_expectOneDecisionLinePerQueueReadWithWhy() {
+        val lines = decisionLines(logTailOn = true) {
+            flushSees() // nothing queued
+            queue += listOf("f1", "f2")
+            flushSees() // healthy: every file
+            flushSees() // neither left the queue: a failure, so the backoff starts
+            now += 29_999
+            flushSees() // still backing off
+            now += 1
+            flushSees() // backoff over: one file
+            queue.remove("f1")
+            flushSees() // it uploaded: healthy again
+            gate.read(Storage.Constants.UserId) // another key: no line
+        }
+
+        lines shouldBeEqualTo listOf(
+            "SDK decision || ev=upload.gate io=decision queued=0 allowed=0 why=empty",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=2 why=healthy",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=0 why=backoff",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=0 why=backoff",
+            "SDK decision || ev=upload.gate io=decision queued=2 allowed=1 why=retry",
+            "SDK decision || ev=upload.gate io=decision queued=1 allowed=1 why=healthy"
+        )
+    }
+
+    @Test
+    fun read_givenFailingWithAnEmptyQueue_expectWhyEmpty() {
+        queue += "f1"
+        failOnce()
+        queue.clear()
+
+        val lines = decisionLines(logTailOn = true) { flushSees() }
+
+        lines shouldBeEqualTo listOf("SDK decision || ev=upload.gate io=decision queued=0 allowed=0 why=empty")
+    }
+
+    @Test
+    fun read_givenLogTailOff_expectNoDecisionLine() {
+        queue += listOf("f1", "f2")
+
+        val lines = decisionLines(logTailOn = false) {
+            failOnce()
+            now += 30_000
+            flushSees()
+        }
+
+        lines shouldBeEqualTo emptyList()
     }
 }

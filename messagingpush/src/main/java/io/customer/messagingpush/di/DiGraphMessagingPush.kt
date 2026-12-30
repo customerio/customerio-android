@@ -2,6 +2,8 @@
 
 package io.customer.messagingpush.di
 
+import android.os.Handler
+import android.os.Looper
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
@@ -12,6 +14,7 @@ import io.customer.messagingpush.MessagingPushModuleConfig
 import io.customer.messagingpush.ModuleMessagingPushFCM
 import io.customer.messagingpush.PushDeliveryTracker
 import io.customer.messagingpush.PushDeliveryTrackerImpl
+import io.customer.messagingpush.carousel.PushCarouselNotifier
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClient
 import io.customer.messagingpush.livenotification.LiveNotificationLifecycleClientImpl
 import io.customer.messagingpush.livenotification.LiveNotificationManager
@@ -43,8 +46,9 @@ This file contains a series of extensions to the common module's Dependency inje
 The use of extensions was chosen over creating a separate graph class for each module. This simplifies the SDK code as well as automated tests code dramatically.
  */
 
+// One per graph: it subscribes to the event bus, so a new instance per init would add a subscriber each time
 internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
-    get() = newInstance<DeviceTokenProvider> {
+    get() = singleton<DeviceTokenProvider> {
         FCMTokenProviderImpl(
             context = applicationContext,
             googleApiAvailabilityProvider = { GoogleApiAvailability.getInstance() },
@@ -54,7 +58,9 @@ internal val AndroidSDKComponent.fcmTokenProvider: DeviceTokenProvider
                 firebaseInstallations = { FirebaseInstallations.getInstance() },
                 pushLogger = SDKComponent.pushLogger
             ),
-            pushLogger = SDKComponent.pushLogger
+            pushLogger = SDKComponent.pushLogger,
+            eventBus = SDKComponent.eventBus,
+            scheduleRetry = { delayMillis, retry -> Handler(Looper.getMainLooper()).postDelayed(retry, delayMillis) }
         )
     }
 
@@ -153,6 +159,9 @@ internal val SDKComponent.liveNotificationManager: LiveNotificationManager
             lifecycleClient = liveNotificationLifecycleClient
         )
     }
+
+internal val SDKComponent.pushCarouselNotifier: PushCarouselNotifier
+    get() = singleton<PushCarouselNotifier> { PushCarouselNotifier(android().applicationContext, dispatchersProvider) }
 
 internal val SDKComponent.pushDeliveryTracker: PushDeliveryTracker
     get() = singleton<PushDeliveryTracker> { PushDeliveryTrackerImpl() }

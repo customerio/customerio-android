@@ -1,14 +1,17 @@
 package io.customer.messaginginapp.state
 
 import io.customer.messaginginapp.gist.GistEnvironment
+import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.reservedactions.ReservedActionParser
 import io.customer.messaginginapp.type.ColorScheme
 import io.customer.messaginginapp.type.InAppMessageError
 
 internal sealed class InAppMessagingAction {
     data class Initialize(val siteId: String, val dataCenter: String, val environment: GistEnvironment, val colorScheme: ColorScheme = ColorScheme.AUTO, val publicKey: String? = null) : InAppMessagingAction()
+    data class SetMessageDisplayPaused(val paused: Boolean) : InAppMessagingAction()
     data class SetColorScheme(val colorScheme: ColorScheme) : InAppMessagingAction()
     data class SetPollingInterval(val interval: Long) : InAppMessagingAction()
     data class SetSseEnabled(val enabled: Boolean) : InAppMessagingAction()
@@ -27,7 +30,8 @@ internal sealed class InAppMessagingAction {
         val messages: List<Message>,
         val shouldReconcileInlineMessages: Boolean = true,
         val isSseSnapshot: Boolean = false,
-        val expectedSseRevision: Long? = null
+        val expectedSseRevision: Long? = null,
+        val streamKey: QueueFetchKey? = null
     ) : InAppMessagingAction()
 
     /**
@@ -35,7 +39,13 @@ internal sealed class InAppMessagingAction {
      * It carries no messages, so a caller outside the store lock never writes back a queue it read earlier.
      */
     object ReprocessMessageQueue : InAppMessagingAction()
-    data class ProcessInboxMessages(val messages: List<InboxMessage>, val fromCache: Boolean = false) : InAppMessagingAction()
+    data class ProcessInboxMessages(
+        val messages: List<InboxMessage>,
+        val fromCache: Boolean = false,
+        val isSseSnapshot: Boolean = false,
+        val expectedSseRevision: Long? = null,
+        val streamKey: QueueFetchKey? = null
+    ) : InAppMessagingAction()
     data class RestoreInboxMessage(val message: InboxMessage) : InAppMessagingAction()
     data class RecordFailedInboxDelete(val failedDelete: FailedInboxDelete) : InAppMessagingAction()
     object RetryFailedInboxDeletes : InAppMessagingAction()
@@ -44,7 +54,13 @@ internal sealed class InAppMessagingAction {
     data class ReportError(val message: String) : InAppMessagingAction()
 
     sealed class EngineAction {
-        data class Tap(val message: Message, val route: String, val name: String, val action: String) : InAppMessagingAction()
+        data class Tap(val message: Message, val route: String, val name: String, val action: String) : InAppMessagingAction() {
+            /** The store logs every action. A reserved link can hold profile values, and the renderer can pass it as the name too. */
+            override fun toString(): String {
+                val reservedAction = ReservedActionParser.parse(action)
+                return "Tap(message=$message, route=$route, name=${reservedAction ?: name}, action=${reservedAction ?: action})"
+            }
+        }
         data class MessageLoadingFailed(
             val message: Message,
             val error: InAppMessageError
@@ -59,7 +75,8 @@ internal sealed class InAppMessagingAction {
 
     data class ClearMessageQueue(
         val isContentEmpty: Boolean,
-        val expectedSseRevision: Long? = null
+        val expectedSseRevision: Long? = null,
+        val expectedSseInboxRevision: Long? = null
     ) : InAppMessagingAction()
     object Reset : InAppMessagingAction()
 }

@@ -1,3 +1,47 @@
+## [5.5.2](https://github.com/customerio/customerio-android/compare/5.5.1...5.5.2) (2026-12-29)
+
+### Bug Fixes
+
+* **messagingpush:** remove a live notification when its activity expires ([#1033](https://github.com/customerio/customerio-android/issues/1033)) ([76f9f02](https://github.com/customerio/customerio-android/commit/76f9f02509c247c2f9c65a27f5dea6cbccaa46fe))
+
+## [5.5.1](https://github.com/customerio/customerio-android/compare/5.5.0...5.5.1) (2026-12-29)
+
+### Bug Fixes
+
+* save the right user when identify and clearIdentify are called close together ([#1047](https://github.com/customerio/customerio-android/issues/1047)) ([601e9f8](https://github.com/customerio/customerio-android/commit/601e9f83e1bce013a5f5d85a8939dc981d9096be))
+
+## [5.5.0](https://github.com/customerio/customerio-android/compare/5.4.2...5.5.0) (2026-12-28)
+
+### Features
+
+* **in-app:** let apps pause and resume popups ([#1041](https://github.com/customerio/customerio-android/issues/1041)) ([cd953b9](https://github.com/customerio/customerio-android/commit/cd953b9075ea92b9f981bcad76c71462f7d68994))
+  * `pauseMessageDisplay()` holds popups back, for example during a checkout or a video, and `resumeMessageDisplay()` lets them show again. To start paused, call `setMessageDisplayPaused(true)` on the in-app module's config builder.
+  * A popup that's already open stays open. Inline messages and the inbox aren't affected.
+
+### Bug Fixes
+
+* **datapipelines:** send queued events after the app is left on Android 15 and later. The system cuts an app's network seconds after it's left, so on a slow or missing connection events waited for the next open. They now go out in the background once there's a connection, through WorkManager. Nothing to configure. On every Android version, events queued while the phone was offline also go out sooner once it's back online, instead of waiting out the retry delay ([#1038](https://github.com/customerio/customerio-android/issues/1038)) ([55752a3](https://github.com/customerio/customerio-android/commit/55752a3bd))
+* **datapipelines:** fix a start-up race that could leave the SDK holding every event in memory until the app was reopened. If the app was closed first, those events were lost ([#1039](https://github.com/customerio/customerio-android/issues/1039)) ([9f10d06](https://github.com/customerio/customerio-android/commit/9f10d069c))
+* **datapipelines:** send each event under the user it was recorded for. An event recorded right after `identify()` or `clearIdentify()` could still go to the previous user. Events recorded before anyone is identified, such as "Application Installed" on a first launch, now always go out without a user, as on iOS. They keep the anonymous ID, so workspaces that merge anonymous events still add them to the person who logs in. Signing out with nobody signed in and then signing in also no longer deletes the device from the new user, which could cost them pushes ([#1040](https://github.com/customerio/customerio-android/issues/1040)) ([a2be15d](https://github.com/customerio/customerio-android/commit/a2be15d74))
+
+## [5.4.2](https://github.com/customerio/customerio-android/compare/5.4.1...5.4.2) (2026-12-23)
+
+### Bug Fixes
+
+* skip a token registration that repeats the last device update ([#1032](https://github.com/customerio/customerio-android/issues/1032)) ([d871479](https://github.com/customerio/customerio-android/commit/d871479b8f1ae923e1813d1ed4794a85f6e0c9c8))
+
+## [5.4.1](https://github.com/customerio/customerio-android/compare/5.4.0...5.4.1) (2026-12-23)
+
+### Bug Fixes
+
+* flush on background when lifecycle events are off ([#1031](https://github.com/customerio/customerio-android/issues/1031)) ([d6e9d82](https://github.com/customerio/customerio-android/commit/d6e9d82b2c4040f569d8dea10cf9764571574ab1))
+
+## [5.4.0](https://github.com/customerio/customerio-android/compare/5.3.0...5.4.0) (2026-12-22)
+
+### Features
+
+* **push:** show push carousels as multi-card notifications ([#1015](https://github.com/customerio/customerio-android/issues/1015)) ([4da867b](https://github.com/customerio/customerio-android/commit/4da867b672a231eaa78ce1f276113834bc7fc4d4))
+
 ## [5.3.0](https://github.com/customerio/customerio-android/compare/5.2.0...5.3.0) (2026-12-11)
 
 5.2.1 was tagged but never reached Maven Central, so its fix ships here.

@@ -341,7 +341,9 @@ class ReplayFileSelfTest {
         File(dir, "ios${ScenarioFiles.SUFFIX}").writeText("""{"k":"scenario","name":"ios","module":"datapipelines","platform":"ios","source":{"kind":"recorded"}}""" + "\n")
         File(dir, "ours${ScenarioFiles.SUFFIX}").writeText(header + "\n")
 
-        ScenarioFiles.discover(dir).map { it.name } shouldBeEqualTo listOf("ours${ScenarioFiles.SUFFIX}")
+        // Each module finds only its own file in the same directory, whichever module this run replays
+        ScenarioFiles.discover(dir, module = ScenarioFiles.MODULE).map { it.name } shouldBeEqualTo listOf("ours${ScenarioFiles.SUFFIX}")
+        ScenarioFiles.discover(dir, module = "geofence").map { it.name } shouldBeEqualTo listOf("fence${ScenarioFiles.SUFFIX}")
     }
 
     @Test

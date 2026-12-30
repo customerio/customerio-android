@@ -1,3 +1,9 @@
+## [5.5.3](https://github.com/customerio/customerio-android/compare/5.5.2...5.5.3) (2026-12-30)
+
+### Bug Fixes
+
+* keep periodic flushing off for a zero or negative flush interval on Android 15+ ([#1036](https://github.com/customerio/customerio-android/issues/1036)) ([9edb4f0](https://github.com/customerio/customerio-android/commit/9edb4f0719dd54c5a2903635097f096888384e99))
+
 ## [5.5.2](https://github.com/customerio/customerio-android/compare/5.5.1...5.5.2) (2026-12-29)
 
 ### Bug Fixes

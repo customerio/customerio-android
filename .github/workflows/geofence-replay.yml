@@ -126,7 +126,6 @@ jobs:
           fi
           echo "sha=$ref" >> "$GITHUB_OUTPUT"
 
-      # Full history, so the next step can tell whether the pin is on the harness's main
       - name: Fetch harness
         id: harness
         continue-on-error: true
@@ -136,8 +135,21 @@ jobs:
           ref: ${{ steps.pin.outputs.sha }}
           ssh-key: ${{ secrets.GEOFENCE_CORPUS_DEPLOY_KEY }}
           persist-credentials: false
-          fetch-depth: 0
           path: .harness
+
+      # The recent history of the harness's main only, to tell whether the pin is on it. One branch, so
+      # the public log names no other harness branch (a full-history checkout lists them all).
+      - name: Fetch harness main
+        id: harness_main
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          repository: customerio/mobile-replay-harness
+          ref: main
+          ssh-key: ${{ secrets.GEOFENCE_CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 200
+          path: .harness-main
 
       - name: Check harness
         env:
@@ -148,8 +160,10 @@ jobs:
             exit 1
           fi
           # Not this repo's change: keeps the run manifest from calling the SDK checkout dirty
-          echo '.harness/' >> .git/info/exclude
-          if ! git -C .harness merge-base --is-ancestor "$SHA" origin/main; then
+          printf '%s\n' '.harness/' '.harness-main/' >> .git/info/exclude
+          if [ "${{ steps.harness_main.outcome }}" != "success" ]; then
+            echo "::warning::Could not fetch mobile-replay-harness main, so the pin $SHA was not checked against it."
+          elif ! git -C .harness-main merge-base --is-ancestor "$SHA" HEAD; then
             echo "::warning::The harness pin $SHA is not on mobile-replay-harness main. Merge the harness change first, then pin its main commit."
           fi
           count=$(find .harness/scenarios/geofence -maxdepth 1 -name '*.scenario.ndjson' 2>/dev/null | wc -l | tr -d ' ')

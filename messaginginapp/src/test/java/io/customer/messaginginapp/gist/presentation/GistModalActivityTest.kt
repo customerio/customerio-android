@@ -345,7 +345,7 @@ class GistModalActivityTest : IntegrationTest() {
     private val GistModalActivity.messageHeight: Int
         get() = findViewById<View>(R.id.gistView).layoutParams.height
 
-    /** A displayed modal, 300 wide, whose renderer reported a height of 640. */
+    /** A displayed modal whose renderer reported a height of 640. */
     private fun displayedModal(): Pair<ActivityController<GistModalActivity>, InAppMessagingManager> {
         val messagingManager = initializeModuleMessagingInApp()
         val testMessage = MessageBuilderMock.createMessage(queueId = "test-queue-id", persistent = false)
@@ -358,7 +358,6 @@ class GistModalActivityTest : IntegrationTest() {
         }
         val controller = Robolectric.buildActivity(GistModalActivity::class.java, createActivityIntent(testMessage)).setup()
         flushCoroutines(scopeProviderStub.inAppLifecycleScope)
-        controller.get().findViewById<View>(R.id.gistView).layout(0, 0, 300, 640)
         controller.get().onViewSizeChanged(width = 300, height = 640)
         return controller to messagingManager
     }

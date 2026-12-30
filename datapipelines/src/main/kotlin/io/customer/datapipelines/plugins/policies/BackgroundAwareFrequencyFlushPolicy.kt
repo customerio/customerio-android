@@ -18,6 +18,9 @@ internal class BackgroundAwareFrequencyFlushPolicy(
     private var flushJob: Job? = null
 
     override fun schedule(analytics: Analytics) {
+        // As Segment's FrequencyFlushPolicy: a zero or negative interval turns periodic flushing off,
+        // where delay() would return at once and the loop would flush without pause.
+        if (flushIntervalInMillis <= 0) return
         if (flushJob?.isActive == true) return
         flushJob = analytics.analyticsScope.launch(analytics.fileIODispatcher) {
             while (isActive) {

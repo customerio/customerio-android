@@ -168,6 +168,8 @@ class BackgroundAwareFrequencyFlushPolicyTest : JUnitTest(dispatcher = StandardT
         coEvery { mockForegroundState.isInForeground() } returns true
 
         val policy = newPolicy(intervalMs = 0)
+        // Without the guard the loop never suspends; stop it on the first flush so the test fails instead of exhausting the heap.
+        every { mockAnalytics.flush() } answers { policy.unschedule() }
 
         policy.schedule(mockAnalytics)
         testScope.advanceTimeBy(flushIntervalMs * 3)
@@ -183,6 +185,8 @@ class BackgroundAwareFrequencyFlushPolicyTest : JUnitTest(dispatcher = StandardT
         coEvery { mockForegroundState.isInForeground() } returns true
 
         val policy = newPolicy(intervalMs = -1000)
+        // Without the guard the loop never suspends; stop it on the first flush so the test fails instead of exhausting the heap.
+        every { mockAnalytics.flush() } answers { policy.unschedule() }
 
         policy.schedule(mockAnalytics)
         testScope.advanceTimeBy(flushIntervalMs * 3)

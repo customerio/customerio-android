@@ -22,6 +22,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.google.gson.Gson
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.gist.data.model.engine.EngineWebConfiguration
+import io.customer.messaginginapp.gist.data.model.engine.RendererSafeAreaInsets
 import io.customer.messaginginapp.gist.utilities.ElapsedTimer
 import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.type.ColorScheme
@@ -65,6 +66,9 @@ internal class EngineWebView @JvmOverloads constructor(
     private val engineWebViewInterface = EngineWebViewInterface(this)
     private val logger = SDKComponent.logger
     private var lastResolvedColorScheme: String? = null
+
+    /** Resent once the page loads, as a value sent before the renderer listens is lost. */
+    private var lastSafeAreaInsets: RendererSafeAreaInsets? = null
     private var colorSchemeJob: Job? = null
 
     /**
@@ -287,6 +291,20 @@ internal class EngineWebView @JvmOverloads constructor(
         )
     }
 
+    override fun updateSafeAreaInsets(insets: RendererSafeAreaInsets) {
+        if (insets == lastSafeAreaInsets) return
+        lastSafeAreaInsets = insets
+        postSafeAreaInsets(insets)
+    }
+
+    private fun postSafeAreaInsets(insets: RendererSafeAreaInsets) {
+        val json = Gson().toJson(mapOf("action" to "updateSafeAreaInsets", "safeAreaInsets" to insets))
+        webView?.evaluateJavascript(
+            "window.dispatchEvent(new MessageEvent('message', { data: $json }));",
+            null
+        )
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val colorSchemeMode = state.colorScheme
@@ -323,7 +341,10 @@ internal class EngineWebView @JvmOverloads constructor(
             setupTimeout()
         }
         elapsedTimer.start("Engine render for message: ${configuration.messageId}")
-        val messageData = mapOf("options" to configuration)
+        val messageData = buildMap {
+            put("options", configuration)
+            if (configuration.capabilities.isNotEmpty()) put("capabilities", configuration.capabilities)
+        }
         val jsonString = Gson().toJson(messageData)
         val messageUrl = "${state.environment.getGistRendererUrl()}/index.html"
         documentUrl = messageUrl
@@ -371,6 +392,7 @@ internal class EngineWebView @JvmOverloads constructor(
                     if (currentScheme != null && currentScheme != initialColorScheme) {
                         updateColorScheme(currentScheme)
                     }
+                    lastSafeAreaInsets?.let { postSafeAreaInsets(it) }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {

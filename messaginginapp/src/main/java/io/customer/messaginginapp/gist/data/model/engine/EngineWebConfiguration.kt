@@ -12,5 +12,19 @@ internal data class EngineWebConfiguration(
     val customAttributes: Map<String, Any>? = null,
     val colorScheme: String? = null,
     // Public (pk_) API key, the renderer sends it as `?key=` alongside siteId when set
-    val key: String? = null
+    val key: String? = null,
+    // Sent to the renderer next to the options, not inside them, so it is kept out of the options JSON
+    @Transient val capabilities: List<String> = emptyList()
+)
+
+/**
+ * How far the system bars, display cutout and keyboard reach into the message view from each edge, in
+ * CSS px (dp). The renderer uses them in place of `env(safe-area-inset-*)`, which older WebViews
+ * report as 0.
+ */
+internal data class RendererSafeAreaInsets(
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val left: Int
 )

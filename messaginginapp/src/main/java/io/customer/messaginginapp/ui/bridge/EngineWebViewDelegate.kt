@@ -2,6 +2,7 @@ package io.customer.messaginginapp.ui.bridge
 
 import android.view.View
 import io.customer.messaginginapp.gist.data.model.engine.EngineWebConfiguration
+import io.customer.messaginginapp.gist.data.model.engine.RendererSafeAreaInsets
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebView
 import io.customer.messaginginapp.gist.presentation.engine.EngineWebViewListener
 
@@ -21,4 +22,5 @@ internal interface EngineWebViewDelegate {
     fun setAlpha(alpha: Float)
     fun bringToFront()
     fun updateColorScheme(scheme: String)
+    fun updateSafeAreaInsets(insets: RendererSafeAreaInsets)
 }

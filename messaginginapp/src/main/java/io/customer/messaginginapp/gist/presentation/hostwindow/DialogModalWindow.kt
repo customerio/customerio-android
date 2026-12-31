@@ -26,6 +26,8 @@ import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
 import io.customer.messaginginapp.gist.presentation.applyMessagePosition
 import io.customer.messaginginapp.gist.presentation.applySystemBarInsets
+import io.customer.messaginginapp.gist.presentation.modalViewHeight
+import io.customer.messaginginapp.gist.presentation.shouldFillScreen
 import io.customer.messaginginapp.gist.utilities.MessageOverlayColorParser
 import io.customer.messaginginapp.gist.utilities.ModalAnimationUtil
 import io.customer.messaginginapp.ui.bridge.ModalInAppMessageViewCallback
@@ -49,6 +51,9 @@ internal class DialogModalWindow(
     /** Runs a block on the main thread. Injectable so tests can observe the hand-off. */
     private val postToMain: (() -> Unit) -> Unit = { block -> host.runOnUiThread(block) }
 ) : ModalWindow, ModalInAppMessageViewCallback {
+
+    /** Whether the message fills the screen instead of taking the renderer's content height. */
+    private val fillScreen = shouldFillScreen(message)
 
     /** True while the exit animation runs. The window then consumes every touch and key, so nothing reaches the message or the host behind it. */
     private var dismissing = false
@@ -125,7 +130,7 @@ internal class DialogModalWindow(
         postToMain {
             if (released) return@postToMain
             val params = binding.gistView.layoutParams
-            params.height = height
+            params.height = modalViewHeight(fillScreen = fillScreen, contentHeight = height)
             binding.modalGistViewLayout.updateViewLayout(binding.gistView, params)
         }
     }

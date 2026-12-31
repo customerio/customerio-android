@@ -1,6 +1,8 @@
 package io.customer.messaginginapp.gist.presentation
 
 import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -295,6 +297,37 @@ class GistModalActivityTest : IntegrationTest() {
     }
 
     // endregion
+
+    private fun gistViewHeightAfterSizeChange(message: Message): Int {
+        initializeModuleMessagingInApp()
+        coEvery { mockMessageParser.parseExtras(any()) } returns ModalMessageExtras(
+            message = message,
+            messagePosition = MessagePosition.CENTER
+        )
+        val scenario = ActivityScenario.launch<GistModalActivity>(createActivityIntent(message))
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        var height = 0
+        scenario.onActivity { activity ->
+            activity.onViewSizeChanged(width = 300, height = 640)
+            height = activity.findViewById<View>(io.customer.messaginginapp.R.id.gistView).layoutParams.height
+        }
+        scenario.close()
+        return height
+    }
+
+    @Test
+    fun onViewSizeChanged_givenFullScreenMessage_expectViewKeepsFillingTheOverlay() {
+        val message = Message(messageId = "full-screen", queueId = "queue-id", properties = mapOf("gist" to mapOf("fullScreen" to true)))
+
+        gistViewHeightAfterSizeChange(message) shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
+    }
+
+    @Test
+    fun onViewSizeChanged_givenRegularMessage_expectContentHeight() {
+        val message = Message(messageId = "regular", queueId = "queue-id", properties = mapOf("gist" to mapOf("position" to "center")))
+
+        gistViewHeightAfterSizeChange(message) shouldBeEqualTo 640
+    }
 
     private fun initializeModuleMessagingInApp(): InAppMessagingManager {
         val moduleConfig = MessagingInAppModuleConfig.Builder(

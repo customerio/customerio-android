@@ -1,6 +1,8 @@
 package io.customer.messaginginapp.gist.presentation
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +17,7 @@ import io.customer.commontest.util.DispatchersProviderStub
 import io.customer.commontest.util.ScopeProviderStub
 import io.customer.messaginginapp.MessagingInAppModuleConfig
 import io.customer.messaginginapp.ModuleMessagingInApp
+import io.customer.messaginginapp.R
 import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.gist.GistEnvironment
 import io.customer.messaginginapp.gist.data.listeners.GistQueue
@@ -36,12 +39,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeFalse
+import org.amshove.kluent.shouldBeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.android.controller.ActivityController
 
 @RunWith(RobolectricTestRunner::class)
 class GistModalActivityTest : IntegrationTest() {
@@ -292,6 +299,67 @@ class GistModalActivityTest : IntegrationTest() {
         }
 
         scenario.close()
+    }
+
+    // endregion
+
+    // region Rotation
+
+    @Test
+    fun configurationChange_givenRotation_expectSameActivityKeptAndMessageNotDismissed() {
+        val (controller, messagingManager) = displayedModal()
+        val activity = controller.get()
+        val current = activity.resources.configuration
+
+        controller.configurationChange(
+            Configuration(current).apply {
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+                screenWidthDp = current.screenHeightDp
+                screenHeightDp = current.screenWidthDp
+            }
+        )
+
+        // A recreated activity would dismiss the message from onDestroy.
+        (controller.get() === activity).shouldBeTrue()
+        activity.isDestroyed.shouldBeFalse()
+        verify(exactly = 0) { messagingManager.dispatch(match<InAppMessagingAction.DismissMessage> { true }) }
+
+        // The message reports its size for the new width, and the popup follows it.
+        activity.onViewSizeChanged(width = 470, height = 200)
+        activity.messageHeight shouldBeEqualTo 200
+        controller.destroy()
+    }
+
+    @Test
+    fun onViewSizeChanged_givenReportFromAnotherThread_expectHeightSetBeforeNextLayout() {
+        val (controller, _) = displayedModal()
+
+        // The renderer reports on its own thread. If the height waited for the main thread, a layout at the
+        // old height could run first, and a message as tall as the view would keep switching between the two.
+        thread { controller.get().onViewSizeChanged(width = 300, height = 200) }.join()
+
+        controller.get().messageHeight shouldBeEqualTo 200
+        controller.destroy()
+    }
+
+    private val GistModalActivity.messageHeight: Int
+        get() = findViewById<View>(R.id.gistView).layoutParams.height
+
+    /** A displayed modal whose renderer reported a height of 640. */
+    private fun displayedModal(): Pair<ActivityController<GistModalActivity>, InAppMessagingManager> {
+        val messagingManager = initializeModuleMessagingInApp()
+        val testMessage = MessageBuilderMock.createMessage(queueId = "test-queue-id", persistent = false)
+        coEvery { mockMessageParser.parseExtras(any()) } returns ModalMessageExtras(
+            message = testMessage,
+            messagePosition = MessagePosition.CENTER
+        )
+        every { messagingManager.getCurrentState() } returns mockk(relaxed = true) {
+            every { modalMessageState } returns ModalMessageState.Displayed(testMessage)
+        }
+        val controller = Robolectric.buildActivity(GistModalActivity::class.java, createActivityIntent(testMessage)).setup()
+        flushCoroutines(scopeProviderStub.inAppLifecycleScope)
+        controller.get().onViewSizeChanged(width = 300, height = 640)
+        return controller to messagingManager
     }
 
     // endregion

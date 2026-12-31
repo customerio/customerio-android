@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentDialog
 import androidx.core.graphics.Insets
@@ -51,8 +52,13 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowPhoneWindow
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 26, 28, 35])
@@ -288,6 +294,15 @@ class DialogModalWindowTest : IntegrationTest() {
 
         val dialogWindow = ShadowDialog.getLatestDialog().window.shouldNotBeNull()
         dialogWindow.isNavigationBarContrastEnforced.shouldBeFalse()
+    }
+
+    @Test
+    @Config(sdk = [35], shadows = [ShadowStatusBarContrastTheme::class])
+    fun show_givenFullScreenMessageAndThemeEnforcesStatusBarContrast_expectNoStripBehindStatusBar() {
+        window(message = message(fullScreen = true)).show()
+
+        val dialogWindow = ShadowDialog.getLatestDialog().window.shouldNotBeNull()
+        dialogWindow.isStatusBarContrastEnforced.shouldBeFalse()
     }
 
     private fun animationPositions(fullScreen: Boolean): List<MessagePosition> {
@@ -527,5 +542,19 @@ class DialogModalWindowTest : IntegrationTest() {
 
         (lifecycle as LifecycleRegistry).observerCount shouldBeEqualTo 0
         lifecycle.currentState shouldBeEqualTo Lifecycle.State.DESTROYED
+    }
+}
+
+/** Stands in for a host theme with `enforceStatusBarContrast`, which is read when the decor view is created. */
+@Implements(className = "com.android.internal.policy.PhoneWindow", isInAndroidSdk = false)
+class ShadowStatusBarContrastTheme : ShadowPhoneWindow() {
+    @RealObject
+    private lateinit var window: Window
+
+    @Implementation
+    protected fun installDecor() {
+        val isFirst = window.peekDecorView() == null
+        Shadow.directlyOn<Any>(window, "com.android.internal.policy.PhoneWindow", "installDecor")
+        if (isFirst) window.isStatusBarContrastEnforced = true
     }
 }

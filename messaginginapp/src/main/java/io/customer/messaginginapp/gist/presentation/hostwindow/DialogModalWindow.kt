@@ -260,7 +260,8 @@ internal class DialogModalWindow(
             isAppearanceLightNavigationBars = false
         }
         if (message.isFullScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Creating the decor view above turned this back on.
+            // Creating the decor view above reset these from the theme.
+            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

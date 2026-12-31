@@ -5,8 +5,10 @@ import io.customer.commontest.config.testConfigurationDefault
 import io.customer.commontest.extensions.assertCalledOnce
 import io.customer.commontest.extensions.assertNoInteractions
 import io.customer.commontest.extensions.random
+import io.customer.messaginginapp.gist.data.model.engine.EngineWebConfiguration
 import io.customer.messaginginapp.state.InAppMessagingAction
 import io.customer.messaginginapp.state.InAppMessagingManager
+import io.customer.messaginginapp.state.InAppMessagingState
 import io.customer.messaginginapp.testutils.core.JUnitTest
 import io.customer.messaginginapp.testutils.extension.createInAppMessage
 import io.customer.messaginginapp.ui.bridge.EngineWebViewDelegate
@@ -15,7 +17,9 @@ import io.customer.messaginginapp.ui.bridge.InAppPlatformDelegate
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
+import org.amshove.kluent.shouldBeEmpty
 import org.amshove.kluent.shouldBeEqualTo
 import org.amshove.kluent.shouldBeNull
 import org.junit.jupiter.api.Test
@@ -145,5 +149,18 @@ class InlineMessageViewControllerTest : JUnitTest() {
         // Verify that the state subscription job is cancelled
         // This test ensures resource cleanup for lifecycle optimization
         assertNoInteractions(inAppMessagingManager)
+    }
+
+    @Test
+    fun loadMessage_givenInline_expectNoCapabilitiesSentToRenderer() {
+        val controller = createViewController()
+        controller.attachEngineWebView()
+        every { inAppMessagingManager.getCurrentState() } returns InAppMessagingState()
+        val configuration = slot<EngineWebConfiguration>()
+        every { engineWebViewDelegate.setup(capture(configuration)) } returns Unit
+
+        controller.loadMessage(createInAppMessage(elementId = "element-id"))
+
+        configuration.captured.capabilities.shouldBeEmpty()
     }
 }

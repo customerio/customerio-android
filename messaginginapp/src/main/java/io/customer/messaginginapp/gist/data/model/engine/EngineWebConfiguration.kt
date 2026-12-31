@@ -28,3 +28,9 @@ internal data class RendererSafeAreaInsets(
     val bottom: Int,
     val left: Int
 )
+
+/** Features the SDK tells the renderer it supports. Each name must match the renderer's. */
+internal object RendererCapability {
+    /** The SDK sizes a full-screen modal itself, so the renderer can stretch the message to fill it. */
+    const val FULL_SCREEN = "FullScreen"
+}

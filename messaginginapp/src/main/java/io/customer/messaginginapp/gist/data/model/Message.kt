@@ -153,6 +153,13 @@ internal fun Message.matchesRoute(currentRoute: String?): Boolean {
 }
 
 /**
+ * True when a modal message should fill the screen on phones and show as a large centered modal on
+ * tablets. Any value other than `true` keeps the normal modal.
+ */
+internal val Message.isFullScreen: Boolean
+    get() = (properties?.get("gist") as? Map<*, *>)?.get("fullScreen") == true
+
+/**
  * Extension function to check if a message is an anonymous message
  */
 fun Message.isMessageAnonymous(): Boolean {

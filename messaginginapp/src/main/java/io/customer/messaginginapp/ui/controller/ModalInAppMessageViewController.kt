@@ -1,6 +1,8 @@
 package io.customer.messaginginapp.ui.controller
 
 import io.customer.messaginginapp.gist.data.model.Message
+import io.customer.messaginginapp.gist.data.model.engine.RendererCapability
+import io.customer.messaginginapp.gist.data.model.engine.RendererSafeAreaInsets
 import io.customer.messaginginapp.ui.bridge.InAppHostViewDelegate
 import io.customer.messaginginapp.ui.bridge.InAppPlatformDelegate
 import io.customer.messaginginapp.ui.bridge.ModalInAppMessageViewCallback
@@ -13,8 +15,14 @@ internal class ModalInAppMessageViewController(
     viewDelegate = viewDelegate,
     platformDelegate = platformDelegate
 ) {
+    override val rendererCapabilities: List<String> = listOf(RendererCapability.FULL_SCREEN)
+
     init {
         attachEngineWebView()
+    }
+
+    fun updateSafeAreaInsets(insets: RendererSafeAreaInsets) {
+        engineWebViewDelegate?.updateSafeAreaInsets(insets)
     }
 
     override fun detachEngineWebView(): Boolean {

@@ -3,12 +3,15 @@ package io.customer.messaginginapp.gist.presentation
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.animation.doOnEnd
 import androidx.lifecycle.lifecycleScope
@@ -18,6 +21,7 @@ import io.customer.messaginginapp.di.inAppMessagingManager
 import io.customer.messaginginapp.di.modalMessageParser
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.gist.data.model.isFullScreen
 import io.customer.messaginginapp.gist.utilities.ElapsedTimer
 import io.customer.messaginginapp.gist.utilities.MessageOverlayColorParser
 import io.customer.messaginginapp.gist.utilities.ModalAnimationUtil
@@ -89,9 +93,10 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
         }
 
         val (message, modalPosition) = result
-        messagePosition = modalPosition
+        // Position doesn't apply to a full-screen message, so it always animates like a centered one.
+        messagePosition = if (message.isFullScreen) MessagePosition.CENTER else modalPosition
 
-        initializeActivity()
+        initializeActivity(message)
         setupMessage(message)
         subscribeToAttributes()
         setupBackPressedCallback(message)
@@ -107,11 +112,24 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
         return modalMessageParser.parseExtras(intent = intent)
     }
 
-    private fun initializeActivity() {
+    private fun initializeActivity(message: Message) {
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         binding = ActivityGistBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.applySystemBarInsets()
+        binding.applySystemBarInsets(fullScreen = message.isFullScreen)
+        if (message.isFullScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.extendIntoDisplayCutout()
+        }
+    }
+
+    // In landscape Android keeps the window clear of the cutout by default. Newer AndroidX versions
+    // already change that in enableEdgeToEdge, so only the default is replaced.
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun Window.extendIntoDisplayCutout() {
+        if (attributes.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT) return
+        attributes = attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     private fun setupMessage(message: Message) {
@@ -126,7 +144,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
         binding.gistView.setup(message)
 
         // Apply pre-parsed message position
-        binding.applyMessagePosition(messagePosition)
+        binding.applyMessagePosition(messagePosition, fullScreen = message.isFullScreen)
     }
 
     private fun setupBackPressedCallback(message: Message?) {
@@ -255,6 +273,7 @@ class GistModalActivity : AppCompatActivity(), ModalInAppMessageViewCallback, Tr
 
     override fun onViewSizeChanged(width: Int, height: Int) {
         logger.debug("GistModelActivity Size changed: $width x $height")
+        if (activityMessage?.isFullScreen == true) return
         val params = binding.gistView.layoutParams
         params.height = height
         runOnUiThread {

@@ -281,6 +281,15 @@ class DialogModalWindowTest : IntegrationTest() {
         gistView.layoutParams.height shouldBeEqualTo ViewGroup.LayoutParams.MATCH_PARENT
     }
 
+    @Test
+    @Config(sdk = [35])
+    fun show_givenFullScreenMessage_expectNoStripBehindNavigationButtons() {
+        window(message = message(fullScreen = true)).show()
+
+        val dialogWindow = ShadowDialog.getLatestDialog().window.shouldNotBeNull()
+        dialogWindow.isNavigationBarContrastEnforced.shouldBeFalse()
+    }
+
     private fun animationPositions(fullScreen: Boolean): List<MessagePosition> {
         val positions = mutableListOf<MessagePosition>()
         mockkObject(ModalAnimationUtil)

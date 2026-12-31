@@ -259,6 +259,10 @@ internal class DialogModalWindow(
             isAppearanceLightStatusBars = !isNightMode
             isAppearanceLightNavigationBars = false
         }
+        if (message.isFullScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Creating the decor view above turned this back on.
+            window.isNavigationBarContrastEnforced = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES

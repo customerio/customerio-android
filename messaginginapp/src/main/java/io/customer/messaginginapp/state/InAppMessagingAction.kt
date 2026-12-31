@@ -5,6 +5,7 @@ import io.customer.messaginginapp.gist.data.listeners.QueueFetchKey
 import io.customer.messaginginapp.gist.data.model.InboxMessage
 import io.customer.messaginginapp.gist.data.model.Message
 import io.customer.messaginginapp.gist.data.model.MessagePosition
+import io.customer.messaginginapp.reservedactions.ReservedActionParser
 import io.customer.messaginginapp.type.ColorScheme
 import io.customer.messaginginapp.type.InAppMessageError
 
@@ -53,7 +54,13 @@ internal sealed class InAppMessagingAction {
     data class ReportError(val message: String) : InAppMessagingAction()
 
     sealed class EngineAction {
-        data class Tap(val message: Message, val route: String, val name: String, val action: String) : InAppMessagingAction()
+        data class Tap(val message: Message, val route: String, val name: String, val action: String) : InAppMessagingAction() {
+            /** The store logs every action. A reserved link can hold profile values, and the renderer can pass it as the name too. */
+            override fun toString(): String {
+                val reservedAction = ReservedActionParser.parse(action)
+                return "Tap(message=$message, route=$route, name=${reservedAction ?: name}, action=${reservedAction ?: action})"
+            }
+        }
         data class MessageLoadingFailed(
             val message: Message,
             val error: InAppMessageError
